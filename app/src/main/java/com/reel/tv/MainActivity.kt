@@ -1,5 +1,8 @@
 package com.reel.tv
 
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.offset
@@ -257,13 +260,17 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
             NavItem("Movies", null, Screen.Movies),
             NavItem("Watchlist", null, Screen.Watchlist),
         )
-        NavPill(tabs, selected = tabs.indexOfFirst { it.screen == current }) { app.setRoot(it.screen) }
+        val down = { app.contentEntry?.let { runCatching { it.requestFocus() }.isSuccess } ?: false }
+        NavPill(tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down) { app.setRoot(it.screen) }
         Spacer(Modifier.width(6.dp))
-        NavPill(listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1) {
+        NavPill(listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down) {
             app.setRoot(Screen.Settings)
         }
     }
 }
+
+/** True when the last remote press in the top bar was ◀/▶, so moving between the two pills isn't redirected. */
+private var navSideways = false
 
 private data class NavItem(val label: String?, val icon: ImageVector?, val screen: Screen)
 
@@ -272,8 +279,9 @@ private data class NavItem(val label: String?, val icon: ImageVector?, val scree
  * when you leave the bar.
  */
 @Composable
-private fun NavPill(items: List<NavItem>, selected: Int, onPick: (NavItem) -> Unit) {
+private fun NavPill(items: List<NavItem>, selected: Int, onDown: () -> Boolean, onPick: (NavItem) -> Unit) {
     var focusedIndex by remember { mutableIntStateOf(-1) }
+    val requesters = remember(items.size) { List(items.size) { FocusRequester() } }
     val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val target = if (focusedIndex >= 0) focusedIndex else selected
     val b = bounds[target]
@@ -292,14 +300,33 @@ private fun NavPill(items: List<NavItem>, selected: Int, onPick: (NavItem) -> Un
                     .background(if (focusedIndex >= 0) Color.White else Color.White.copy(alpha = 0.92f))
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.onPreviewKeyEvent { ev ->
+                ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
+                    ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && onDown()
+            },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             items.forEachIndexed { i, item ->
                 val lit = i == target
                 Box(
                     Modifier
                         .onGloballyPositioned { bounds[i] = it.positionInParent().x to it.size.width.toFloat() }
+                        .focusRequester(requesters[i])
                         .onFocusChanged {
-                            if (it.isFocused) focusedIndex = i else if (focusedIndex == i) focusedIndex = -1
+                            if (it.isFocused) {
+                                // Coming up into the bar from the page: start on the open page's tab, not on Search.
+                                if (focusedIndex == -1 && selected >= 0 && i != selected && !navSideways) {
+                                    runCatching { requesters[selected].requestFocus() }
+                                } else focusedIndex = i
+                                navSideways = false
+                            } else if (focusedIndex == i) focusedIndex = -1
+                        }
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN &&
+                                (ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT || ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+                            ) navSideways = true
+                            false
                         }
                         .clip(RoundedCornerShape(50))
                         .dpadClickable({ onPick(item) })

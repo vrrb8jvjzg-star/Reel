@@ -2,6 +2,8 @@
 
 package com.reel.tv.ui
 
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.PlayArrow
@@ -130,12 +132,19 @@ fun HomeScreen(app: AppState) {
 
     var hero by remember { mutableStateOf<Hero>(Hero.Rotate) }
     var rotateIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(hero, rotation) {
+    var trailerShowing by remember { mutableStateOf(false) }
+    // Trending rotation: each title plays its trailer (with sound) and moves on when it ends;
+    // titles without a trailer stay ~9 seconds.
+    LaunchedEffect(hero, rotation, rotateIndex) {
         if (hero != Hero.Rotate || rotation.isEmpty()) return@LaunchedEffect
-        while (true) {
-            delay(ROTATE_MS)
-            rotateIndex = (rotateIndex + 1) % rotation.size
+        delay(4_000)
+        var waited = 0L
+        while (!trailerShowing && waited < 6_000) { delay(250); waited += 250 }
+        if (trailerShowing) {
+            var played = 0L
+            while (trailerShowing && played < 150_000) { delay(500); played += 500 }
         }
+        rotateIndex = (rotateIndex + 1) % rotation.size
     }
 
     val heroTitle: Title? = when (val h = hero) {
@@ -160,15 +169,31 @@ fun HomeScreen(app: AppState) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val heroVisible by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-    // The hero is tall while you're on it, and shrinks a little when you're on Continue Watching / Live TV
-    // so the hero and that row both fit on screen. Lower rows scroll the hero away.
-    var heroFocused by remember { mutableStateOf(true) }
-    val heroH by animateDpAsState(if (heroFocused) 404.dp else 308.dp, tween(320), label = "heroH")
-    fun focusRow(index: Int, keepHero: Boolean) {
-        scope.launch { listState.animateScrollToItem(if (keepHero) 0 else index) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    /** Hero: back to the top. Continue Watching / Live TV: scroll just enough to show the whole row. Trending: row at the top. */
+    fun focusRow(index: Int, minimal: Boolean) {
+        scope.launch {
+            if (index == 0) { listState.animateScrollToItem(0); return@launch }
+            if (!minimal) { listState.animateScrollToItem(index); return@launch }
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == index }
+            if (item == null) { listState.animateScrollToItem(index); return@launch }
+            val margin = with(density) { 14.dp.toPx() }
+            val over = item.offset + item.size - (info.viewportEndOffset - margin)
+            val under = with(density) { 6.dp.toPx() } - item.offset - with(density) { 0.dp.toPx() }
+            when {
+                over > 0 -> listState.animateScrollBy(over, tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                item.offset < 0 -> listState.animateScrollBy(item.offset.toFloat(), tween(280))
+                else -> Unit
+            }
+        }
     }
-    var trailerShowing by remember { mutableStateOf(false) }
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = true)
+    // Pressing ▼ on the top bar always lands on the hero.
+    DisposableEffect(heroFocus) {
+        app.contentEntry = heroFocus
+        onDispose { if (app.contentEntry === heroFocus) app.contentEntry = null }
+    }
 
     val rows = buildList {
         if (cw.isNotEmpty()) add("cw")
@@ -180,33 +205,33 @@ fun HomeScreen(app: AppState) {
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 42.dp, bottom = 200.dp),
+        // Leaving the page (e.g. up to the top bar) puts the hero back on trending.
+        modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) hero = Hero.Rotate },
+        contentPadding = PaddingValues(top = 42.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item("hero") {
             val shape = RoundedCornerShape(14.dp)
             Box(
-                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(heroH)
-                    .onFocusChanged { if (it.hasFocus) heroFocused = true }
+                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(404.dp)
                     .clip(shape).background(Surface2)
                     .border(0.5.dp, Color.White.copy(alpha = 0.08f), shape)
             ) {
                 when (val h = hero) {
-                    is Hero.ForChannel -> HeroLive(app, h.channel, clock, epgVersion, heroFocus, playing = heroVisible)
+                    is Hero.ForChannel -> HeroLive(h.channel, clock, epgVersion, playing = heroVisible)
                     else -> {
                         HeroBackground(
                             heroTitle, heroDetails, trailerDelayMs = 1500,
-                            playTrailer = h is Hero.ForTitle && heroVisible,
+                            playTrailer = heroVisible,
                             onTrailerShowing = { trailerShowing = it },
                         )
                         HeroCopy(
-                            heroTitle, heroDetails, compact = trailerShowing && h is Hero.ForTitle,
+                            heroTitle, heroDetails, compact = trailerShowing,
                             modifier = Modifier.align(Alignment.BottomStart).padding(start = 34.dp, bottom = 30.dp),
                         ) {
                             HeroButton(
                                 "View Details", icon = Icons.Default.Info, focusRequester = heroFocus,
-                                onFocus = { app.rememberFocus(screen, "hero"); focusRow(0, true) },
+                                onFocus = { app.rememberFocus(screen, "hero"); hero = Hero.Rotate; focusRow(0, true) },
                             ) { heroTitle?.let { app.openDetails(it) } }
                         }
                         if (h == Hero.Rotate && rotation.size > 1) {
@@ -242,7 +267,7 @@ fun HomeScreen(app: AppState) {
                                 },
                                 progress = item.fraction,
                                 width = 224.dp,
-                                onFocus = { heroFocused = false; hero = Hero.ForTitle(item.title); focusRow(rowIndex, keepHero = rowIndex == 1) },
+                                onFocus = { hero = Hero.ForTitle(item.title); focusRow(rowIndex, minimal = true) },
                                 onLongClick = { app.openDetails(item.title) },
                                 onMenu = { app.openDetails(item.title) },
                                 onClick = { app.playContinue(item) },
@@ -253,17 +278,18 @@ fun HomeScreen(app: AppState) {
                 "live" -> item("live") {
                     HomeRow("Live TV", "Recently watched") {
                         items(recentChannels, key = { "ch:" + it.key }) { ch ->
-                            HomeChannelTile(app, screen, ch, clock, onFocus = { heroFocused = false; hero = Hero.ForChannel(ch); focusRow(rowIndex, keepHero = rowIndex <= 2) }) {
+                            HomeChannelTile(app, screen, ch, clock, onFocus = { hero = Hero.ForChannel(ch); focusRow(rowIndex, minimal = true) },
+                                onLongClick = { app.push(Screen.Guide(ch.group)) }) {
                                 app.playLive(ch, LiveStore.GROUP_RECENT)
                             }
                         }
                     }
                 }
                 "tm" -> item("tm") {
-                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true) { heroFocused = false; focusRow(rowIndex, keepHero = false) }
+                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true) { hero = Hero.Rotate; focusRow(rowIndex, minimal = false) }
                 }
                 "ts" -> item("ts") {
-                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true) { heroFocused = false; focusRow(rowIndex, keepHero = false) }
+                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true) { hero = Hero.Rotate; focusRow(rowIndex, minimal = false) }
                 }
             }
         }
@@ -277,8 +303,8 @@ fun HomeScreen(app: AppState) {
 @Composable
 private fun RowTitle(name: String, sub: String? = null) {
     Row(Modifier.padding(start = 40.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
-        Text(name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        if (sub != null) Text("   $sub", color = TextSecondary, fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold)
+        Text(name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        if (sub != null) Text("   $sub", color = TextSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -305,15 +331,22 @@ private const val CARD_H = 216
  */
 @Composable
 private fun FeatureRow(app: AppState, screen: String, name: String, titles: List<Title>, ranked: Boolean, onFocus: (Title) -> Unit) {
+    val rowState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     Column {
         RowTitle(name)
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivotScrollSpec(40f)) {
+        // The card you're on is always first in the row (index-anchored, so it never overshoots or bounces).
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(if (ranked) 4.dp else 12.dp),
+                state = rowState,
+                horizontalArrangement = Arrangement.spacedBy(if (ranked) 6.dp else 14.dp),
                 contentPadding = PaddingValues(start = 40.dp, end = 700.dp, top = 4.dp, bottom = 4.dp),
             ) {
-                itemsIndexed(titles.take(20), key = { _, t -> name + t.key }) { i, t ->
-                    FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, onFocus = { onFocus(t) })
+                itemsIndexed(titles.take(if (ranked) 10 else 20), key = { _, t -> name + t.key }) { i, t ->
+                    FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, onFocus = {
+                        onFocus(t)
+                        scope.launch { rowState.scrollToItem(i) }
+                    })
                 }
             }
         }
@@ -323,21 +356,25 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
 @Composable
 private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, onFocus: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val w by animateDpAsState(if (focused) 384.dp else 144.dp, tween(260), label = "featureW")
+    val w by animateDpAsState(if (focused) 384.dp else 144.dp, tween(200), label = "featureW")
     var details by remember(t.key) { mutableStateOf<TitleDetails?>(null) }
     LaunchedEffect(focused, t.key) {
         if (focused && details == null) { delay(350); details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
     }
     Row(verticalAlignment = Alignment.Top) {
         if (rank != null) {
-            Text(
-                rank.toString(),
-                style = TextStyle(
-                    fontSize = 120.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-5).sp,
-                    color = Color.White.copy(alpha = 0.55f), drawStyle = Stroke(width = 4f),
-                ),
-                modifier = Modifier.padding(top = (CARD_H - 112).dp).offset(x = 10.dp),
-            )
+            // Fixed-width number column so the number is always fully on screen.
+            Box(Modifier.width(if (rank >= 10) 128.dp else 76.dp).height(CARD_H.dp), contentAlignment = Alignment.BottomEnd) {
+                Text(
+                    rank.toString(),
+                    style = TextStyle(
+                        fontSize = 112.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-4).sp,
+                        color = Color.White.copy(alpha = 0.55f), drawStyle = Stroke(width = 4f),
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier.offset(x = 14.dp, y = 14.dp),
+                )
+            }
         }
         Column(Modifier.width(w).onFocusChanged { focused = it.hasFocus }) {
             TvCard(
@@ -353,29 +390,29 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, onF
                     if (logo != null) {
                         AsyncImage(
                             Tmdb.img(logo, "w780"), t.name, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(14.dp).width(190.dp).heightIn(max = 56.dp),
+                            modifier = Modifier.align(Alignment.BottomStart).padding(14.dp).width(200.dp).heightIn(max = 60.dp),
                         )
                     } else {
                         Text(
-                            t.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            t.name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
                         )
                     }
                 } else {
                     AsyncImage(Tmdb.img(t.poster, "w500"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     if (t.rating > 0) Text(
-                        String.format(java.util.Locale.UK, "%.1f", t.rating), color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                        String.format(java.util.Locale.UK, "%.1f", t.rating), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(6.dp))
                             .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 5.dp, vertical = 2.dp),
                     )
                 }
             }
             // Details under the card you're on (fixed height so the page never jumps).
-            Box(Modifier.height(66.dp).padding(top = 8.dp)) {
+            Box(Modifier.height(78.dp).padding(top = 8.dp)) {
                 if (focused) Column {
-                    MetaLine(t, details, fontSize = 10.sp)
+                    MetaLine(t, details, fontSize = 11.5.sp)
                     Spacer(Modifier.height(4.dp))
-                    Text(t.overview, color = TextSecondary, fontSize = 9.sp, lineHeight = 12.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(t.overview, color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -384,10 +421,10 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, onF
 
 /** UHF-style channel tile: the logo fits neatly inside a light card, with what's on now underneath. */
 @Composable
-private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, onFocus: () -> Unit, onClick: () -> Unit) {
+private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
     val now = Epg.now(ch, clock)
     Column(Modifier.width(224.dp)) {
-        TvCard(app, screen, "ch:" + ch.key, width = 224.dp, height = 126.dp, shape = RoundedCornerShape(11.dp), scaleOnFocus = false, onFocus = onFocus, onClick = onClick) {
+        TvCard(app, screen, "ch:" + ch.key, width = 224.dp, height = 126.dp, shape = RoundedCornerShape(11.dp), scaleOnFocus = false, onFocus = onFocus, onLongClick = onLongClick, onClick = onClick) {
             Box(Modifier.fillMaxSize().background(Color(0xFFF1F2F5)))
             SharpChannelLogo(ch, Modifier.fillMaxSize().padding(horizontal = 30.dp, vertical = 26.dp))
             Text(
@@ -400,9 +437,9 @@ private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: L
             }
         }
         Spacer(Modifier.height(5.dp))
-        Text(now?.title ?: ch.name, color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(now?.title ?: ch.name, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(1.dp))
-        Text(ch.name, color = TextSecondary, fontSize = 8.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(ch.name, color = TextSecondary, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -423,58 +460,53 @@ private fun SharpChannelLogo(ch: Channel, modifier: Modifier) {
     }
 }
 
-/** C1: the channel plays across the whole hero, like a trailer, with what's on now on the left. */
+/** C1: while a Live TV tile is highlighted, the channel plays across the whole hero with what's on now. */
 @Composable
-private fun HeroLive(app: AppState, ch: Channel, clock: Long, epgVersion: Int, focus: FocusRequester, playing: Boolean) {
+private fun HeroLive(ch: Channel, clock: Long, epgVersion: Int, playing: Boolean) {
     val now = remember(ch.key, clock, epgVersion) { Epg.now(ch, clock) }
     val next = remember(ch.key, clock, epgVersion) { Epg.between(ch, clock, clock + 6 * 3600_000L).firstOrNull { it.start > clock } }
     Box(Modifier.fillMaxSize()) {
         LivePreview(if (playing) ch else null, enabled = Prefs.livePreview, modifier = Modifier.fillMaxSize(), showLogo = false)
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.94f), 0.38f to Bg.copy(alpha = 0.7f), 0.7f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.94f), 0.4f to Bg.copy(alpha = 0.7f), 0.72f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Bg.copy(alpha = 0.6f))))
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 30.dp, bottom = 26.dp).width(380.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 34.dp, bottom = 30.dp).width(480.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(60.dp, 34.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFFF1F2F5))) {
-                    SharpChannelLogo(ch, Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 5.dp))
+                Box(Modifier.size(76.dp, 43.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFF1F2F5))) {
+                    SharpChannelLogo(ch, Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 6.dp))
                 }
-                Spacer(Modifier.width(9.dp))
+                Spacer(Modifier.width(11.dp))
                 Column {
-                    Text(ch.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(listOf(ch.group, ch.number.toString()).filter { it.isNotBlank() && it != "0" }.joinToString(" · "), color = TextSecondary, fontSize = 7.sp, maxLines = 1)
+                    Text(ch.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOf(ch.group, ch.number.toString()).filter { it.isNotBlank() && it != "0" }.joinToString(" · "), color = TextSecondary, fontSize = 9.sp, maxLines = 1)
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             if (now != null) {
-                Text("●  LIVE NOW", color = Color(0xFFFF4D57), fontSize = 6.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
-                Spacer(Modifier.height(2.dp))
-                Text(now.title, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("●  LIVE NOW", color = Color(0xFFFF4D57), fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
                 Spacer(Modifier.height(3.dp))
+                Text(now.title, color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(timeRange(now), color = TextSecondary, fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(7.dp))
-                    ProgressLine(now.progress(clock), Modifier.width(150.dp))
-                    Spacer(Modifier.width(7.dp))
+                    Text(timeRange(now), color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(8.dp))
+                    ProgressLine(now.progress(clock), Modifier.width(170.dp))
+                    Spacer(Modifier.width(8.dp))
                     val left = ((now.stop - clock) / 60_000).coerceAtLeast(0)
-                    Text(if (left >= 60) "${left / 60}h ${left % 60}m left" else "${left}m left", color = TextSecondary, fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (left >= 60) "${left / 60}h ${left % 60}m left" else "${left}m left", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (now.desc.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(now.desc, color = TextSecondary, fontSize = 7.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(7.dp))
+                    Text(now.desc, color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             } else {
-                Text("No guide information", color = TextSecondary, fontSize = 8.sp)
+                Text("No guide information", color = TextSecondary, fontSize = 10.sp)
             }
             next?.let {
-                Spacer(Modifier.height(5.dp))
-                Text("Next · ${timeOf(it.start)}  ${it.title}", color = TextPrimary.copy(alpha = 0.8f), fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Text("Next · ${timeOf(it.start)}  ${it.title}", color = TextPrimary.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.height(11.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                HeroButton("Watch", icon = Icons.Default.PlayArrow, focusRequester = focus, onFocus = { app.rememberFocus(Screen.Home.stateKey, "hero") }) {
-                    app.playLive(ch, LiveStore.GROUP_RECENT)
-                }
-                HeroButton("TV Guide", icon = Icons.Default.DateRange, primary = false) { app.push(Screen.Guide(ch.group)) }
-            }
+            Spacer(Modifier.height(10.dp))
+            Text("OK to watch  ·  Hold OK for the TV Guide", color = TextPrimary.copy(alpha = 0.6f), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -482,7 +514,7 @@ private fun HeroLive(app: AppState, ch: Channel, clock: Long, epgVersion: Int, f
 /** Title logo, details and the View Details button. While a trailer plays, only the logo and button stay. */
 @Composable
 private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Modifier, button: @Composable () -> Unit) {
-    Column(modifier.width(400.dp)) {
+    Column(modifier.width(460.dp)) {
         if (t != null) {
             val logo = d?.takeIf { it.title.key == t.key }?.logo
             Crossfade(targetState = t.key to logo, label = "heroTitle") { (_, l) ->
@@ -490,23 +522,23 @@ private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Mo
                     AsyncImage(
                         model = Tmdb.img(l, "w780"),
                         contentDescription = t.name,
-                        modifier = Modifier.heightIn(max = if (compact) 46.dp else 62.dp).width(if (compact) 210.dp else 270.dp),
+                        modifier = Modifier.heightIn(max = if (compact) 58.dp else 76.dp).width(if (compact) 250.dp else 320.dp),
                         alignment = Alignment.CenterStart,
                         contentScale = ContentScale.Fit,
                     )
                 } else {
-                    Text(t.name, color = TextPrimary, fontSize = if (compact) 20.sp else 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 28.sp)
+                    Text(t.name, color = TextPrimary, fontSize = if (compact) 24.sp else 32.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 34.sp)
                 }
             }
             androidx.compose.animation.AnimatedVisibility(visible = !compact) {
                 Column {
                     Spacer(Modifier.height(9.dp))
-                    MetaLine(t, d?.takeIf { it.title.key == t.key }, fontSize = 9.5.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Text(t.overview, color = TextSecondary, fontSize = 9.sp, lineHeight = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    MetaLine(t, d?.takeIf { it.title.key == t.key }, fontSize = 11.5.sp)
+                    Spacer(Modifier.height(7.dp))
+                    Text(t.overview, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Spacer(Modifier.height(11.dp))
+            Spacer(Modifier.height(13.dp))
         }
         button()
     }

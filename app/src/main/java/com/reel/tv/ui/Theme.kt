@@ -69,8 +69,11 @@ fun ReelTheme(content: @Composable () -> Unit) {
         ),
     ) {
         // Smooth, bounce-free scrolling when the remote moves focus: glide (no spring) and keep a margin.
+        val d = androidx.compose.ui.platform.LocalDensity.current
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberMarginScrollSpec(),
+            // All text in the app 10% larger, so it reads comfortably from the sofa.
+            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * 1.1f),
             content = content,
         )
     }

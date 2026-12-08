@@ -319,7 +319,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         if (youtubeKey == null) return@LaunchedEffect
         delay(delayMs)
         val streams = Trailers.resolve(youtubeKey) ?: return@LaunchedEffect
-        val sound = Prefs.trailerSound
+        val sound = true // trailers always play with sound
         player.volume = if (sound) 1f else 0f
         player.setMediaSource(TrailerMedia.source(streams, withAudio = sound))
         player.prepare()
@@ -380,13 +380,13 @@ fun HeroButton(
                 }
             )
             .dpadClickable(onClick)
-            .height(22.dp)
-            .padding(horizontal = 11.dp),
+            .height(28.dp)
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(10.dp))
-        Text(text, color = fg, fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(12.dp))
+        Text(text, color = fg, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
