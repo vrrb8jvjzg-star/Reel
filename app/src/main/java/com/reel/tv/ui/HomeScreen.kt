@@ -452,13 +452,11 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
                         if (!inside || entering) return@FeatureCard // the row sends you to number 1 at the start (above)
                         glide?.cancel()
                         glide = scope.launch {
-                            // Wait for the previous card to shrink, then glide this one to the left edge.
+                            // Let the previous card settle, then glide to this card's exact start (index-anchored,
+                            // so it always ends with the number and card fully on screen).
                             withFrameNanos { }
                             withFrameNanos { }
-                            val item = rowState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
-                            if (item != null) {
-                                if (item.offset != 0) rowState.animateScrollBy(item.offset.toFloat(), tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                            } else rowState.animateScrollToItem(i)
+                            rowState.animateScrollToItem(i)
                         }
                     })
                 }
@@ -508,7 +506,9 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
                 rowFocused -> glyph * 0.62f
                 else -> 30.dp
             }
-            val numW by animateDpAsState(target, tween(220), label = "numW")
+            // Changes instantly: an animating number width kept moving cards after the row had lined up,
+            // which pushed the number (or the whole first card) off the left edge.
+            val numW = target
             Box(Modifier.width(numW).height(if (rowFocused) FOCUS_H.dp else CARD_H.dp), contentAlignment = Alignment.BottomStart) {
                 Text(
                     rank.toString(),
