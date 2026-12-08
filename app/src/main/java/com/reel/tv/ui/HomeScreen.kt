@@ -2,6 +2,11 @@
 
 package com.reel.tv.ui
 
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.DisposableEffect
@@ -190,6 +195,12 @@ fun HomeScreen(app: AppState) {
         }
     }
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = true)
+    // Live TV preview (option C): opened by pressing a tile once.
+    var immersive by remember { mutableStateOf<Channel?>(null) }
+    var immersiveOpen by remember { mutableStateOf(false) }
+    val tileFocus = remember { mutableMapOf<String, FocusRequester>() }
+    val rowEntry = remember { mutableMapOf<String, FocusRequester>() }
+    BackHandler(enabled = immersiveOpen) { immersiveOpen = false }
     // Pressing ▼ on the top bar always lands on the hero.
     DisposableEffect(heroFocus) {
         app.contentEntry = heroFocus
@@ -203,6 +214,7 @@ fun HomeScreen(app: AppState) {
         if (trendingShows.isNotEmpty()) add("ts")
     }
 
+    Box(Modifier.fillMaxSize()) {
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
     LazyColumn(
         state = listState,
@@ -223,7 +235,7 @@ fun HomeScreen(app: AppState) {
                     else -> {
                         HeroBackground(
                             heroTitle, heroDetails, trailerDelayMs = 1500,
-                            playTrailer = heroVisible,
+                            playTrailer = heroVisible && !immersiveOpen,
                             onTrailerShowing = { trailerShowing = it },
                         )
                         HeroCopy(
@@ -279,24 +291,50 @@ fun HomeScreen(app: AppState) {
                 "live" -> item("live") {
                     HomeRow("Live TV", "Recently watched") {
                         items(recentChannels, key = { "ch:" + it.key }) { ch ->
-                            HomeChannelTile(app, screen, ch, clock, onFocus = { hero = Hero.ForChannel(ch); focusRow(0, minimal = true) },
-                                onLongClick = { app.push(Screen.Guide(ch.group)) }) {
-                                app.playLive(ch, LiveStore.GROUP_RECENT)
-                            }
+                            HomeChannelTile(
+                                app, screen, ch, clock,
+                                focusRequester = tileFocus.getOrPut(ch.key) { FocusRequester() },
+                                onFocus = { hero = Hero.Rotate; focusRow(0, minimal = true) },
+                                onLongClick = { app.push(Screen.Guide(ch.group)) },
+                            ) { immersive = ch; immersiveOpen = true }
                         }
                     }
                 }
                 "tm" -> item("tm") {
-                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true) { hero = Hero.Rotate; focusRow(rowIndex, minimal = false) }
+                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true, entry = rowEntry.getOrPut("tm") { FocusRequester() }) { hero = Hero.Rotate; focusRow(rowIndex, minimal = false) }
                 }
                 "ts" -> item("ts") {
-                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true) { hero = Hero.Rotate; focusRow(rowIndex, minimal = false) }
+                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true, entry = rowEntry.getOrPut("ts") { FocusRequester() }) { hero = Hero.Rotate; focusRow(rowIndex, minimal = false) }
                 }
             }
         }
         if (error != null && trendingMovies.isEmpty()) item("err") {
             Text("Couldn't load trending: $error", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.padding(start = 40.dp))
         }
+    }
+    }
+    immersive?.let { ch ->
+        LiveImmersive(
+            app, recentChannels, ch, clock, epgVersion, visible = immersiveOpen,
+            onChannel = { immersive = it },
+            onExit = { dir ->
+                val last = immersive
+                immersiveOpen = false
+                scope.launch {
+                    delay(120)
+                    when {
+                        dir < 0 -> { listState.animateScrollToItem(0); runCatching { heroFocus.requestFocus() } }
+                        dir > 0 -> {
+                            val nextKey = rows.getOrNull(rows.indexOf("live") + 1)
+                            val fr = nextKey?.let { rowEntry[it] }
+                            if (fr != null) { listState.animateScrollToItem(rows.indexOf(nextKey) + 1); runCatching { fr.requestFocus() } }
+                            else last?.let { runCatching { tileFocus[it.key]?.requestFocus() } }
+                        }
+                        else -> last?.let { runCatching { tileFocus[it.key]?.requestFocus() } }
+                    }
+                }
+            },
+        )
     }
     }
 }
@@ -331,11 +369,11 @@ private const val CARD_H = 216
  * The card you're on always sits at the left, so the row glides instead of jumping.
  */
 @Composable
-private fun FeatureRow(app: AppState, screen: String, name: String, titles: List<Title>, ranked: Boolean, onFocus: (Title) -> Unit) {
+private fun FeatureRow(app: AppState, screen: String, name: String, titles: List<Title>, ranked: Boolean, entry: FocusRequester, onFocus: (Title) -> Unit) {
     val rowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var inside by remember { mutableStateOf(false) }
-    val first = remember { FocusRequester() }
+    val first = entry
     Column(
         Modifier.onFocusChanged {
             inside = it.hasFocus
@@ -447,10 +485,10 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, foc
 
 /** UHF-style channel tile: the logo fits neatly inside a light card, with what's on now underneath. */
 @Composable
-private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, focusRequester: FocusRequester?, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
     val now = Epg.now(ch, clock)
     Column(Modifier.width(224.dp)) {
-        TvCard(app, screen, "ch:" + ch.key, width = 224.dp, height = 126.dp, shape = RoundedCornerShape(11.dp), scaleOnFocus = false, onFocus = onFocus, onLongClick = onLongClick, onClick = onClick) {
+        TvCard(app, screen, "ch:" + ch.key, width = 224.dp, height = 126.dp, shape = RoundedCornerShape(11.dp), scaleOnFocus = false, focusRequester = focusRequester, onFocus = onFocus, onLongClick = onLongClick, onClick = onClick) {
             Box(Modifier.fillMaxSize().background(Color(0xFFF1F2F5)))
             SharpChannelLogo(ch, Modifier.fillMaxSize().padding(horizontal = 30.dp, vertical = 26.dp))
             Text(
@@ -533,6 +571,151 @@ private fun HeroLive(ch: Channel, clock: Long, epgVersion: Int, playing: Boolean
             }
             Spacer(Modifier.height(10.dp))
             Text("OK to watch  ·  Hold OK for the TV Guide", color = TextPrimary.copy(alpha = 0.6f), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * Option C: after you press a Live TV tile, the hero grows smoothly into a near full-screen preview
+ * (the top bar slides away), with your recent channels along the bottom.
+ * ◀ ▶ switches the preview, OK watches full screen, ▲/▼/Back go back to the page.
+ */
+@Composable
+private fun LiveImmersive(
+    app: AppState,
+    channels: List<Channel>,
+    start: Channel,
+    clock: Long,
+    epgVersion: Int,
+    visible: Boolean,
+    onChannel: (Channel) -> Unit,
+    onExit: (direction: Int) -> Unit,
+) {
+    val t by animateFloatAsState(if (visible) 1f else 0f, tween(460, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "immersive")
+    LaunchedEffect(t) { app.navHidden = t }
+    if (t <= 0.001f && !visible) return
+    var current by remember { mutableStateOf(start) }
+    val requesters = remember(channels) { channels.associate { it.key to FocusRequester() } }
+    LaunchedEffect(visible) {
+        if (visible) {
+            current = start
+            delay(60)
+            runCatching { requesters[start.key]?.requestFocus() }
+        }
+    }
+    val now = remember(current.key, clock, epgVersion) { Epg.now(current, clock) }
+    val next = remember(current.key, clock, epgVersion) { Epg.between(current, clock, clock + 6 * 3600_000L).firstOrNull { it.start > clock } }
+
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Grow from the hero's exact position to almost the whole screen.
+        fun lerp(a: androidx.compose.ui.unit.Dp, b: androidx.compose.ui.unit.Dp) = a + (b - a) * t
+        val left = lerp(40.dp, 14.dp)
+        val top = lerp(42.dp, 12.dp)
+        val width = lerp(maxWidth - 80.dp, maxWidth - 28.dp)
+        val height = lerp(404.dp, maxHeight - 24.dp)
+        val shape = RoundedCornerShape(lerp(14.dp, 18.dp))
+        Box(
+            Modifier
+                .offset(x = left, y = top)
+                .size(width, height)
+                .clip(shape)
+                .background(Color.Black)
+                .onPreviewKeyEvent { ev ->
+                    if (ev.nativeKeyEvent.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                    when (ev.nativeKeyEvent.keyCode) {
+                        android.view.KeyEvent.KEYCODE_DPAD_UP -> { onExit(-1); true }
+                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { onExit(1); true }
+                        android.view.KeyEvent.KEYCODE_BACK -> { onExit(0); true }
+                        else -> false
+                    }
+                }
+        ) {
+            LivePreview(current, enabled = true, modifier = Modifier.fillMaxSize(), showLogo = true, delayMs = 250)
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.88f), 0.32f to Bg.copy(alpha = 0.55f), 0.6f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Bg.copy(alpha = 0.75f))))
+
+            // What's on
+            Column(Modifier.padding(start = 64.dp, top = 40.dp).width(470.dp).graphicsLayer { alpha = t }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(80.dp, 45.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFF1F2F5))) {
+                        SharpChannelLogo(current, Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 7.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(current.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(current.group, current.number.toString()).filter { it.isNotBlank() && it != "0" }.joinToString(" · "), color = TextSecondary, fontSize = 9.sp, maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                if (now != null) {
+                    Text("●  LIVE NOW · PREVIEW", color = Color(0xFFFF4D57), fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                    Spacer(Modifier.height(3.dp))
+                    Text(now.title, color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(5.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(timeRange(now), color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.width(8.dp))
+                        ProgressLine(now.progress(clock), Modifier.width(170.dp))
+                        Spacer(Modifier.width(8.dp))
+                        val leftMin = ((now.stop - clock) / 60_000).coerceAtLeast(0)
+                        Text(if (leftMin >= 60) "${leftMin / 60}h ${leftMin % 60}m left" else "${leftMin}m left", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (now.desc.isNotBlank()) {
+                        Spacer(Modifier.height(7.dp))
+                        Text(now.desc, color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Text("No guide information", color = TextSecondary, fontSize = 10.sp)
+                }
+                next?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Next · ${timeOf(it.start)}  ${it.title}", color = TextPrimary.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.glass(RoundedCornerShape(50)).height(22.dp).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(11.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Press OK again to watch full screen  ·  Hold OK for the TV Guide", color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // Your channels along the bottom (slides up as the preview opens).
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    .graphicsLayer { alpha = t; translationY = (1f - t) * 60.dp.toPx() }
+                    .padding(start = 18.dp, end = 18.dp, bottom = 16.dp)
+            ) {
+                Text("Live TV · Recently watched", color = TextPrimary.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 9.dp, bottom = 6.dp))
+                Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp)).padding(vertical = 2.dp)) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        items(channels, key = { "imm:" + it.key }) { ch ->
+                            val p = Epg.now(ch, clock)
+                            TvCard(
+                                app, Screen.Home.stateKey, "imm:" + ch.key, width = 118.dp, height = 66.dp,
+                                shape = RoundedCornerShape(8.dp), scaleOnFocus = false, focusRequester = requesters[ch.key],
+                                onFocus = { current = ch; onChannel(ch) },
+                                onLongClick = { app.push(Screen.Guide(ch.group)) },
+                                onClick = { app.playLive(ch, LiveStore.GROUP_RECENT) },
+                            ) {
+                                Box(Modifier.fillMaxSize().background(Color(0xFFF1F2F5)))
+                                SharpChannelLogo(ch, Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp))
+                                Text(
+                                    "LIVE", color = Color.White, fontSize = 5.5.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFE50914))
+                                        .padding(horizontal = 3.dp, vertical = 1.dp),
+                                )
+                                if (p != null) Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 6.dp, vertical = 5.dp)) { ProgressLine(p.progress(clock), dark = true) }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

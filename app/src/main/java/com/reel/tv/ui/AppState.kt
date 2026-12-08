@@ -50,6 +50,9 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     /** Where ▼ from the top bar should land on the current screen (e.g. Home's hero). */
     var contentEntry: androidx.compose.ui.focus.FocusRequester? = null
 
+    /** 0 = top bar shown, 1 = hidden (Home's full-screen Live TV preview). */
+    var navHidden by mutableStateOf(0f)
+
     var loading by mutableStateOf<String?>(null)
         private set
     var toast by mutableStateOf<String?>(null)

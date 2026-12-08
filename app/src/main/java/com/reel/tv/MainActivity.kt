@@ -182,8 +182,14 @@ private fun App() {
         }
         if (top == Screen.Home) {
             // Home: the bar floats over the page (like DebridStream) so the hero and rows get the full height.
-            Box(Modifier.fillMaxWidth().height(46.dp).background(Brush.verticalGradient(listOf(Bg, Bg.copy(alpha = 0.85f), Color.Transparent))))
-            TopNav(app, top)
+            // Slides up and fades while Home's Live TV preview is full screen.
+            val hide = app.navHidden
+            Box(
+                Modifier.graphicsLayer { alpha = 1f - hide; translationY = -hide * 60.dp.toPx() }
+            ) {
+                Box(Modifier.fillMaxWidth().height(46.dp).background(Brush.verticalGradient(listOf(Bg, Bg.copy(alpha = 0.85f), Color.Transparent))))
+                TopNav(app, top)
+            }
         }
         app.loading?.let { LoadingOverlay(it) }
         app.toast?.let { msg ->

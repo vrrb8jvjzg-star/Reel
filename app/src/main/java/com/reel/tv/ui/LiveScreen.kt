@@ -361,7 +361,7 @@ fun ChannelLogo(ch: Channel, modifier: Modifier = Modifier) {
 /** Small live preview of the focused channel, started after a short pause so scrolling stays fast. */
 @OptIn(UnstableApi::class)
 @Composable
-fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, showLogo: Boolean = true) {
+fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, showLogo: Boolean = true, delayMs: Long = 900) {
     val ctx = LocalContext.current
     val player = remember { ExoPlayer.Builder(ctx).build() }
     var showing by remember { mutableStateOf(false) }
@@ -389,7 +389,7 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
         player.stop()
         player.clearMediaItems()
         if (ch == null || !enabled) return@LaunchedEffect
-        delay(900)
+        delay(delayMs)
         player.setMediaSource(LiveMedia.source(ch.url, LiveStore.headersFor(ch), hls = ch.url.contains(".m3u8")))
         player.prepare()
         player.playWhenReady = true
