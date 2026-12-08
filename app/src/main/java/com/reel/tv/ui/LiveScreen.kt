@@ -1,5 +1,7 @@
 package com.reel.tv.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.clipToBounds
 import android.view.KeyEvent
 import android.view.TextureView
 import androidx.annotation.OptIn
@@ -359,15 +361,19 @@ fun ChannelLogo(ch: Channel, modifier: Modifier = Modifier) {
 /** Small live preview of the focused channel, started after a short pause so scrolling stays fast. */
 @OptIn(UnstableApi::class)
 @Composable
-fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier) {
+fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, showLogo: Boolean = true) {
     val ctx = LocalContext.current
     val player = remember { ExoPlayer.Builder(ctx).build() }
     var showing by remember { mutableStateOf(false) }
+    var ratio by remember { mutableFloatStateOf(16f / 9f) }
     val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(300), label = "previewAlpha")
 
     DisposableEffect(Unit) {
         val l = object : Player.Listener {
             override fun onRenderedFirstFrame() { showing = true }
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
+                if (v.height > 0 && v.width > 0) ratio = v.width * v.pixelWidthHeightRatio / v.height
+            }
         }
         player.addListener(l)
         onDispose { player.removeListener(l); player.release() }
@@ -389,11 +395,11 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier) {
         player.playWhenReady = true
     }
 
-    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
-        if (ch != null && !showing) ChannelLogo(ch, Modifier.size(140.dp, 80.dp))
+    Box(modifier.background(Color.Black).clipToBounds(), contentAlignment = Alignment.Center) {
+        if (ch != null && !showing && showLogo) ChannelLogo(ch, Modifier.size(140.dp, 80.dp))
         AndroidView(
             factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
-            modifier = Modifier.fillMaxSize().alpha(alpha),
+            modifier = Modifier.coverFill(ratio).alpha(alpha),
         )
     }
 }

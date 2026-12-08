@@ -21,8 +21,34 @@ object Logos {
 
     fun init(filesDir: File) { dir = filesDir }
 
-    private fun norm(s: String) = s.lowercase().replace(Regex("""\b(hd|fhd|uhd|4k|sd|uk|tv)\b"""), " ")
-        .replace(Regex("[^a-z0-9 ]"), " ").trim()
+    private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9 ]"), " ")
+        .replace(Regex("""\b(hd|fhd|uhd|4k|sd|uk|tv|hevc|h265|h264|50fps|60fps|raw|backup|vip|plus|hdr|\d{3,4}p)\b"""), " ")
+        .replace(Regex("\\s+"), " ").trim()
+
+    private val bestCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * A sharp logo for a channel: the matching one from the logo collection when the names match exactly
+     * (e.g. "UK: SKY SPORTS RACING HD" → sky-sports-racing-uk.png), otherwise the provider's own.
+     * Your own edited logo always wins.
+     */
+    suspend fun best(ch: Channel): String? {
+        if (LiveStore.editFor(ch.key).logo != null) return ch.logo
+        bestCache[ch.key]?.let { return it.ifEmpty { ch.logo } }
+        val name = ch.providerName.substringAfterLast(':').substringAfterLast('|').trim()
+        val words = norm(name).split(' ').filter { it.isNotBlank() }.toSet()
+        if (words.isEmpty()) return ch.logo
+        val hit = runCatching { index() }.getOrDefault(emptyList()).asSequence()
+            .filter { p ->
+                val file = norm(p.substringAfterLast('/').substringBeforeLast('.').replace('-', ' '))
+                file.split(' ').filter { it.isNotBlank() }.toSet() == words
+            }
+            .sortedWith(compareBy({ !it.contains("united-kingdom") }, { it.length }))
+            .firstOrNull()
+        val url = hit?.let { url(it) }
+        bestCache[ch.key] = url ?: ""
+        return url ?: ch.logo
+    }
 
     private suspend fun index(): List<String> = withContext(Dispatchers.IO) {
         paths?.let { return@withContext it }

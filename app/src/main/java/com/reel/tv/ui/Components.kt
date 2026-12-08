@@ -1,5 +1,9 @@
 package com.reel.tv.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clipToBounds
 import android.view.KeyEvent
 import android.view.TextureView
 import androidx.annotation.OptIn
@@ -89,6 +93,7 @@ fun TvCard(
     modifier: Modifier = Modifier,
     isDefault: Boolean = false,
     shape: RoundedCornerShape = RoundedCornerShape(10.dp),
+    scaleOnFocus: Boolean = true,
     onFocus: () -> Unit = {},
     onMenu: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -96,7 +101,7 @@ fun TvCard(
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.08f else 1f, label = "cardScale")
+    val scale by animateFloatAsState(if (focused && scaleOnFocus) 1.08f else 1f, label = "cardScale")
     val fr = remember { FocusRequester() }
     LaunchedEffect(focusKey) { app.maybeRestore(screen, focusKey, isDefault, fr) }
     Box(
@@ -250,6 +255,7 @@ fun HeroBackground(
     trailerDelayMs: Long,
     modifier: Modifier = Modifier,
     playTrailer: Boolean = true,
+    onTrailerShowing: (Boolean) -> Unit = {},
 ) {
     Box(modifier.fillMaxSize()) {
         Crossfade(targetState = title?.backdrop, label = "backdrop") { path ->
@@ -261,7 +267,9 @@ fun HeroBackground(
             )
         }
         if (Prefs.trailerAutoplay && playTrailer) {
-            TrailerLayer(details?.takeIf { it.title.key == title?.key }?.trailerKeys?.firstOrNull(), trailerDelayMs)
+            TrailerLayer(details?.takeIf { it.title.key == title?.key }?.trailerKeys?.firstOrNull(), trailerDelayMs, onTrailerShowing)
+        } else {
+            LaunchedEffect(Unit) { onTrailerShowing(false) }
         }
         Box(
             Modifier.fillMaxSize().background(
@@ -274,16 +282,21 @@ fun HeroBackground(
 
 @OptIn(UnstableApi::class)
 @Composable
-fun TrailerLayer(youtubeKey: String?, delayMs: Long) {
+fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     val player = remember { ExoPlayer.Builder(ctx).build().apply { repeatMode = Player.REPEAT_MODE_OFF } }
     var showing by remember { mutableStateOf(false) }
+    var ratio by remember { mutableFloatStateOf(16f / 9f) }
+    LaunchedEffect(showing) { onShowing(showing) }
     val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(700), label = "trailerAlpha")
 
     DisposableEffect(Unit) {
         val l = object : Player.Listener {
             override fun onRenderedFirstFrame() { showing = true }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) showing = false }
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
+                if (v.height > 0 && v.width > 0) ratio = v.width * v.pixelWidthHeightRatio / v.height
+            }
         }
         player.addListener(l)
         onDispose { player.removeListener(l); player.release() }
@@ -313,10 +326,68 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long) {
         player.playWhenReady = true
     }
 
-    AndroidView(
-        factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
-        modifier = Modifier.fillMaxSize().alpha(alpha),
-    )
+    // Fill the box like the artwork does (trim the edges), never stretch the picture.
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        AndroidView(
+            factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
+            modifier = Modifier.coverFill(ratio).alpha(alpha),
+        )
+    }
+}
+
+/** Sizes a video view to cover its box at the video's own shape (centre-cropped), like ContentScale.Crop for images. */
+fun Modifier.coverFill(ratio: Float): Modifier = layout { measurable, c ->
+    val w0 = c.maxWidth
+    val h0 = c.maxHeight
+    var w = w0
+    var h = (w0 / ratio).toInt()
+    if (h < h0) { h = h0; w = (h0 * ratio).toInt() }
+    val p = measurable.measure(Constraints.fixed(w, h))
+    layout(w0, h0) { p.place((w0 - w) / 2, (h0 - h) / 2) }
+}
+
+/** Frosted "liquid glass" panel: soft white gradient, hairline border, top highlight. */
+fun Modifier.glass(shape: androidx.compose.ui.graphics.Shape): Modifier = this
+    .clip(shape)
+    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.17f), Color.White.copy(alpha = 0.06f))))
+    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.32f), Color.White.copy(alpha = 0.08f))), shape)
+
+/** Small polished pill for the hero (View Details, Watch, TV Guide): glass when idle, white when focused. */
+@Composable
+fun HeroButton(
+    text: String,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    primary: Boolean = true,
+    focusRequester: FocusRequester? = null,
+    onFocus: () -> Unit = {},
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "heroBtn")
+    val fg = if (focused || primary) Color(0xFF111111) else Color.White
+    Row(
+        modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+            .then(
+                when {
+                    focused -> Modifier.clip(shape).background(Color.White)
+                    primary -> Modifier.clip(shape).background(Color.White.copy(alpha = 0.9f))
+                    else -> Modifier.glass(shape)
+                }
+            )
+            .dpadClickable(onClick)
+            .height(22.dp)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(10.dp))
+        Text(text, color = fg, fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
 }
 
 @Composable

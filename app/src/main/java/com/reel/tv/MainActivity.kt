@@ -1,5 +1,7 @@
 package com.reel.tv
 
+import androidx.compose.foundation.layout.height
+import com.reel.tv.ui.glass
 import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -225,22 +227,23 @@ private fun StartupSplash() {
 /** Pill navigation across the top: Home · Live TV · TV Shows · Movies · Watchlist, with Search and Settings. */
 @Composable
 private fun TopNav(app: AppState, current: Screen) {
+    // Small, glossy glass pill like DebridStream's (sizes are half what they were).
     Row(
-        Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 14.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.foundation.Image(
             painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
             contentDescription = null,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier.size(14.dp),
         )
-        Spacer(Modifier.width(8.dp))
-        Text("Reel", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(Modifier.width(5.dp))
+        Text("Reel", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.weight(1f))
         Row(
-            Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.10f)).padding(4.dp),
+            Modifier.glass(RoundedCornerShape(50)).padding(2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             NavIcon(Icons.Default.Search, "Search", current == Screen.Search) { app.setRoot(Screen.Search) }
             NavTab("Home", current == Screen.Home) { app.setRoot(Screen.Home) }
@@ -249,8 +252,8 @@ private fun TopNav(app: AppState, current: Screen) {
             NavTab("Movies", current == Screen.Movies) { app.setRoot(Screen.Movies) }
             NavTab("Watchlist", current == Screen.Watchlist) { app.setRoot(Screen.Watchlist) }
         }
-        Spacer(Modifier.width(10.dp))
-        Box(Modifier.clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.10f))) {
+        Spacer(Modifier.width(5.dp))
+        Box(Modifier.glass(RoundedCornerShape(50)).padding(2.dp)) {
             NavIcon(Icons.Default.Settings, "Settings", current == Screen.Settings) { app.setRoot(Screen.Settings) }
         }
     }
@@ -259,24 +262,30 @@ private fun TopNav(app: AppState, current: Screen) {
 @Composable
 private fun NavTab(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Text(
-        label,
-        color = if (focused || selected) Color.Black else TextPrimary,
-        fontSize = 14.sp,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        modifier = Modifier
+    Box(
+        Modifier
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(50))
             .background(
                 when {
                     focused -> Color.White
-                    selected -> Color.White.copy(alpha = 0.85f)
+                    selected -> Color.White.copy(alpha = 0.9f)
                     else -> Color.Transparent
                 }
             )
             .dpadClickable(onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+            .height(18.dp)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (focused || selected) Color(0xFF111111) else TextPrimary.copy(alpha = 0.85f),
+            fontSize = 7.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
@@ -284,13 +293,13 @@ private fun NavIcon(icon: ImageVector, label: String, selected: Boolean, onClick
     var focused by remember { mutableStateOf(false) }
     Box(
         Modifier
-            .size(38.dp)
+            .size(18.dp)
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(19.dp))
-            .background(if (focused) Color.White else if (selected) Color.White.copy(alpha = 0.85f) else Color.Transparent)
+            .clip(RoundedCornerShape(50))
+            .background(if (focused) Color.White else if (selected) Color.White.copy(alpha = 0.9f) else Color.Transparent)
             .dpadClickable(onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = if (focused || selected) Color.Black else TextPrimary, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = if (focused || selected) Color(0xFF111111) else TextPrimary, modifier = Modifier.size(10.dp))
     }
 }
