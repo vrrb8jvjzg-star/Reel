@@ -5,6 +5,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,6 +47,7 @@ import com.reel.tv.data.ConfigServer
 import com.reel.tv.data.DeviceCaps
 import com.reel.tv.data.Library
 import com.reel.tv.data.Prefs
+import com.reel.tv.data.Scrapers
 import com.reel.tv.data.Trakt
 import com.reel.tv.ui.BookmarkBorderIcon
 import com.reel.tv.ui.Schemes
@@ -87,6 +90,7 @@ class ReelApp : Application() {
         Library.init(this)
         DeviceCaps.init(this)
         LiveStore.init(this)
+        Scrapers.init(this)
     }
 }
 
@@ -181,6 +185,40 @@ private fun App() {
             )
         }
         update?.let { UpdateDialog(it) }
+        StartupSplash()
+    }
+}
+
+/** Reel logo for a moment on launch, then fades into Home (the same logo the system shows the instant the app opens). */
+@Composable
+private fun StartupSplash() {
+    var show by rememberSaveable { mutableStateOf(true) }
+    val scale = remember { androidx.compose.animation.core.Animatable(0.86f) }
+    LaunchedEffect(Unit) {
+        if (!show) return@LaunchedEffect
+        scale.animateTo(1f, androidx.compose.animation.core.tween(700))
+        kotlinx.coroutines.delay(450)
+        show = false
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = show,
+        enter = androidx.compose.animation.fadeIn(initialAlpha = 1f),
+        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(450)),
+    ) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value },
+            ) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
+                    contentDescription = "Reel",
+                    modifier = Modifier.size(144.dp),
+                )
+                Spacer(Modifier.width(28.dp))
+                Text("Reel", color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
     }
 }
 
@@ -191,7 +229,13 @@ private fun TopNav(app: AppState, current: Screen) {
         Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Reel", color = Accent, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
+            contentDescription = null,
+            modifier = Modifier.size(26.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("Reel", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.weight(1f))
         Row(
             Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.10f)).padding(4.dp),

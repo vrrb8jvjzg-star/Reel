@@ -1,0 +1,50 @@
+name: Watch LightningFast
+
+# Every morning, compare Reel's copy of DebridStream's LightningFast link list with the original.
+# If it changed, update Reel's copy and build a new version, so Reel offers the update on the TV.
+on:
+  schedule:
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the latest LightningFast list
+        id: fetch
+        run: |
+          URL="https://raw.githubusercontent.com/codebutter-bit/scraper/refs/heads/main/LightningFast.json"
+          if ! curl -fsSL "$URL" -o new.json; then
+            echo "Couldn't download the list. Keeping Reel's current copy."; exit 0
+          fi
+          # Only accept a sensible file: a JSON list with at least one link finder that has a url.
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; .url != null)' new.json > /dev/null; then
+            echo "The list looks broken or empty. Keeping Reel's current copy."; exit 0
+          fi
+          if cmp -s new.json app/src/main/assets/lightningfast.json; then
+            echo "No change."
+          else
+            echo "names=$(jq -r '[.[].name] | join(", ")' new.json)" >> "$GITHUB_OUTPUT"
+            cp new.json app/src/main/assets/lightningfast.json
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save the new list and build Reel
+        if: steps.fetch.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "reel-bot"
+          git config user.email "reel-bot@users.noreply.github.com"
+          git add app/src/main/assets/lightningfast.json
+          git commit -m "Link sources updated from LightningFast (${{ steps.fetch.outputs.names }})"
+          git push
+          # A push made by this job doesn't start the build on its own, so start it here.
+          gh workflow run build.yml --ref main

@@ -10,7 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
 object Scrapers {
     data class Scraper(val id: String, val name: String, val about: String, val template: String)
 
-    val builtIn = listOf(
+    /** Used only if the bundled list is missing or broken. */
+    private val fallback = listOf(
         Scraper(
             "torrentio", "Torrentio", "The biggest index · sorted by quality and size",
             "https://torrentio.strem.fun/sort=qualitysize/stream/%s.json",
@@ -28,6 +29,33 @@ object Scrapers {
             "https://stremthru.13377001.xyz/stremio/torz/eyJpbmRleGVycyI6bnVsbCwic3RvcmVzIjpbeyJjIjoicDJwIiwidCI6IiJ9XSwiZmlsdGVyIjoiR3JvdXAgIT0gXCJYWFhcIiJ9/stream/%s.json",
         ),
     )
+
+    private val about = mapOf(
+        "torrentio" to "The biggest index · sorted by quality and size",
+        "mediafusion" to "Large index, good for TV packs",
+        "meteor" to "Fast, English first, no 480p",
+        "stremthru" to "Extra torrent sites (adult content filtered out)",
+    )
+
+    /**
+     * The finders Reel searches: a copy of DebridStream's LightningFast list bundled in the app (assets/lightningfast.json).
+     * A daily GitHub job compares it with the original and, if it changed, builds a new Reel version, so you get an update prompt.
+     */
+    var builtIn: List<Scraper> = fallback
+        private set
+
+    fun init(ctx: android.content.Context) {
+        builtIn = runCatching {
+            val arr = org.json.JSONArray(ctx.assets.open("lightningfast.json").bufferedReader().use { it.readText() })
+            arr.objects().mapNotNull { o ->
+                val name = o.str("name") ?: return@mapNotNull null
+                val url = o.str("url") ?: return@mapNotNull null
+                if (!url.contains("%searchPattern")) return@mapNotNull null
+                val id = name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                Scraper(id, name, about[id] ?: "From the LightningFast list", url.replace("%searchPattern", "%s"))
+            }.distinctBy { it.id }
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: fallback
+    }
 
     fun enabled(id: String) = id !in Prefs.disabledScrapers
 
