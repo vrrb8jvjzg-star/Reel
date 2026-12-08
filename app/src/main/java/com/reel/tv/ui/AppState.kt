@@ -50,6 +50,16 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     /** Where ▼ from the top bar should land on the current screen (e.g. Home's hero). */
     var contentEntry: androidx.compose.ui.focus.FocusRequester? = null
 
+    /** The open page's tab in the top bar (so a screen can start with focus up there). */
+    var navFocus: androidx.compose.ui.focus.FocusRequester? = null
+
+    /** True once, when [screen] is opened with no remembered position: the screen chooses where focus starts. */
+    fun takeFreshStart(screen: String): Boolean {
+        if (screen !in pendingRestore || lastFocus[screen] != null) return false
+        pendingRestore -= screen
+        return true
+    }
+
     /** 0 = top bar shown, 1 = hidden (Home's full-screen Live TV preview). */
     var navHidden by mutableStateOf(0f)
 

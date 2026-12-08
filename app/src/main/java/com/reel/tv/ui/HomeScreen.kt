@@ -2,6 +2,7 @@
 
 package com.reel.tv.ui
 
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.layout.boundsInRoot
@@ -183,7 +184,12 @@ fun HomeScreen(app: AppState) {
     fun focusRow(index: Int) {
         scope.launch { listState.animateScrollToItem(index) }
     }
-    val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = true)
+    val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = false)
+    // Opening Reel starts on the top bar (Home tab): trailers play, View Details stays hidden.
+    LaunchedEffect(Unit) {
+        delay(120)
+        if (app.takeFreshStart(screen)) runCatching { app.navFocus?.requestFocus() }
+    }
     var heroHasFocus by remember { mutableStateOf(false) }
     // Live TV preview (option C): opened by pressing a tile once.
     var immersive by remember { mutableStateOf<Channel?>(null) }
@@ -404,12 +410,25 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
     val rowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var inside by remember { mutableStateOf(false) }
+    var current by remember { mutableIntStateOf(0) }
     val first = entry
     Column(
         Modifier.onFocusChanged {
+            val was = inside
             inside = it.hasFocus
-            // Leaving the row resets it, so coming back always starts at number 1.
-            if (!it.hasFocus) scope.launch { rowState.scrollToItem(0) }
+            if (!it.hasFocus) {
+                // Leaving the row resets it, so coming back always starts at number 1.
+                scope.launch { rowState.scrollToItem(0) }
+            } else if (!was) {
+                // Just arrived from the row above/below: whichever card the remote landed on, go to number 1.
+                scope.launch {
+                    withFrameNanos { }
+                    if (current != 0) {
+                        rowState.scrollToItem(0)
+                        runCatching { first.requestFocus() }
+                    }
+                }
+            }
         }
     ) {
         Row(Modifier.padding(start = 24.dp, bottom = 4.dp)) {
@@ -422,12 +441,9 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
                 contentPadding = PaddingValues(start = 14.dp, end = 700.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 itemsIndexed(titles.take(if (ranked) 10 else 20), key = { _, t -> name + t.key }) { i, t ->
-                    FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, focusRequester = if (i == 0) first else null, onFocus = {
-                        if (!inside && i != 0) {
-                            // Arriving from the row above/below: jump to number 1.
-                            scope.launch { rowState.scrollToItem(0); runCatching { first.requestFocus() } }
-                            return@FeatureCard
-                        }
+                    FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, rowFocused = inside, focusRequester = if (i == 0) first else null, onFocus = {
+                        current = i
+                        if (!inside && i != 0) return@FeatureCard // the row sends you to number 1 (above)
                         onFocus(t)
                         scope.launch {
                             // Wait for the previous card to shrink, then glide this one to the left edge.
@@ -446,11 +462,12 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
 }
 
 private const val CARD_H = 216
+private const val FOCUS_H = 238
 private const val POSTER_W = 144f
-private const val WIDE_W = 384f
+private const val WIDE_W = 423f
 
 @Composable
-private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, focusRequester: FocusRequester?, onFocus: () -> Unit) {
+private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, rowFocused: Boolean, focusRequester: FocusRequester?, onFocus: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     // The card you land on grows smoothly; the one you leave snaps back (so the row never overshoots).
     val grow = remember { androidx.compose.animation.core.Animatable(POSTER_W) }
@@ -459,6 +476,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, foc
     }
     val f = (grow.value - POSTER_W) / (WIDE_W - POSTER_W)
     val w = grow.value.dp
+    val h = (CARD_H + (FOCUS_H - CARD_H) * f).dp
     var details by remember(t.key) { mutableStateOf<TitleDetails?>(null) }
     // Trailer only once you've settled on a card, so moving along the row stays smooth.
     var armed by remember { mutableStateOf(false) }
@@ -473,25 +491,36 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, foc
     }
     Row(verticalAlignment = Alignment.Top) {
         if (rank != null) {
-            // The number tucks under its poster; on the card you're on it opens out so it's fully visible.
-            val full = if (rank >= 10) 176f else 96f
-            // Tucked numbers are narrow enough that five posters fit across a row you're not on.
-            val numW = (30f + (full - 30f) * f).dp
-            Box(Modifier.width(numW).height(CARD_H.dp), contentAlignment = Alignment.BottomStart) {
+            // Number tight against its card. On the card you're on it is fully visible; on the other cards in the
+            // row you're on it peeks out clearly; on rows you're not on it tucks in so five posters fit.
+            var glyphW by remember { mutableIntStateOf(0) }
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val glyph = with(density) { glyphW.toDp() }
+            val target = when {
+                glyphW == 0 -> 30.dp
+                focused -> glyph - 6.dp
+                rowFocused -> glyph * 0.62f
+                else -> 30.dp
+            }
+            val numW by animateDpAsState(target, tween(220), label = "numW")
+            Box(Modifier.width(numW).height(FOCUS_H.dp), contentAlignment = Alignment.BottomStart) {
                 Text(
                     rank.toString(),
                     style = TextStyle(
                         fontSize = 118.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-4).sp,
-                        color = Color.White.copy(alpha = 0.55f), drawStyle = Stroke(width = 4f),
+                        color = Color.White.copy(alpha = if (focused) 0.8f else 0.55f), drawStyle = Stroke(width = 4f),
                     ),
                     maxLines = 1, softWrap = false,
-                    modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset(y = 16.dp),
+                    modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset(y = 16.dp)
+                        .onSizeChanged { glyphW = it.width },
                 )
             }
         }
         Column(Modifier.width(w).onFocusChanged { focused = it.hasFocus }) {
+            // Every card sits on the same bottom line; the one you're on grows upwards and sideways.
+            Box(Modifier.height(FOCUS_H.dp), contentAlignment = Alignment.BottomStart) {
             TvCard(
-                app, screen, focusKey = t.key, width = w, height = CARD_H.dp,
+                app, screen, focusKey = t.key, width = w, height = h,
                 shape = RoundedCornerShape(12.dp), scaleOnFocus = false, focusRequester = focusRequester,
                 onFocus = onFocus, onClick = { app.openDetails(t) },
             ) { fc ->
@@ -519,6 +548,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, foc
                             .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 5.dp, vertical = 2.dp),
                     )
                 }
+            }
             }
             // Details under the card you're on (fixed height so the page never jumps).
             Box(Modifier.height(78.dp).padding(top = 8.dp)) {

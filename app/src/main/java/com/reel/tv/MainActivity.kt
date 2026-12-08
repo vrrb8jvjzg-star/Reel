@@ -267,7 +267,7 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
             NavItem("Watchlist", null, Screen.Watchlist),
         )
         val down = { app.contentEntry?.let { runCatching { it.requestFocus() }.isSuccess } ?: false }
-        NavPill(tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down) { app.setRoot(it.screen) }
+        NavPill(tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down, onRequesters = { app.navFocus = it }) { app.setRoot(it.screen) }
         Spacer(Modifier.width(6.dp))
         NavPill(listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down) {
             app.setRoot(Screen.Settings)
@@ -285,9 +285,10 @@ private data class NavItem(val label: String?, val icon: ImageVector?, val scree
  * when you leave the bar.
  */
 @Composable
-private fun NavPill(items: List<NavItem>, selected: Int, onDown: () -> Boolean, onPick: (NavItem) -> Unit) {
+private fun NavPill(items: List<NavItem>, selected: Int, onDown: () -> Boolean, onRequesters: (FocusRequester?) -> Unit = {}, onPick: (NavItem) -> Unit) {
     var focusedIndex by remember { mutableIntStateOf(-1) }
     val requesters = remember(items.size) { List(items.size) { FocusRequester() } }
+    androidx.compose.runtime.SideEffect { onRequesters(requesters.getOrNull(selected)) }
     val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val target = if (focusedIndex >= 0) focusedIndex else selected
     val b = bounds[target]
