@@ -1,0 +1,396 @@
+package com.reel.tv.ui
+
+import android.view.KeyEvent
+import android.view.TextureView
+import androidx.annotation.OptIn
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import coil.compose.AsyncImage
+import com.reel.tv.data.Prefs
+import com.reel.tv.data.Title
+import com.reel.tv.data.TitleDetails
+import com.reel.tv.data.Tmdb
+import com.reel.tv.data.Trailers
+import com.reel.tv.player.TrailerMedia
+import kotlinx.coroutines.delay
+
+/**
+ * Base focusable tile: grows and gets a white outline when focused, remembers focus per screen,
+ * and supports the remote's Menu (☰) key as a secondary action.
+ */
+@Composable
+fun TvCard(
+    app: AppState,
+    screen: String,
+    focusKey: String,
+    width: Dp,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    isDefault: Boolean = false,
+    shape: RoundedCornerShape = RoundedCornerShape(10.dp),
+    onFocus: () -> Unit = {},
+    onMenu: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+    content: @Composable BoxScope.(focused: Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.08f else 1f, label = "cardScale")
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(focusKey) { app.maybeRestore(screen, focusKey, isDefault, fr) }
+    Box(
+        modifier
+            .size(width, height)
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(shape)
+            .background(Surface2)
+            .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
+            .onPreviewKeyEvent { ev ->
+                if (onMenu != null && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MENU) {
+                    if (ev.nativeKeyEvent.action == KeyEvent.ACTION_UP) onMenu()
+                    true
+                } else false
+            }
+            .focusRequester(fr)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) { app.rememberFocus(screen, focusKey); onFocus() }
+            }
+            .dpadClickable(onClick, onLongClick)
+    ) { content(focused) }
+}
+
+/** Focus requester that grabs focus when we return to [screen] and this was the last focused item. */
+@Composable
+fun rememberRestoringFocus(app: AppState, screen: String, key: String, isDefault: Boolean): FocusRequester {
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(key) { app.maybeRestore(screen, key, isDefault, fr) }
+    return fr
+}
+
+@Composable
+fun PosterCard(app: AppState, screen: String, t: Title, isDefault: Boolean = false, onFocus: () -> Unit = {}) {
+    TvCard(
+        app, screen, focusKey = t.key, width = 120.dp, height = 180.dp,
+        isDefault = isDefault, onFocus = onFocus, onClick = { app.openDetails(t) },
+    ) {
+        AsyncImage(
+            model = Tmdb.img(t.poster, "w342"),
+            contentDescription = t.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** 16:9 tile with a progress bar, used for Continue Watching and episodes. */
+@Composable
+fun WideCard(
+    app: AppState,
+    screen: String,
+    focusKey: String,
+    image: String?,
+    label: String,
+    sublabel: String?,
+    progress: Float,
+    watched: Boolean = false,
+    isDefault: Boolean = false,
+    width: Dp = 220.dp,
+    onFocus: () -> Unit = {},
+    onMenu: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    Column(Modifier.width(width)) {
+        TvCard(
+            app, screen, focusKey, width = width, height = width * 9 / 16,
+            isDefault = isDefault, onFocus = onFocus, onMenu = onMenu, onLongClick = onLongClick, onClick = onClick,
+        ) {
+            AsyncImage(model = image, contentDescription = label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (watched) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).clip(RoundedCornerShape(12.dp)).background(Accent),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+            }
+            if (progress > 0.01f && !watched) {
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.3f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Accent))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(label, color = TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+        if (sublabel != null) Text(sublabel, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Pill button for detail pages and settings. */
+@Composable
+fun TvButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    selected: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    iconTint: Color? = null,
+    onLongClick: (() -> Unit)? = null,
+    onFocus: () -> Unit = {},
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when { focused -> Color.White; selected -> Accent; else -> Color.White.copy(alpha = 0.14f) }
+    val fg = when { focused -> Color.Black; selected -> OnAccent; else -> Color.White }
+    Row(
+        modifier
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+            .clip(RoundedCornerShape(24.dp))
+            .background(bg)
+            .dpadClickable(onClick, onLongClick)
+            .padding(horizontal = if (text.isEmpty()) 12.dp else 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (icon != null) Icon(icon, contentDescription = text.ifEmpty { null }, tint = if (focused) fg else iconTint ?: fg, modifier = Modifier.size(20.dp))
+        if (text.isNotEmpty()) Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+fun Badge(text: String, color: Color = Color.White.copy(alpha = 0.18f)) {
+    Text(
+        text,
+        color = Color.White,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(color).padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+fun LoadingOverlay(message: String) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(color = Accent)
+            Spacer(Modifier.height(16.dp))
+            Text(message, color = TextPrimary, fontSize = 18.sp)
+            Text("Back to cancel", color = TextSecondary, fontSize = 13.sp)
+        }
+    }
+}
+
+/** Full-bleed backdrop with an auto-playing trailer that fades in over it. */
+@Composable
+fun HeroBackground(
+    title: Title?,
+    details: TitleDetails?,
+    trailerDelayMs: Long,
+    modifier: Modifier = Modifier,
+    playTrailer: Boolean = true,
+) {
+    Box(modifier.fillMaxSize()) {
+        Crossfade(targetState = title?.backdrop, label = "backdrop") { path ->
+            AsyncImage(
+                model = Tmdb.img(path, "original"),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (Prefs.trailerAutoplay && playTrailer) {
+            TrailerLayer(details?.takeIf { it.title.key == title?.key }?.trailerKeys?.firstOrNull(), trailerDelayMs)
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(0f to Bg.copy(alpha = 0.97f), 0.5f to Bg.copy(alpha = 0.55f), 1f to Color.Transparent)
+            )
+        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Bg)))
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+fun TrailerLayer(youtubeKey: String?, delayMs: Long) {
+    val ctx = LocalContext.current
+    val player = remember { ExoPlayer.Builder(ctx).build().apply { repeatMode = Player.REPEAT_MODE_OFF } }
+    var showing by remember { mutableStateOf(false) }
+    val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(700), label = "trailerAlpha")
+
+    DisposableEffect(Unit) {
+        val l = object : Player.Listener {
+            override fun onRenderedFirstFrame() { showing = true }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) showing = false }
+        }
+        player.addListener(l)
+        onDispose { player.removeListener(l); player.release() }
+    }
+
+    // Stop when another screen/activity (e.g. the player) covers us.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) { player.stop(); showing = false }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+
+    LaunchedEffect(youtubeKey) {
+        showing = false
+        player.stop()
+        player.clearMediaItems()
+        if (youtubeKey == null) return@LaunchedEffect
+        delay(delayMs)
+        val streams = Trailers.resolve(youtubeKey) ?: return@LaunchedEffect
+        val sound = Prefs.trailerSound
+        player.volume = if (sound) 1f else 0f
+        player.setMediaSource(TrailerMedia.source(streams, withAudio = sound))
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    AndroidView(
+        factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
+        modifier = Modifier.fillMaxSize().alpha(alpha),
+    )
+}
+
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = modifier)
+}
+
+private val okKeys = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
+
+/**
+ * Click for the remote's OK button, plus an optional long press (hold OK) — used for
+ * "quick press = autoplay best link, hold = choose the source".
+ */
+fun Modifier.dpadClickable(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier = composed {
+    var longFired by remember { mutableStateOf(false) }
+    this
+        .onPreviewKeyEvent { ev ->
+            val k = ev.nativeKeyEvent
+            if (onLongClick == null || k.keyCode !in okKeys) return@onPreviewKeyEvent false
+            when (k.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (k.repeatCount == 0) longFired = false
+                    else if (!longFired && k.eventTime - k.downTime >= 450) { longFired = true; onLongClick() }
+                    true
+                }
+                KeyEvent.ACTION_UP -> {
+                    if (!longFired) onClick()
+                    longFired = false
+                    true
+                }
+                else -> false
+            }
+        }
+        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
+}
+
+private fun vectorIcon(name: String, path: String): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        .addPath(pathData = addPathNodes(path), fill = SolidColor(Color.Black))
+        .build()
+
+val BookmarkIcon: ImageVector by lazy {
+    vectorIcon("Bookmark", "M17,3H7c-1.1,0 -1.99,0.9 -1.99,2L5,21l7,-3 7,3V5c0,-1.1 -0.9,-2 -2,-2z")
+}
+val BookmarkBorderIcon: ImageVector by lazy {
+    vectorIcon("BookmarkBorder", "M17,3H7c-1.1,0 -1.99,0.9 -1.99,2L5,21l7,-3 7,3V5c0,-1.1 -0.9,-2 -2,-2zM17,18l-5,-2.18L7,18V5h10v13z")
+}
+
+val GridIcon: ImageVector by lazy {
+    vectorIcon("Grid", "M3,3h8v8H3zM13,3h8v8h-8zM3,13h8v8H3zM13,13h8v8h-8z")
+}
+val ThumbIcon: ImageVector by lazy {
+    vectorIcon("Thumb", "M1,21h4V9H1v12zM23,10c0,-1.1 -0.9,-2 -2,-2h-6.31l0.95,-4.57 0.03,-0.32c0,-0.41 -0.17,-0.79 -0.44,-1.06L14.17,1 7.59,7.59C7.22,7.95 7,8.45 7,9v10c0,1.1 0.9,2 2,2h9c0.83,0 1.54,-0.5 1.84,-1.22l3.02,-7.05c0.09,-0.23 0.14,-0.47 0.14,-0.73v-2z")
+}
+val TrailerIcon: ImageVector by lazy {
+    vectorIcon("Trailer", "M18,4l2,4h-3l-2,-4h-2l2,4h-3l-2,-4H8l2,4H7L5,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V4h-4z")
+}
+
+val PauseIcon: ImageVector by lazy { vectorIcon("Pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z") }
+val SubtitlesIcon: ImageVector by lazy {
+    vectorIcon("Subtitles", "M20,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2zM4,12h4v2H4v-2zM14,18H4v-2h10v2zM20,18h-4v-2h4v2zM20,14H10v-2h10v2z")
+}
+val MusicIcon: ImageVector by lazy {
+    vectorIcon("Music", "M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z")
+}
+val EpisodesIcon: ImageVector by lazy {
+    vectorIcon("Episodes", "M4,6H2v14c0,1.1 0.9,2 2,2h14v-2H4V6zM20,2H8c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM12,14.5v-9l6,4.5 -6,4.5z")
+}
+val LinkIcon: ImageVector by lazy {
+    vectorIcon("Links", "M3.9,12c0,-1.71 1.39,-3.1 3.1,-3.1h4V7H7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5h4v-1.9H7c-1.71,0 -3.1,-1.39 -3.1,-3.1zM8,13h8v-2H8v2zM17,7h-4v1.9h4c1.71,0 3.1,1.39 3.1,3.1s-1.39,3.1 -3.1,3.1h-4V17h4c2.76,0 5,-2.24 5,-5s-2.24,-5 -5,-5z")
+}
+val AspectIcon: ImageVector by lazy {
+    vectorIcon("Aspect", "M7,14H5v5h5v-2H7v-3zM5,10h2V7h3V5H5v5zM17,17h-3v2h5v-5h-2v3zM14,5v2h3v3h2V5h-5z")
+}
+val HistoryIcon: ImageVector by lazy {
+    vectorIcon("Previous channel", "M13,3c-4.97,0 -9,4.03 -9,9H1l3.89,3.89 0.07,0.14L9,12H6c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08V8H12z")
+}

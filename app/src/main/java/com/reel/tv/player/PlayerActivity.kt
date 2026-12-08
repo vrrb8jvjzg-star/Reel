@@ -1,0 +1,1176 @@
+package com.reel.tv.player
+
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import com.reel.tv.ui.AspectIcon
+import com.reel.tv.ui.EpisodesIcon
+import com.reel.tv.ui.LinkIcon
+import com.reel.tv.ui.MusicIcon
+import com.reel.tv.ui.SubtitlesIcon
+import java.util.Locale
+import com.reel.tv.data.Episode
+import com.reel.tv.data.Http
+import com.reel.tv.data.Launcher
+import com.reel.tv.data.Library
+import com.reel.tv.data.PlayRequest
+import com.reel.tv.data.Debrid
+import com.reel.tv.data.Prefs
+import com.reel.tv.data.Segment
+import com.reel.tv.data.SegmentKind
+import com.reel.tv.data.Segments
+import com.reel.tv.data.Source
+import com.reel.tv.data.Tmdb
+import com.reel.tv.data.Trakt
+import com.reel.tv.data.Trailers
+import com.reel.tv.ui.Accent
+import com.reel.tv.ui.ReelTheme
+import com.reel.tv.ui.Surface2
+import com.reel.tv.ui.TextPrimary
+import com.reel.tv.ui.TextSecondary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@OptIn(UnstableApi::class)
+object TrailerMedia {
+    private val factory by lazy { ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(Http.client)) }
+
+    fun source(st: Trailers.Streams, withAudio: Boolean): MediaSource {
+        val video = factory.createMediaSource(MediaItem.fromUri(st.video))
+        val audio = st.audio
+        if (!withAudio || audio == null) return video
+        return MergingMediaSource(video, factory.createMediaSource(MediaItem.fromUri(audio)))
+    }
+}
+
+/**
+ * Full-screen player: Dolby Vision / HDR10 / HDR10+ via the TV's hardware decoders (SurfaceView),
+ * Atmos/TrueHD/DTS passthrough with an FFmpeg fallback, big buffers for remuxes, skip intro/recap/credits,
+ * up-next countdown, source fallback, and progress tracking.
+ */
+@OptIn(UnstableApi::class)
+class PlayerActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_REQUEST = "reel.request"
+        const val EXTRA_TRAILER = "reel.trailer"
+        const val EXTRA_TRAILER_NAME = "reel.trailer_name"
+        private const val UP_NEXT_SECONDS = 10
+        private const val MAX_FALLBACKS = 8
+    }
+
+    data class UpNext(val label: String, val secondsLeft: Int)
+    data class OverlayState(
+        val status: String? = null,
+        val skip: Segment? = null,
+        val upNext: UpNext? = null,
+        val message: String? = null,
+    )
+
+    private lateinit var player: ExoPlayer
+    private lateinit var playerView: PlayerView
+    private val overlay = mutableStateOf(OverlayState())
+
+    private var req: PlayRequest? = null
+    private var sourceIndex = 0
+    private var attempts = 0
+    private var startPos = 0L
+    private var lastPos = 0L
+    private var playedOnThisSource = false
+    private var retriedSameSource = false
+    private var switching = false
+    private var fpsMatched = false
+    private var lastSave = 0L
+
+    private var generation = 0
+    private var segments: List<Segment> = emptyList()
+    private var nextEp: Episode? = null
+    private var upNextDismissed = false
+    private var upNextShownAt = 0L
+    private var messageJob: Job? = null
+    private var fractionSeekDone = false
+    private var pausedAt = 0L
+    private val hud = mutableStateOf(HudState())
+    private var hideJob: Job? = null
+    private var scrubJob: Job? = null
+    private var showsSeasons: List<Int> = emptyList()
+    private var scrobbling = false
+    private val autoSkipped = HashSet<Long>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        player = buildPlayer()
+        playerView = PlayerView(this).apply {
+            player = this@PlayerActivity.player
+            useController = false // our own DebridStream-style controls (PlayerHud)
+            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+            keepScreenOn = true
+        }
+        applySubtitleStyle()
+        val overlayView = ComposeView(this).apply {
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            setContent {
+                ReelTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        PlayerHud(hud.value)
+                        PlayerOverlay(overlay.value)
+                    }
+                }
+            }
+        }
+        val root = FrameLayout(this).apply {
+            addView(playerView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(overlayView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        setContentView(root)
+        playerView.requestFocus()
+
+        val trailer = intent.getStringExtra(EXTRA_TRAILER)
+        if (trailer != null) {
+            startTrailer(trailer, intent.getStringExtra(EXTRA_TRAILER_NAME) ?: "Trailer")
+            return
+        }
+
+        val r = runCatching { PlayRequest.fromJson(intent.getStringExtra(EXTRA_REQUEST)!!) }.getOrNull()
+        if (r == null || r.sources.isEmpty()) { finish(); return }
+        req = r
+        player.addListener(listener)
+        loadExtras()
+        playSource(r.startIndex.coerceIn(0, r.sources.lastIndex), r.resumeMs)
+        lifecycleScope.launch {
+            while (isActive) { delay(500); tick() }
+        }
+    }
+
+    // ---------------------------------------------------------------- player setup
+
+    private fun buildPlayer(): ExoPlayer {
+        val renderers = object : DefaultRenderersFactory(this) {
+            // "Downmix surround to stereo": decode everything to stereo PCM instead of passing it through.
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
+                if (Prefs.downmixStereo) DefaultAudioSink.Builder(context).setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES).build()
+                else super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+        }
+            // FFmpeg only when the TV can't decode/pass through, or first if "Force software audio" is on.
+            .setExtensionRendererMode(
+                if (Prefs.forceSoftwareAudio) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            )
+            .setEnableDecoderFallback(true) // e.g. DV profile 7 -> plays the HDR10 base layer on non-DV decoders
+        val selector = DefaultTrackSelector(this)
+        selector.setParameters(
+            selector.buildUponParameters()
+                .setPreferredAudioLanguage("en")
+                // Subtitles start Off, even when a file marks a track as default.
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .apply { if (Prefs.downmixStereo) setMaxAudioChannelCount(2) }
+                .build()
+        )
+        // Remuxes run at 40-100 Mbps: buffer generously so Wi-Fi hiccups don't stall.
+        val load = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
+            .setTargetBufferBytes(160 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+        val dataSource = OkHttpDataSource.Factory(Http.client).setUserAgent(Http.UA)
+        return ExoPlayer.Builder(this, renderers)
+            .setTrackSelector(selector)
+            .setLoadControl(load)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(30_000)
+            .build()
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_READY) {
+                setStatus(null)
+                val r = req
+                if (r != null && !fractionSeekDone && r.resumeMs == 0L && r.resumeFraction > 0f && player.duration > 0) {
+                    fractionSeekDone = true
+                    player.seekTo((player.duration * r.resumeFraction).toLong())
+                }
+            }
+            if (state == Player.STATE_ENDED) onEnded()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) { playedOnThisSource = true; attempts = 0 }
+            if (isPlaying) scrobble("start") else if (scrobbling && player.playbackState == Player.STATE_READY) scrobble("pause")
+            // "Rewind after pause": back 5 s when you resume after a break of more than 10 s.
+            if (!isPlaying && player.playbackState == Player.STATE_READY) pausedAt = SystemClock.elapsedRealtime()
+            if (isPlaying && pausedAt > 0 && Prefs.rewindAfterPause && SystemClock.elapsedRealtime() - pausedAt > 10_000) {
+                player.seekTo((player.currentPosition - 5_000).coerceAtLeast(0))
+            }
+            if (isPlaying) pausedAt = 0L
+            hud.value = hud.value.copy(playing = isPlaying)
+            scheduleHide()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (switching) return
+            if (playedOnThisSource && !retriedSameSource) {
+                // Mid-film network blip: try the same link once from where we were.
+                retriedSameSource = true
+                flash("Connection dropped, reconnecting…")
+                player.prepare()
+                player.seekTo(lastPos)
+                player.playWhenReady = true
+                return
+            }
+            sourceFailed(error.errorCodeName)
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            player.videoFormat?.frameRate?.let { matchFrameRate(it) }
+            reapplySubtitleChoice()
+        }
+    }
+
+    // ---------------------------------------------------------------- sources
+
+    private fun describe(s: Source): String {
+        val res = when (s.resolution) { 2160 -> "4K"; 0 -> ""; else -> "${s.resolution}p" }
+        return listOf(res, s.tags.filter { it in setOf("DV", "HDR10+", "HDR", "REMUX") }.joinToString(" "), s.sizeText)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    private fun playSource(i: Int, startMs: Long) {
+        val r = req ?: return
+        sourceIndex = i
+        startPos = startMs
+        playedOnThisSource = false
+        retriedSameSource = false
+        fpsMatched = false
+        val src = r.sources[i]
+        setStatus("${r.displayTitle}\n${describe(src)}")
+        lifecycleScope.launch {
+            val url = try {
+                Debrid.resolve(src, r.season, r.episode)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                sourceFailed(e.message ?: "couldn't open link")
+                return@launch
+            }
+            val item = MediaItem.Builder()
+                .setUri(url)
+                .setSubtitleConfigurations(subtitleConfigs(r))
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build())
+                .build()
+            player.setMediaItem(item, startMs)
+            player.prepare()
+            player.playWhenReady = true
+        }
+    }
+
+    private fun sourceFailed(reason: String) {
+        val r = req ?: return
+        attempts++
+        val next = sourceIndex + 1
+        if (attempts <= MAX_FALLBACKS && next < r.sources.size) {
+            flash("That source didn't play ($reason). Trying the next one…")
+            playSource(next, if (playedOnThisSource) lastPos else startPos)
+        } else {
+            setStatus(null)
+            flash("Couldn't play this: $reason")
+            lifecycleScope.launch { delay(4000); finish() }
+        }
+    }
+
+    /** OpenSubtitles results: English SRT only. */
+    private fun subtitleConfigs(r: PlayRequest): List<MediaItem.SubtitleConfiguration> =
+        r.subs
+            .filter { it.lang.lowercase() in setOf("en", "eng") }
+            .filterNot { it.url.lowercase().let { u -> u.endsWith(".vtt") || u.endsWith(".ass") || u.endsWith(".ssa") } }
+            .take(4)
+            .mapIndexed { i, s ->
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(s.url))
+                    .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                    .setLanguage("en")
+                    .setLabel("OpenSubtitles ${i + 1}")
+                    .build()
+            }
+
+    // ---------------------------------------------------------------- subtitle picker (English SRT + SDH only)
+
+    private data class SubOption(val label: String, val group: Tracks.Group?, val trackIndex: Int, val sdh: Boolean)
+    private enum class SubChoice { OFF, ENGLISH, SDH }
+
+    private var subOptions: List<SubOption> = emptyList()
+    private var subChoice = SubChoice.OFF
+    private var subAppliedFor: String? = null
+    private val sdhLabel = Regex("""(?i)\b(sdh|hi|cc|hearing)\b""")
+
+    private fun subtitleOptions(): List<SubOption> {
+        val inFile = mutableListOf<SubOption>()
+        val online = mutableListOf<SubOption>()
+        player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                val f = g.getTrackFormat(i)
+                val lang = f.language?.lowercase() ?: continue
+                if (lang != "en" && lang != "eng" && !lang.startsWith("en-")) continue
+                // Embedded or downloaded SRT (Media3 reports parsed subtitles' original type in `codecs`).
+                val srt = f.sampleMimeType == MimeTypes.APPLICATION_SUBRIP || f.codecs == MimeTypes.APPLICATION_SUBRIP
+                if (!srt) continue
+                val label = f.label ?: ""
+                if ((f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || label.contains("forced", ignoreCase = true)) continue
+                val sdh = (f.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND) != 0 || sdhLabel.containsMatchIn(label)
+                val name = if (sdh) "English SDH" else "English"
+                if (label.startsWith("OpenSubtitles")) online += SubOption("$name · $label", g, i, sdh)
+                else inFile += SubOption("$name · in the file", g, i, sdh)
+            }
+        }
+        return listOf(SubOption("Off", null, -1, false)) +
+            inFile.sortedBy { it.sdh } + online.sortedBy { it.sdh }
+    }
+
+    private fun applySub(o: SubOption) {
+        val b = player.trackSelectionParameters.buildUpon()
+        if (o.group == null) {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        } else {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, o.trackIndex))
+        }
+        player.trackSelectionParameters = b.build()
+        subChoice = when { o.group == null -> SubChoice.OFF; o.sdh -> SubChoice.SDH; else -> SubChoice.ENGLISH }
+        subAppliedFor = player.currentMediaItem?.localConfiguration?.uri?.toString()
+    }
+
+    /** Keeps English / English SDH on when the next episode or a fallback source starts. */
+    private fun reapplySubtitleChoice() {
+        if (subChoice == SubChoice.OFF) return
+        val key = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+        if (key == subAppliedFor) return
+        val opts = subtitleOptions().filter { it.group != null }
+        if (opts.isEmpty()) return
+        val pick = opts.firstOrNull { it.sdh == (subChoice == SubChoice.SDH) } ?: opts.first()
+        val keep = subChoice
+        applySub(pick)
+        subChoice = keep
+    }
+
+    // ---------------------------------------------------------------- skip / up next / progress
+
+    private fun loadExtras() {
+        val r = req ?: return
+        val gen = ++generation
+        autoSkipped.clear()
+        fractionSeekDone = false
+        segments = emptyList()
+        nextEp = null
+        upNextDismissed = false
+        upNextShownAt = 0L
+        lifecycleScope.launch {
+            val segs = runCatching { Segments.fetch(r.title, r.imdbId, r.season, r.episode) }.getOrDefault(emptyList())
+            if (gen == generation) segments = segs
+        }
+        if (r.season != null && r.episode != null) {
+            lifecycleScope.launch {
+                val n = runCatching { Tmdb.nextEpisode(r.title.tmdbId, r.season, r.episode) }.getOrNull()
+                if (gen == generation) nextEp = n
+            }
+        }
+    }
+
+    private fun tick() {
+        val r = req ?: return
+        if (switching) return
+        val dur = player.duration
+        val pos = player.currentPosition
+        if (dur == C.TIME_UNSET || dur <= 0) return
+        if (playedOnThisSource) lastPos = pos
+
+        val skippable = segments.firstOrNull {
+            it.kind != SegmentKind.CREDITS && pos >= it.startMs && pos < (it.endMs ?: (it.startMs + 90_000)) - 1_000
+        }
+        val credits = segments.firstOrNull { it.kind == SegmentKind.CREDITS }
+        val creditsSkip = if (!r.isEpisode && credits != null && pos >= credits.startMs && pos < dur - 5_000) credits else null
+
+        var upNext: UpNext? = null
+        val n = nextEp
+        if (r.isEpisode && Prefs.autoplayNext && n != null && !upNextDismissed) {
+            val trigger = credits?.startMs?.takeIf { it < dur } ?: (dur - 30_000)
+            if (pos >= trigger) {
+                if (!player.isPlaying) {
+                    upNextShownAt = 0L
+                } else {
+                    if (upNextShownAt == 0L) upNextShownAt = SystemClock.elapsedRealtime()
+                    val left = UP_NEXT_SECONDS - ((SystemClock.elapsedRealtime() - upNextShownAt) / 1000).toInt()
+                    if (left <= 0) { playNext(); return }
+                    upNext = UpNext("S${n.season}:E${n.number} · ${n.name}", left)
+                }
+            } else upNextShownAt = 0L
+        }
+
+        if (skippable != null && Prefs.autoSkipIntro && skippable.startMs !in autoSkipped) {
+            autoSkipped += skippable.startMs
+            player.seekTo(skippable.endMs ?: (pos + 85_000))
+            flash("Skipped ${if (skippable.kind == SegmentKind.RECAP) "recap" else "intro"}")
+            return
+        }
+
+        val cur = overlay.value
+        val newSkip = if (upNext == null) skippable ?: creditsSkip else null
+        if (cur.skip != newSkip || cur.upNext != upNext) overlay.value = cur.copy(skip = newSkip, upNext = upNext)
+
+        if (SystemClock.elapsedRealtime() - lastSave > 10_000) saveProgress()
+        if (hud.value.visible) refreshHud()
+    }
+
+    private fun progressPercent(): Double {
+        val dur = player.duration
+        return if (dur > 0 && dur != C.TIME_UNSET) player.currentPosition * 100.0 / dur else 0.0
+    }
+
+    /** Tells Trakt what you're watching: start / pause / stop (stop at ≥80% marks it watched). */
+    private fun scrobble(action: String, percent: Double = progressPercent()) {
+        val r = req ?: return
+        when (action) {
+            "start" -> scrobbling = true
+            "stop" -> { if (!scrobbling) return; scrobbling = false }
+        }
+        Trakt.scrobble(action, r.title, r.season, r.episode, percent)
+    }
+
+    private fun saveProgress(ended: Boolean = false) {
+        val r = req ?: return
+        val dur = player.duration
+        if (dur == C.TIME_UNSET || dur <= 0) return
+        val pos = if (ended) dur else player.currentPosition
+        val n = nextEp
+        Library.saveProgress(r.title, r.season, r.episode, r.episodeName, pos, dur, n?.let { Triple(it.season, it.number, it.name) })
+        lastSave = SystemClock.elapsedRealtime()
+    }
+
+    private fun onEnded() {
+        val r = req ?: return
+        saveProgress(ended = true)
+        scrobble("stop", 100.0)
+        if (r.isEpisode && Prefs.autoplayNext && nextEp != null) playNext() else finish()
+    }
+
+    private fun doSkip(seg: Segment) {
+        when (seg.kind) {
+            SegmentKind.CREDITS -> { saveProgress(ended = true); scrobble("stop", maxOf(progressPercent(), 95.0)); finish() }
+            else -> player.seekTo(seg.endMs ?: (player.currentPosition + 85_000))
+        }
+        overlay.value = overlay.value.copy(skip = null)
+    }
+
+    private fun playNext() {
+        val n = nextEp ?: return
+        playEpisode(n.season, n.number, n.name, finished = true)
+    }
+
+    /** Picked from the Episodes panel. */
+    private fun switchEpisode(season: Int, number: Int, name: String) {
+        hud.value = hud.value.copy(panel = null, zone = HudZone.HIDDEN)
+        playEpisode(season, number, name, finished = false)
+    }
+
+    private fun playEpisode(season: Int, number: Int, name: String, finished: Boolean) {
+        val r = req ?: return
+        val n = Episode(season, number, name, "", null, null, null)
+        if (switching) return
+        switching = true
+        if (finished) {
+            saveProgress(ended = true)
+            scrobble("stop", maxOf(progressPercent(), 95.0))
+        } else {
+            saveProgress()
+            scrobble("stop")
+        }
+        player.stop()
+        overlay.value = OverlayState(status = "${r.title.name}\nS${n.season}:E${n.number} · ${n.name}")
+        lifecycleScope.launch {
+            try {
+                val found = Launcher.find(r.title, n.season, n.number)
+                // Keep the same release group/quality across a binge when possible.
+                val bg = r.sources.getOrNull(sourceIndex)?.bingeGroup
+                val ordered = if (bg != null) found.sources.sortedByDescending { it.bingeGroup == bg } else found.sources
+                req = r.copy(
+                    season = n.season, episode = n.number, episodeName = n.name,
+                    sources = ordered.take(60), startIndex = 0, subs = found.subs, resumeMs = 0,
+                )
+                attempts = 0
+                loadExtras()
+                switching = false
+                playSource(0, Library.resumePosition(r.title, n.season, n.number))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                switching = false
+                setStatus(null)
+                flash("Next episode: ${e.message}")
+                delay(4000)
+                finish()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- display mode
+
+    /** Switch the TV to a refresh rate that's a clean multiple of the film's frame rate (no 24p judder). */
+    private fun matchFrameRate(fps: Float) {
+        if (!Prefs.matchFrameRate || fps <= 1f || fpsMatched) return
+        fpsMatched = true
+        runCatching {
+            @Suppress("DEPRECATION")
+            val display = windowManager.defaultDisplay
+            val cur = display.mode
+            val best = display.supportedModes
+                .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                .filter { m ->
+                    val k = (m.refreshRate / fps).roundToInt()
+                    k in 1..2 && abs(m.refreshRate - k * fps) < 0.06f
+                }
+                .maxByOrNull { it.refreshRate }
+            if (best != null && best.modeId != cur.modeId) {
+                window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- trailer mode
+
+    private fun startTrailer(key: String, name: String) {
+        setStatus("$name\nTrailer")
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) setStatus(null)
+                if (state == Player.STATE_ENDED) finish()
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                flash("Trailer unavailable")
+                lifecycleScope.launch { delay(2500); finish() }
+            }
+        })
+        lifecycleScope.launch {
+            val st = Trailers.resolve(key)
+            if (st == null) {
+                setStatus(null); flash("Trailer unavailable"); delay(2500); finish(); return@launch
+            }
+            player.setMediaSource(TrailerMedia.source(st, withAudio = true))
+            player.prepare()
+            player.playWhenReady = true
+        }
+    }
+
+    // ---------------------------------------------------------------- controls (PlayerHud)
+
+    private fun hudButtons(): List<HudButton> {
+        val r = req
+        val audio = currentAudioLabel()
+        return buildList {
+            add(HudButton("subs", "Subtitles", SubtitlesIcon))
+            add(HudButton("audio", audio ?: "Audio", MusicIcon))
+            if (r?.isEpisode == true) add(HudButton("episodes", "Episodes", EpisodesIcon))
+            add(HudButton("links", null, LinkIcon))
+            add(HudButton("aspect", null, AspectIcon))
+            add(HudButton("options", null, Icons.Default.Settings))
+        }
+    }
+
+    /** Title, badges (4K · HDR10 · 5.4 GB · Premiumize), position, clock. */
+    private fun refreshHud() {
+        val r = req ?: return
+        val src = r.sources.getOrNull(sourceIndex)
+        val vf = player.videoFormat
+        val res = when {
+            (vf?.height ?: 0) >= 1600 || src?.resolution == 2160 -> "4K"
+            (vf?.height ?: 0) >= 1000 -> "1080p"
+            (vf?.height ?: 0) >= 700 -> "720p"
+            src != null && src.resolution > 0 -> "${src.resolution}p"
+            else -> null
+        }
+        val hdr = when {
+            vf?.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION || src?.tags?.contains("DV") == true && vf?.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "DOLBY VISION"
+            src?.tags?.contains("HDR10+") == true -> "HDR10+"
+            vf?.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10"
+            vf?.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
+            else -> null
+        }
+        val dur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+        val bitrate = if (Prefs.showBitrate) {
+            val bps = vf?.bitrate?.takeIf { it > 0 }?.toLong()
+                ?: if (src != null && src.sizeBytes > 0 && dur > 0) src.sizeBytes * 8 * 1000 / dur else null
+            bps?.let { String.format(Locale.UK, "%.1f Mbps", it / 1e6) }
+        } else null
+        val provider = when {
+            Prefs.hideProvider || src == null -> null
+            "VOD" in src.tags -> src.addon
+            src.cached == true || src.infoHash != null -> Prefs.debridProvider.label
+            else -> src.addon
+        }
+        val n = nextEp
+        hud.value = hud.value.copy(
+            title = r.title.name,
+            subtitle = if (r.isEpisode) "S${r.season}:E${r.episode}" + (r.episodeName?.let { " - $it" } ?: "") else r.title.year,
+            badges = listOfNotNull(res, hdr, src?.sizeText?.ifBlank { null }, bitrate),
+            provider = provider,
+            playing = player.isPlaying,
+            position = player.currentPosition,
+            duration = dur,
+            buffered = player.bufferedPosition,
+            clock = System.currentTimeMillis(),
+            showTimeLeft = Prefs.showTimeLeft,
+            nextLabel = if (r.isEpisode && n != null) "Next episode" else null,
+            buttons = hudButtons(),
+        )
+    }
+
+    private fun showHud(zone: HudZone = HudZone.SEEK) {
+        refreshHud()
+        hud.value = hud.value.copy(zone = zone, button = hud.value.button.coerceIn(0, (hud.value.buttons.size - 1).coerceAtLeast(0)))
+        scheduleHide()
+    }
+
+    private fun hideHud() {
+        hud.value = hud.value.copy(zone = HudZone.HIDDEN, panel = null, scrubTo = null)
+    }
+
+    /** Controls fade after 5 s while playing (never while paused or with a panel open). */
+    private fun scheduleHide() {
+        hideJob?.cancel()
+        hideJob = lifecycleScope.launch {
+            delay(5_000)
+            val h = hud.value
+            if (player.isPlaying && h.panel == null && h.scrubTo == null) hideHud()
+        }
+    }
+
+    /** ◀ ▶ on the seek bar: move a preview marker, jump when you stop pressing. */
+    private fun scrub(deltaMs: Long) {
+        val dur = player.duration.takeIf { it > 0 } ?: return
+        val from = hud.value.scrubTo ?: player.currentPosition
+        hud.value = hud.value.copy(scrubTo = (from + deltaMs).coerceIn(0, dur - 1_000))
+        scrubJob?.cancel()
+        scrubJob = lifecycleScope.launch {
+            delay(700)
+            commitScrub()
+        }
+    }
+
+    private fun commitScrub() {
+        val to = hud.value.scrubTo ?: return
+        scrubJob?.cancel()
+        player.seekTo(to)
+        hud.value = hud.value.copy(scrubTo = null, position = to)
+        scheduleHide()
+    }
+
+    private fun pressButton(id: String) {
+        when (id) {
+            "subs" -> openPanel(HudPanel.SUBTITLES)
+            "audio" -> openPanel(HudPanel.AUDIO)
+            "episodes" -> openPanel(HudPanel.EPISODES)
+            "links" -> openPanel(HudPanel.LINKS)
+            "options" -> openPanel(HudPanel.OPTIONS)
+            "aspect" -> {
+                val (mode, name) = when (playerView.resizeMode) {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Zoom (fill the screen)"
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretch"
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit (original)"
+                }
+                playerView.resizeMode = mode
+                flash("Aspect: $name")
+            }
+        }
+    }
+
+    // ---- side panels
+
+    private fun openPanel(p: HudPanel, keepIndex: Boolean = false) {
+        val items = when (p) {
+            HudPanel.SUBTITLES -> subtitleItems()
+            HudPanel.AUDIO -> audioItems()
+            HudPanel.LINKS -> linkItems()
+            HudPanel.OPTIONS -> optionItems()
+            HudPanel.EPISODES -> {
+                hud.value = hud.value.copy(panel = p, items = emptyList(), panelIndex = 0)
+                hideJob?.cancel()
+                loadEpisodes(hud.value.season ?: req?.season ?: 1)
+                return
+            }
+        }
+        val first = items.indexOfFirst { it.checked && !it.header }.takeIf { it >= 0 } ?: items.indexOfFirst { !it.header }.coerceAtLeast(0)
+        val idx = if (keepIndex) hud.value.panelIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else first
+        hud.value = hud.value.copy(panel = p, items = items, panelIndex = idx)
+        hideJob?.cancel()
+    }
+
+    private fun refreshPanel() { hud.value.panel?.let { openPanel(it, keepIndex = true) } }
+
+    private fun movePanel(delta: Int) {
+        val items = hud.value.items
+        if (items.isEmpty()) return
+        var i = hud.value.panelIndex
+        repeat(items.size) {
+            i = (i + delta).coerceIn(0, items.lastIndex)
+            if (!items[i].header) { hud.value = hud.value.copy(panelIndex = i); return }
+        }
+    }
+
+    private fun subtitleItems(): List<PanelItem> {
+        subOptions = subtitleOptions()
+        val sizes = listOf("Small", "Medium", "Large", "Extra large")
+        val selected = subOptions.indexOfFirst { o -> o.group != null && o.group.isTrackSelected(o.trackIndex) }
+        return buildList {
+            add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
+                Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
+            }))
+            add(PanelItem("Background box", toggle = Prefs.subtitleBackground, action = {
+                Prefs.subtitleBackground = !Prefs.subtitleBackground; applySubtitleStyle(); refreshPanel()
+            }))
+            val inFile = subOptions.filter { it.group != null && !it.label.contains("OpenSubtitles") }
+            val online = subOptions.filter { it.label.contains("OpenSubtitles") }
+            add(PanelItem("In this file", header = true))
+            add(PanelItem("None", checked = selected <= 0, action = { applySub(subOptions[0]); refreshPanel() }))
+            inFile.forEach { o ->
+                add(PanelItem(if (o.sdh) "English - SDH" else "English", tag = null, sub = "SRT", checked = o.group?.isTrackSelected(o.trackIndex) == true,
+                    action = { applySub(o); refreshPanel() }))
+            }
+            if (online.isNotEmpty()) {
+                add(PanelItem("OpenSubtitles · English, most downloaded first", header = true))
+                online.forEach { o ->
+                    add(PanelItem(o.label.substringAfter("· "), sub = "SRT", checked = o.group?.isTrackSelected(o.trackIndex) == true,
+                        action = { applySub(o); refreshPanel() }))
+                }
+            }
+        }
+    }
+
+    private fun applySubtitleStyle() {
+        val sv = playerView.subtitleView ?: return
+        val scale = listOf(0.8f, 1f, 1.25f, 1.55f)[Prefs.subtitleSize.coerceIn(0, 3)]
+        sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+        sv.setStyle(
+            CaptionStyleCompat(
+                android.graphics.Color.WHITE,
+                if (Prefs.subtitleBackground) android.graphics.Color.argb(170, 0, 0, 0) else android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                android.graphics.Color.BLACK,
+                null,
+            )
+        )
+    }
+
+    private fun codecName(f: androidx.media3.common.Format): String {
+        val m = f.sampleMimeType ?: ""
+        val base = when {
+            m == MimeTypes.AUDIO_E_AC3_JOC || f.codecs?.contains("ec+3") == true -> "Dolby Digital+ Atmos"
+            m == MimeTypes.AUDIO_E_AC3 -> "Dolby Digital+"
+            m == MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            m == MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+            m == MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+            m == MimeTypes.AUDIO_DTS_X -> "DTS:X"
+            m == MimeTypes.AUDIO_DTS -> "DTS"
+            m == MimeTypes.AUDIO_AAC -> "AAC"
+            m == MimeTypes.AUDIO_OPUS -> "Opus"
+            m == MimeTypes.AUDIO_FLAC -> "FLAC"
+            else -> m.substringAfter('/').uppercase()
+        }
+        val ch = when (f.channelCount) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> if (f.channelCount > 0) "${f.channelCount}ch" else "" }
+        return listOf(base, ch).filter { it.isNotBlank() }.joinToString(" ")
+    }
+
+    private fun langName(code: String?): String =
+        code?.let { runCatching { Locale(it).displayLanguage }.getOrNull()?.ifBlank { null } } ?: "Unknown"
+
+    private fun currentAudioLabel(): String? {
+        val g = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected } ?: return null
+        val i = (0 until g.length).firstOrNull { g.isTrackSelected(it) } ?: return null
+        val f = g.getTrackFormat(i)
+        val ch = when (f.channelCount) { 2 -> "2.0"; 6 -> "5.1"; 8 -> "7.1"; else -> "" }
+        return "${langName(f.language)} $ch".trim()
+    }
+
+    private fun audioItems(): List<PanelItem> = buildList {
+        add(PanelItem("Audio Options", "Downmix to stereo: ${if (Prefs.downmixStereo) "On" else "Off"} · Software audio: ${if (Prefs.forceSoftwareAudio) "On" else "Off"}",
+            action = { openPanel(HudPanel.OPTIONS) }))
+        player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { g ->
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i, true)) continue
+                val f = g.getTrackFormat(i)
+                add(PanelItem(langName(f.language), tag = null, sub = codecName(f) + (f.label?.let { " · $it" } ?: ""),
+                    checked = g.isTrackSelected(i),
+                    action = {
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                        flash("Audio: ${langName(f.language)} ${codecName(f)}")
+                        lifecycleScope.launch { delay(300); refreshPanel(); refreshHud() }
+                    }))
+            }
+        }
+    }
+
+    private fun linkItems(): List<PanelItem> {
+        val r = req ?: return emptyList()
+        val indexed = r.sources.withIndex().toList()
+        val debrid = indexed.filter { "VOD" !in it.value.tags }
+        val vod = indexed.filter { "VOD" in it.value.tags }
+        fun item(iv: IndexedValue<Source>): PanelItem {
+            val src = iv.value
+            val res = when (src.resolution) { 2160 -> "4K"; 0 -> null; else -> "${src.resolution}p" }
+            val meta = listOf(
+                src.sizeText,
+                src.tags.filter { it in setOf("DV", "HDR10+", "HDR", "REMUX", "HEVC", "AV1", "ATMOS", "TRUEHD", "DTS-HD", "DD+") }.joinToString(" "),
+                if ("VOD" in src.tags) src.addon else if (src.cached == true) "${Prefs.debridProvider.label} ⚡" else src.addon,
+            ).filter { it.isNotBlank() }.joinToString("  ·  ")
+            return PanelItem(src.release.ifBlank { src.name }, sub = meta, tag = res, checked = iv.index == sourceIndex, action = {
+                if (iv.index != sourceIndex) {
+                    flash("Switching link…")
+                    attempts = 0
+                    playSource(iv.index, player.currentPosition)
+                }
+                hud.value = hud.value.copy(panel = null)
+                showHud(HudZone.SEEK)
+            })
+        }
+        return buildList {
+            if (debrid.isNotEmpty()) add(PanelItem(Prefs.debridProvider.label, header = true))
+            debrid.forEach { add(item(it)) }
+            if (vod.isNotEmpty()) add(PanelItem("Other sources · IPTV VOD", header = true))
+            vod.forEach { add(item(it)) }
+        }
+    }
+
+    private fun optionItems(): List<PanelItem> {
+        fun t(label: String, value: Boolean, sub: String? = null, set: (Boolean) -> Unit) =
+            PanelItem(label, sub = sub, toggle = value, action = { set(!value); refreshPanel(); refreshHud() })
+        return listOf(
+            t("Show time left", Prefs.showTimeLeft) { Prefs.showTimeLeft = it },
+            t("Hide provider name", Prefs.hideProvider) { Prefs.hideProvider = it },
+            t("Show video bitrate", Prefs.showBitrate) { Prefs.showBitrate = it },
+            t("Rewind after pause", Prefs.rewindAfterPause, "Back 5 seconds when you resume") { Prefs.rewindAfterPause = it },
+            t("Stop auto play next episode", !Prefs.autoplayNext) { Prefs.autoplayNext = !it },
+            t("Skip intros automatically", Prefs.autoSkipIntro) { Prefs.autoSkipIntro = it },
+            t("Force software audio", Prefs.forceSoftwareAudio, "Decode with FFmpeg instead of passthrough") {
+                Prefs.forceSoftwareAudio = it; rebuildPlayer()
+            },
+            t("Downmix surround sound to stereo", Prefs.downmixStereo, "Every track decoded and folded to two channels") {
+                Prefs.downmixStereo = it; rebuildPlayer()
+            },
+        )
+    }
+
+    /** Audio settings need a fresh player: rebuild it and carry on from the same spot. */
+    private fun rebuildPlayer() {
+        val pos = player.currentPosition
+        val trackParams = player.trackSelectionParameters
+        player.removeListener(listener)
+        player.release()
+        player = buildPlayer()
+        player.trackSelectionParameters = trackParams.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setMaxAudioChannelCount(if (Prefs.downmixStereo) 2 else Int.MAX_VALUE).build()
+        player.addListener(listener)
+        playerView.player = player
+        playSource(sourceIndex, pos)
+    }
+
+    private fun loadEpisodes(season: Int) {
+        val r = req ?: return
+        lifecycleScope.launch {
+            if (showsSeasons.isEmpty()) {
+                showsSeasons = runCatching { Tmdb.details(r.title.tmdbId, r.title.type).seasons.map { it.number }.filter { it > 0 } }.getOrDefault(listOf(season))
+            }
+            val eps = runCatching { Tmdb.season(r.title.tmdbId, season) }.getOrDefault(emptyList())
+            val items = eps.map { ep ->
+                val current = ep.season == r.season && ep.number == r.episode
+                PanelItem(
+                    "${ep.number}. ${ep.name}",
+                    sub = listOfNotNull(ep.runtime?.let { "${it}m" }, ep.airDate).joinToString(" · ") +
+                        (if (ep.overview.isNotBlank()) "\n${ep.overview}" else ""),
+                    image = Tmdb.img(ep.still, "w300"),
+                    checked = current,
+                    action = { if (!current) switchEpisode(ep.season, ep.number, ep.name) else hud.value = hud.value.copy(panel = null) },
+                )
+            }
+            if (hud.value.panel == HudPanel.EPISODES) {
+                val idx = items.indexOfFirst { it.checked }.takeIf { it >= 0 } ?: 0
+                hud.value = hud.value.copy(items = items, seasons = showsSeasons, season = season, panelIndex = idx)
+            }
+        }
+    }
+
+    // ---- keys
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (req == null) return super.dispatchKeyEvent(event)
+        val o = overlay.value
+        val code = event.keyCode
+        val isOk = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+        val up = event.action == KeyEvent.ACTION_UP
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val h = hud.value
+
+        // Media keys work everywhere.
+        when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (down) { if (player.isPlaying) player.pause() else player.play(); showHud(h.zone.takeIf { it != HudZone.HIDDEN } ?: HudZone.SEEK) }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) { showHud(HudZone.SEEK); scrub(30_000) }; return true }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) { showHud(HudZone.SEEK); scrub(-10_000) }; return true }
+        }
+
+        // Up Next card (when the controls are hidden)
+        if (!h.visible) o.upNext?.let {
+            if (isOk) { if (up) playNext(); return true }
+            if (code == KeyEvent.KEYCODE_BACK) {
+                if (up) { upNextDismissed = true; overlay.value = o.copy(upNext = null) }
+                return true
+            }
+        }
+
+        // A side panel is open: ▲▼ move, OK choose, ◀▶ season (episodes), Back close.
+        if (h.panel != null) {
+            when {
+                code == KeyEvent.KEYCODE_DPAD_DOWN -> if (down) movePanel(1)
+                code == KeyEvent.KEYCODE_DPAD_UP -> if (down) movePanel(-1)
+                isOk -> if (up) h.items.getOrNull(h.panelIndex)?.action?.invoke()
+                (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) && h.panel == HudPanel.EPISODES -> if (down) {
+                    val i = h.seasons.indexOf(h.season ?: -1)
+                    val next = h.seasons.getOrNull(i + if (code == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1)
+                    if (next != null) { hud.value = h.copy(season = next, items = emptyList()); loadEpisodes(next) }
+                }
+                code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_DPAD_LEFT -> if (up) { hud.value = h.copy(panel = null); scheduleHide() }
+            }
+            return true
+        }
+
+        // Skip Intro / Recap / Credits button (controls hidden)
+        val skip = o.skip
+        if (skip != null && !h.visible && isOk) { if (up) doSkip(skip); return true }
+
+        if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_CAPTIONS) {
+            if (up) { showHud(HudZone.BUTTONS); openPanel(HudPanel.SUBTITLES) }
+            return true
+        }
+
+        when (h.zone) {
+            HudZone.HIDDEN -> {
+                if (!down) return code != KeyEvent.KEYCODE_BACK || super.dispatchKeyEvent(event)
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { showHud(HudZone.SEEK); scrub(-10_000) }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { showHud(HudZone.SEEK); scrub(30_000) }
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> showHud(HudZone.SEEK)
+                    else -> if (isOk) showHud(HudZone.SEEK) else return super.dispatchKeyEvent(event)
+                }
+                return true
+            }
+            HudZone.SEEK -> when {
+                code == KeyEvent.KEYCODE_DPAD_LEFT -> if (down) scrub(if (event.repeatCount > 8) -60_000 else -10_000)
+                code == KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) scrub(if (event.repeatCount > 8) 120_000 else 30_000)
+                code == KeyEvent.KEYCODE_DPAD_DOWN -> if (down) hud.value = h.copy(zone = HudZone.BUTTONS)
+                code == KeyEvent.KEYCODE_DPAD_UP -> if (down && h.nextLabel != null) hud.value = h.copy(zone = HudZone.NEXT)
+                isOk -> if (up) { if (h.scrubTo != null) commitScrub() else if (player.isPlaying) player.pause() else player.play() }
+                code == KeyEvent.KEYCODE_BACK -> if (up) { if (h.scrubTo != null) hud.value = h.copy(scrubTo = null) else hideHud() }
+            }
+            HudZone.BUTTONS -> when {
+                code == KeyEvent.KEYCODE_DPAD_LEFT -> if (down) hud.value = h.copy(button = (h.button - 1).coerceAtLeast(0))
+                code == KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) hud.value = h.copy(button = (h.button + 1).coerceAtMost(h.buttons.lastIndex))
+                code == KeyEvent.KEYCODE_DPAD_UP -> if (down) hud.value = h.copy(zone = HudZone.SEEK)
+                isOk -> if (up) h.buttons.getOrNull(h.button)?.let { pressButton(it.id) }
+                code == KeyEvent.KEYCODE_BACK -> if (up) hideHud()
+            }
+            HudZone.NEXT -> when {
+                isOk -> if (up) { hideHud(); playNext() }
+                code == KeyEvent.KEYCODE_DPAD_DOWN -> if (down) hud.value = h.copy(zone = HudZone.SEEK)
+                code == KeyEvent.KEYCODE_BACK -> if (up) hideHud()
+            }
+        }
+        scheduleHide()
+        return true
+    }
+
+    // ---------------------------------------------------------------- overlay helpers
+
+    private fun setStatus(s: String?) { overlay.value = overlay.value.copy(status = s) }
+
+    private fun flash(msg: String) {
+        overlay.value = overlay.value.copy(message = msg)
+        messageJob?.cancel()
+        messageJob = lifecycleScope.launch {
+            delay(4000)
+            if (overlay.value.message == msg) overlay.value = overlay.value.copy(message = null)
+        }
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    override fun onPause() {
+        super.onPause()
+        if (req != null && !switching) {
+            saveProgress()
+            scrobble("stop")
+        }
+    }
+
+
+    override fun onStop() {
+        super.onStop()
+        player.pause()
+    }
+
+    override fun onDestroy() {
+        player.release()
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
+    Box(Modifier.fillMaxSize()) {
+        s.status?.let { text ->
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.7f))
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(color = Accent)
+                Spacer(Modifier.height(14.dp))
+                text.lines().forEachIndexed { i, line ->
+                    Text(
+                        line,
+                        color = if (i == 0) TextPrimary else TextSecondary,
+                        fontSize = if (i == 0) 18.sp else 14.sp,
+                        fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+        s.skip?.let { seg ->
+            Row(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 48.dp, bottom = 110.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White)
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(seg.kind.label, color = Color.Black, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("   OK", color = Color.Gray, fontSize = 13.sp)
+            }
+        }
+        s.upNext?.let { u ->
+            Column(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 48.dp, bottom = 110.dp)
+                    .width(360.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Surface2.copy(alpha = 0.95f))
+                    .padding(18.dp),
+            ) {
+                Text("UP NEXT", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(u.label, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Text("Playing in ${u.secondsLeft}s  ·  OK to play now  ·  Back to cancel", color = TextSecondary, fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { 1f - u.secondsLeft / 10f },
+                    color = Accent,
+                    trackColor = Color.White.copy(alpha = 0.2f),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        s.message?.let { m ->
+            Text(
+                m,
+                color = TextPrimary,
+                fontSize = 15.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.75f))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
+    }
+}

@@ -1,0 +1,91 @@
+package com.reel.tv.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+object Http {
+    const val UA = "Reel/1.0 (Android TV)"
+
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0): String =
+        withContext(Dispatchers.IO) {
+            val c = if (timeoutMs > 0) client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build() else client
+            val req = Request.Builder().url(url).header("User-Agent", UA)
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .build()
+            c.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw IOException("HTTP ${r.code} from ${r.request.url.host}")
+                r.body?.string() ?: ""
+            }
+        }
+
+    suspend fun postForm(url: String, form: Map<String, String>, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
+            val req = Request.Builder().url(url).post(body).header("User-Agent", UA)
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .build()
+            client.newCall(req).execute().use { r ->
+                val text = r.body?.string() ?: ""
+                if (!r.isSuccessful && text.isBlank()) throw IOException("HTTP ${r.code} from ${r.request.url.host}")
+                text
+            }
+        }
+
+    data class Reply(val code: Int, val body: String)
+
+    /** Any method, JSON or no body, never throws on HTTP errors: callers check [Reply.code]. */
+    suspend fun send(
+        method: String,
+        url: String,
+        json: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Reply = withContext(Dispatchers.IO) {
+        val body = json?.toRequestBody("application/json".toMediaType())
+            ?: if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null
+        val req = Request.Builder().url(url).method(method, body).header("User-Agent", UA)
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        client.newCall(req).execute().use { r -> Reply(r.code, r.body?.string() ?: "") }
+    }
+
+    suspend fun postMultipart(url: String, fields: Map<String, String>, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+                .apply { fields.forEach { (k, v) -> addFormDataPart(k, v) } }
+                .build()
+            val req = Request.Builder().url(url).post(body).header("User-Agent", UA)
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .build()
+            client.newCall(req).execute().use { r ->
+                val text = r.body?.string() ?: ""
+                if (!r.isSuccessful && text.isBlank()) throw IOException("HTTP ${r.code} from ${r.request.url.host}")
+                text
+            }
+        }
+
+    suspend fun getJson(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0) =
+        JSONObject(get(url, headers, timeoutMs))
+}
+
+/** JSON helpers: org.json returns the string "null" for JSON nulls, which we never want. */
+fun JSONObject.str(key: String): String? =
+    if (!has(key) || isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
+
+fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }

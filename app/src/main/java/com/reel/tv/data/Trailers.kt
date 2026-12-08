@@ -1,0 +1,76 @@
+package com.reel.tv.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request
+import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Fire TV has no Google services, so YouTube trailers are resolved to direct stream URLs
+ * (the same way NewPipe/SmartTube work) and played in our own player.
+ */
+object Trailers {
+    data class Streams(val video: String, val audio: String?)
+
+    private val cache = ConcurrentHashMap<String, Streams>()
+    @Volatile private var initialised = false
+
+    private object OkDownloader : Downloader() {
+        private const val BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+        override fun execute(request: Request): Response {
+            val method = request.httpMethod()
+            val data = request.dataToSend()
+            val body = data?.toRequestBody() ?: if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null
+            val b = okhttp3.Request.Builder().url(request.url()).method(method, body).header("User-Agent", BROWSER_UA)
+            request.headers().forEach { (k, values) ->
+                b.removeHeader(k)
+                values.forEach { v -> b.addHeader(k, v) }
+            }
+            Http.client.newCall(b.build()).execute().use { r ->
+                if (r.code == 429) throw ReCaptchaException("reCaptcha challenge requested", request.url())
+                return Response(r.code, r.message, r.headers.toMultimap(), r.body?.string(), r.request.url.toString())
+            }
+        }
+    }
+
+    private fun ensureInit() {
+        if (initialised) return
+        synchronized(this) {
+            if (!initialised) { NewPipe.init(OkDownloader); initialised = true }
+        }
+    }
+
+    /** Best progressive video-only stream ≤1080p (plus audio), or a muxed fallback. */
+    suspend fun resolve(youtubeKey: String): Streams? = withContext(Dispatchers.IO) {
+        cache[youtubeKey]?.let { return@withContext it }
+        runCatching {
+            ensureInit()
+            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$youtubeKey")
+            val videos = info.videoOnlyStreams.filter {
+                it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && it.height in 1..1080
+            }
+            val video = videos.filter { it.format == MediaFormat.MPEG_4 }.maxByOrNull { it.height }
+                ?: videos.maxByOrNull { it.height }
+            val audios = info.audioStreams.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
+            val audio = audios.filter { it.format == MediaFormat.M4A }.ifEmpty { audios }.maxByOrNull { it.averageBitrate }
+            val muxed = info.videoStreams
+                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
+                .maxByOrNull { it.height }
+            when {
+                video != null -> Streams(video.content, audio?.content)
+                muxed != null -> Streams(muxed.content, null)
+                else -> null
+            }
+        }.getOrNull()?.also { cache[youtubeKey] = it }
+    }
+}

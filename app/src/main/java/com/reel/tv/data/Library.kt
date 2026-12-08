@@ -1,0 +1,187 @@
+package com.reel.tv.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** A row in Continue Watching. For shows it points at the episode to play next. */
+data class ContinueItem(
+    val title: Title,
+    val season: Int?,
+    val episode: Int?,
+    val episodeName: String?,
+    val positionMs: Long,
+    val durationMs: Long,
+    val updated: Long,
+    val upNext: Boolean,
+    /** Progress from Trakt when we don't know the runtime yet (0..1), else -1. */
+    val traktFraction: Float = -1f,
+) {
+    val fraction: Float
+        get() = when {
+            durationMs > 0 -> (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+            traktFraction >= 0f -> traktFraction
+            else -> 0f
+        }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("title", title.toJson())
+        .put("season", season ?: JSONObject.NULL).put("episode", episode ?: JSONObject.NULL)
+        .put("episodeName", episodeName ?: JSONObject.NULL)
+        .put("pos", positionMs).put("dur", durationMs).put("updated", updated).put("upNext", upNext)
+        .put("tf", traktFraction.toDouble())
+
+    companion object {
+        fun fromJson(o: JSONObject) = ContinueItem(
+            title = Title.fromJson(o.getJSONObject("title")),
+            season = if (o.isNull("season")) null else o.getInt("season"),
+            episode = if (o.isNull("episode")) null else o.getInt("episode"),
+            episodeName = o.str("episodeName"),
+            positionMs = o.optLong("pos"),
+            durationMs = o.optLong("dur"),
+            updated = o.optLong("updated"),
+            upNext = o.optBoolean("upNext"),
+            traktFraction = o.optDouble("tf", -1.0).toFloat(),
+        )
+    }
+}
+
+/** Watchlist, Continue Watching and per-episode progress, stored on the device. */
+object Library {
+    private lateinit var sp: SharedPreferences
+    private const val WATCHED_AT = 0.92
+
+    val watchlist = MutableStateFlow<List<Title>>(emptyList())
+    val continueWatching = MutableStateFlow<List<ContinueItem>>(emptyList())
+
+    /** "tv:123:1:4" -> [positionMs, durationMs] */
+    private val progress = HashMap<String, LongArray>()
+
+    fun init(ctx: Context) {
+        sp = ctx.getSharedPreferences("reel_library", Context.MODE_PRIVATE)
+        watchlist.value = runCatching {
+            JSONArray(sp.getString("watchlist", "[]")).objects().map { Title.fromJson(it) }
+        }.getOrDefault(emptyList())
+        continueWatching.value = runCatching {
+            JSONArray(sp.getString("continue", "[]")).objects().map { ContinueItem.fromJson(it) }
+        }.getOrDefault(emptyList())
+        runCatching {
+            val o = JSONObject(sp.getString("progress", "{}") ?: "{}")
+            o.keys().forEach { k ->
+                val a = o.getJSONArray(k)
+                progress[k] = longArrayOf(a.getLong(0), a.getLong(1))
+            }
+        }
+    }
+
+    private fun persist() {
+        val p = JSONObject()
+        progress.forEach { (k, v) -> p.put(k, JSONArray().put(v[0]).put(v[1])) }
+        sp.edit()
+            .putString("watchlist", JSONArray(watchlist.value.map { it.toJson() }).toString())
+            .putString("continue", JSONArray(continueWatching.value.map { it.toJson() }).toString())
+            .putString("progress", p.toString())
+            .apply()
+    }
+
+    // ---- Watchlist ----
+    fun inWatchlist(t: Title) = watchlist.value.any { it.key == t.key }
+
+    fun toggleWatchlist(t: Title) {
+        val adding = !inWatchlist(t)
+        watchlist.value = if (!adding) watchlist.value.filterNot { it.key == t.key } else listOf(t) + watchlist.value
+        persist()
+        Trakt.setWatchlist(t, adding)
+    }
+
+    /** Trakt is the source of truth for the watchlist once you've linked it. */
+    fun replaceWatchlist(list: List<Title>) {
+        watchlist.value = list
+        persist()
+    }
+
+    /** Adds Trakt's paused items (from any device) to Continue Watching when they're newer than ours. */
+    fun mergeTraktPlayback(items: List<Trakt.PlaybackItem>) {
+        if (items.isEmpty()) return
+        val byKey = continueWatching.value.associateBy { it.title.key }.toMutableMap()
+        items.forEach { pb ->
+            val local = byKey[pb.title.key]
+            if (local == null || pb.pausedAt > local.updated) {
+                byKey[pb.title.key] = ContinueItem(
+                    pb.title, pb.season, pb.episode, pb.episodeName,
+                    positionMs = 0, durationMs = 0, updated = pb.pausedAt, upNext = false, traktFraction = pb.fraction,
+                )
+                traktResume[pKey(pb.title, pb.season, pb.episode)] = pb.fraction
+            }
+        }
+        continueWatching.value = byKey.values.sortedByDescending { it.updated }.take(40)
+        persist()
+    }
+
+    /** Resume points that came from Trakt (fraction of runtime), used when we have no local position. */
+    private val traktResume = HashMap<String, Float>()
+
+    fun resumeFraction(t: Title, s: Int?, e: Int?): Float =
+        if (resumePosition(t, s, e) > 0) 0f
+        else (traktResume[pKey(t, s, e)]
+            ?: continueFor(t)?.takeIf { it.season == s && it.episode == e && it.durationMs == 0L }?.traktFraction)
+            ?.takeIf { it in 0.01f..0.92f } ?: 0f
+
+    /** Watched episodes from Trakt for the show currently open, keyed by show. */
+    val traktWatched = MutableStateFlow<Map<String, Set<Pair<Int, Int>>>>(emptyMap())
+
+    fun setTraktWatched(t: Title, eps: Set<Pair<Int, Int>>) {
+        traktWatched.value = traktWatched.value + (t.key to eps)
+    }
+
+    // ---- Progress ----
+    private fun pKey(t: Title, s: Int?, e: Int?) = if (s != null && e != null) "${t.key}:$s:$e" else t.key
+
+    fun resumePosition(t: Title, s: Int?, e: Int?): Long {
+        val p = progress[pKey(t, s, e)] ?: return 0
+        return if (p[1] > 0 && p[0].toDouble() / p[1] < WATCHED_AT) p[0] else 0
+    }
+
+    fun fraction(t: Title, s: Int?, e: Int?): Float {
+        val p = progress[pKey(t, s, e)] ?: return 0f
+        return if (p[1] > 0) (p[0].toFloat() / p[1]).coerceIn(0f, 1f) else 0f
+    }
+
+    fun isWatched(t: Title, s: Int?, e: Int?): Boolean =
+        fraction(t, s, e) >= WATCHED_AT || (s != null && e != null && traktWatched.value[t.key]?.contains(s to e) == true)
+
+    fun continueFor(t: Title): ContinueItem? = continueWatching.value.firstOrNull { it.title.key == t.key }
+
+    /**
+     * Called by the player every few seconds and on exit.
+     * [next] is the following episode (season, episode, name) if there is one.
+     */
+    fun saveProgress(
+        t: Title, s: Int?, e: Int?, episodeName: String?,
+        positionMs: Long, durationMs: Long,
+        next: Triple<Int, Int, String?>?,
+    ) {
+        if (durationMs <= 0 || positionMs < 0) return
+        progress[pKey(t, s, e)] = longArrayOf(positionMs, durationMs)
+        val finished = positionMs.toDouble() / durationMs >= WATCHED_AT
+        val others = continueWatching.value.filterNot { it.title.key == t.key }
+        val now = System.currentTimeMillis()
+        val item: ContinueItem? = when {
+            !finished && positionMs > 60_000 ->
+                ContinueItem(t, s, e, episodeName, positionMs, durationMs, now, upNext = false)
+            !finished -> continueFor(t) // barely started: keep whatever was there
+            next != null -> ContinueItem(t, next.first, next.second, next.third, 0, 0, now, upNext = true)
+            else -> null // movie finished or show complete
+        }
+        continueWatching.value = (listOfNotNull(item) + others).sortedByDescending { it.updated }.take(40)
+        persist()
+    }
+
+    fun removeContinue(t: Title) {
+        continueWatching.value = continueWatching.value.filterNot { it.title.key == t.key }
+        persist()
+        Trakt.removePlayback(t)
+    }
+}

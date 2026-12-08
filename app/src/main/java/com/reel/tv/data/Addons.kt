@@ -1,0 +1,114 @@
+package com.reel.tv.data
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import java.net.URI
+
+/**
+ * Stremio addon protocol: GET {base}/stream/{movie|series}/{imdb[:s:e]}.json
+ * Works with any addon you've configured for Premiumize (the same URL DebridStream uses).
+ */
+object Addons {
+    private const val SUBS_ADDON = "https://opensubtitles-v3.strem.io"
+
+    private fun id(imdb: String, s: Int?, e: Int?) = if (s != null && e != null) "$imdb:$s:$e" else imdb
+
+    suspend fun streams(type: MediaType, imdb: String, s: Int?, e: Int?): List<Source> = coroutineScope {
+        Prefs.addonList.map { base ->
+            async { runCatching { fetch(base, type.stremio, id(imdb, s, e)) }.getOrDefault(emptyList()) }
+        }.awaitAll().flatten()
+            .distinctBy { it.url ?: "${it.infoHash}:${it.fileIdx}" }
+    }
+
+    private suspend fun fetch(base: String, type: String, id: String): List<Source> {
+        val json = Http.getJson("$base/stream/$type/$id.json", timeoutMs = 25_000)
+        val addonName = runCatching { URI(base).host ?: base }.getOrDefault(base)
+            .removePrefix("www.").substringBefore('.')
+        return json.optJSONArray("streams")?.objects().orEmpty().mapNotNull { st ->
+            val url = st.str("url")
+            val hash = st.str("infoHash")
+            if (url == null && hash == null) return@mapNotNull null
+            val name = st.str("name") ?: addonName
+            val title = st.str("title") ?: st.str("description") ?: ""
+            val hints = st.optJSONObject("behaviorHints")
+            val filename = hints?.str("filename")
+            val text = "$name\n$title\n${filename ?: ""}"
+            val parsed = SourceParser.parse(text)
+            Source(
+                addon = addonName,
+                name = name,
+                title = title,
+                url = url,
+                infoHash = hash,
+                fileIdx = if (st.has("fileIdx") && !st.isNull("fileIdx")) st.optInt("fileIdx") else null,
+                filename = filename,
+                bingeGroup = hints?.str("bingeGroup"),
+                sizeBytes = hints?.optLong("videoSize")?.takeIf { it > 0 } ?: parsed.size,
+                resolution = parsed.resolution,
+                tags = parsed.tags,
+                cached = parsed.cached,
+            )
+        }
+    }
+
+    suspend fun subtitles(type: MediaType, imdb: String, s: Int?, e: Int?): List<Sub> {
+        val json = Http.getJson("$SUBS_ADDON/subtitles/${type.stremio}/${id(imdb, s, e)}.json", timeoutMs = 8_000)
+        return json.optJSONArray("subtitles")?.objects().orEmpty().mapNotNull { o ->
+            val url = o.str("url") ?: return@mapNotNull null
+            Sub(url, o.optString("lang"))
+        }
+    }
+}
+
+/** Pulls quality, size and cache status out of the free-text names addons return. */
+object SourceParser {
+    data class Parsed(val resolution: Int, val tags: List<String>, val size: Long, val cached: Boolean?)
+
+    private val sizeRe = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|GB|MB)""", RegexOption.IGNORE_CASE)
+
+    fun parse(raw: String): Parsed {
+        val t = raw.uppercase()
+        val res = when {
+            Regex("""2160P|\b4K\b|\bUHD\b""").containsMatchIn(t) -> 2160
+            "1440P" in t -> 1440
+            "1080P" in t || "FHD" in t -> 1080
+            "720P" in t -> 720
+            "480P" in t || "576P" in t || "SD" in t.split(Regex("\\W+")) -> 480
+            else -> 0
+        }
+        val tags = mutableListOf<String>()
+        val words = t.split(Regex("[^A-Z0-9+]+")).toSet()
+        if ("REMUX" in t) tags += "REMUX"
+        if (Regex("""\bDV\b|DOLBY.?VISION|\bDOVI\b""").containsMatchIn(t)) tags += "DV"
+        if ("HDR10+" in t || "HDR10PLUS" in t) tags += "HDR10+"
+        else if ("HDR" in words || "HDR10" in words) tags += "HDR"
+        if ("ATMOS" in t) tags += "ATMOS"
+        if ("TRUEHD" in t) tags += "TRUEHD"
+        if (Regex("""DTS.?HD|DTS.?X\b""").containsMatchIn(t)) tags += "DTS-HD"
+        if (Regex("""\bDDP|DD\+|EAC3|E-AC-3""").containsMatchIn(t)) tags += "DD+"
+        else if (Regex("""\bDD5|\bAC3\b|\bDD\b|DOLBY DIGITAL""").containsMatchIn(t)) tags += "DD"
+        if (Regex("""\b7[ .]1\b""").containsMatchIn(t)) tags += "7.1"
+        else if (Regex("""\b5[ .]1\b""").containsMatchIn(t)) tags += "5.1"
+        if (Regex("""\b(2[ .]0|STEREO|AAC2)\b""").containsMatchIn(t)) tags += "STEREO"
+        if ("BLURAY" in t || "BLU-RAY" in t || "BDRIP" in t) tags += "BLURAY"
+        if (Regex("""WEB.?DL|WEBRIP|\bWEB\b""").containsMatchIn(t)) tags += "WEB"
+        if (Regex("""\bCAM\b|HDCAM|\bTS\b|TELESYNC|\bSCR\b|SCREENER|HDTS""").containsMatchIn(t)) tags += "CAM"
+        if (Regex("""\bHEVC\b|X265|H\.?265""").containsMatchIn(t)) tags += "HEVC"
+        if (Regex("""\bAV1\b""").containsMatchIn(t)) tags += "AV1"
+
+        val size = sizeRe.findAll(t).map { m ->
+            val n = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: 0.0
+            when (m.groupValues[2]) { "TB" -> n * 1e12; "GB" -> n * 1e9; else -> n * 1e6 }.toLong()
+        }.maxOrNull() ?: 0L
+
+        // Torrentio-style: "[PM+]" = cached on Premiumize, "[PM download]" = not cached. Others use ⚡.
+        // Torrentio-style: "[PM+]" / "[RD+]" / "[TB+]" = cached, "[RD download]" = not cached. Others use ⚡ / ⏳.
+        val cached = when {
+            Regex("""\[(PM|RD|TB|AD|DL|ED|OC)\+]|\[(PM|RD|TB) ?⚡]|⚡""").containsMatchIn(raw) -> true
+            Regex("""\[(PM|RD|TB|AD|DL|ED|OC) DOWNLOAD]|DOWNLOAD]|⏳""").containsMatchIn(t) -> false
+            else -> null
+        }
+        return Parsed(res, tags, size, cached)
+    }
+}

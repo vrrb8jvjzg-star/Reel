@@ -1,0 +1,139 @@
+package com.reel.tv.ui
+
+import android.content.Context
+import android.content.Intent
+import com.reel.tv.data.live.Channel
+import com.reel.tv.data.live.LiveStore
+import com.reel.tv.data.live.Programme
+import com.reel.tv.player.LivePlayerActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import com.reel.tv.data.ContinueItem
+import com.reel.tv.data.Launcher
+import com.reel.tv.data.Prefs
+import com.reel.tv.data.Title
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+sealed interface Screen {
+    val stateKey: String
+    val isRoot: Boolean get() = false
+
+    data object Home : Screen { override val stateKey = "home"; override val isRoot = true }
+    data object Search : Screen { override val stateKey = "search"; override val isRoot = true }
+    data object Shows : Screen { override val stateKey = "shows"; override val isRoot = true }
+    data object Movies : Screen { override val stateKey = "movies"; override val isRoot = true }
+    data class Similar(val title: Title) : Screen { override val stateKey get() = "similar:${title.key}" }
+    data object Watchlist : Screen { override val stateKey = "watchlist"; override val isRoot = true }
+    data object Settings : Screen { override val stateKey = "settings"; override val isRoot = true }
+    data object Live : Screen { override val stateKey = "live"; override val isRoot = true }
+    data class Guide(val group: String) : Screen { override val stateKey get() = "guide:$group" }
+    data class Details(val title: Title) : Screen { override val stateKey get() = "details:${title.key}" }
+    data class Sources(
+        val title: Title,
+        val found: Launcher.Found,
+        val season: Int?,
+        val episode: Int?,
+        val episodeName: String?,
+    ) : Screen { override val stateKey get() = "sources:${title.key}:$season:$episode" }
+}
+
+/** Navigation, the "finding sources" flow, toasts and focus memory, shared by every screen. */
+class AppState(val ctx: Context, private val scope: CoroutineScope) {
+    val stack = mutableStateListOf<Screen>(if (Prefs.startOnLive) Screen.Live else Screen.Home)
+    var loading by mutableStateOf<String?>(null)
+        private set
+    var toast by mutableStateOf<String?>(null)
+        private set
+
+    private var job: Job? = null
+    private val lastFocus = HashMap<String, String>()
+    private val pendingRestore = HashSet<String>().apply { add(Screen.Home.stateKey); add(Screen.Live.stateKey) }
+
+    val top: Screen get() = stack.last()
+
+    fun push(s: Screen) { pendingRestore += s.stateKey; stack.add(s) }
+
+    fun pop() {
+        if (stack.size > 1) {
+            stack.removeAt(stack.lastIndex)
+            pendingRestore += top.stateKey
+        }
+    }
+
+    fun setRoot(s: Screen) {
+        if (stack.size == 1 && top == s) return
+        stack.clear()
+        pendingRestore += s.stateKey
+        stack.add(s)
+    }
+
+    fun openDetails(t: Title) = push(Screen.Details(t))
+
+    // ---- focus memory: when you come back to a screen, focus returns to the card you left ----
+    fun rememberFocus(screen: String, key: String) { lastFocus[screen] = key }
+
+    suspend fun maybeRestore(screen: String, key: String, isDefault: Boolean, fr: FocusRequester) {
+        if (screen !in pendingRestore) return
+        val wanted = lastFocus[screen]
+        if (wanted == key || (wanted == null && isDefault)) {
+            pendingRestore -= screen
+            delay(80)
+            runCatching { fr.requestFocus() }
+        }
+    }
+
+    // ---- playback ----
+    fun play(t: Title, s: Int?, e: Int?, episodeName: String?, chooseSource: Boolean = false) {
+        job?.cancel()
+        loading = if (s != null) "Finding sources for S${s}E$e…" else "Finding sources…"
+        job = scope.launch {
+            try {
+                val found = Launcher.cached(t, s, e) ?: Launcher.find(t, s, e)
+                loading = null
+                if (Prefs.autoplay && !chooseSource) Launcher.play(ctx, t, found, 0, s, e, episodeName)
+                else push(Screen.Sources(t, found, s, e, episodeName))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (ex: Exception) {
+                loading = null
+                showToast(ex.message ?: "Something went wrong")
+            }
+        }
+    }
+
+    fun playContinue(item: ContinueItem, chooseSource: Boolean = false) =
+        play(item.title, item.season, item.episode, item.episodeName, chooseSource)
+
+    // ---- live TV ----
+    fun playLive(ch: Channel, group: String) {
+        ctx.startActivity(
+            Intent(ctx, LivePlayerActivity::class.java)
+                .putExtra(LivePlayerActivity.EXTRA_CHANNEL, ch.key)
+                .putExtra(LivePlayerActivity.EXTRA_GROUP, group)
+        )
+    }
+
+    fun playCatchup(ch: Channel, p: Programme) {
+        val url = LiveStore.catchupUrl(ch, p) ?: return showToast("Catch-up isn't available for this channel")
+        ctx.startActivity(
+            Intent(ctx, LivePlayerActivity::class.java)
+                .putExtra(LivePlayerActivity.EXTRA_CHANNEL, ch.key)
+                .putExtra(LivePlayerActivity.EXTRA_CATCHUP_URL, url)
+                .putExtra(LivePlayerActivity.EXTRA_CATCHUP_TITLE, p.title)
+        )
+    }
+
+    fun cancelLoading() { job?.cancel(); loading = null }
+
+    fun showToast(msg: String) {
+        toast = msg
+        scope.launch { delay(4000); if (toast == msg) toast = null }
+    }
+}

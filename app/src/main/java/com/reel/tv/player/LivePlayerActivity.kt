@@ -1,0 +1,524 @@
+package com.reel.tv.player
+
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.ui.PlayerView
+import com.reel.tv.data.Http
+import com.reel.tv.data.live.Channel
+import com.reel.tv.data.live.Epg
+import com.reel.tv.data.live.LiveStore
+import com.reel.tv.ui.Accent
+import com.reel.tv.ui.ChannelLogo
+import com.reel.tv.ui.Gold
+import com.reel.tv.ui.ProgressLine
+import com.reel.tv.ui.ReelTheme
+import com.reel.tv.ui.Surface2
+import com.reel.tv.ui.TextPrimary
+import com.reel.tv.ui.TextSecondary
+import com.reel.tv.ui.timeOf
+import com.reel.tv.ui.timeRange
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+@OptIn(UnstableApi::class)
+object LiveMedia {
+    private val extractors = DefaultExtractorsFactory().setTsExtractorFlags(
+        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+    )
+
+    fun source(url: String, headers: Map<String, String>, hls: Boolean): MediaSource {
+        val ds = OkHttpDataSource.Factory(Http.client)
+            .setUserAgent(headers["User-Agent"] ?: Http.UA)
+            .setDefaultRequestProperties(headers - "User-Agent")
+        val item = MediaItem.Builder().setUri(url).apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        return DefaultMediaSourceFactory(ds, extractors).createMediaSource(item)
+    }
+}
+
+/**
+ * Full-screen live TV, UHF-style:
+ *  ▲/▼ or CH+/CH−  change channel     OK  channel list     ◀/▶  info banner     ☰  last channel
+ * Also plays Xtream catch-up (with normal seek controls) when started with [EXTRA_CATCHUP_URL].
+ */
+@OptIn(UnstableApi::class)
+class LivePlayerActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_CHANNEL = "live.channel"
+        const val EXTRA_GROUP = "live.group"
+        const val EXTRA_CATCHUP_URL = "live.catchup_url"
+        const val EXTRA_CATCHUP_TITLE = "live.catchup_title"
+        private const val MAX_RETRIES = 5
+    }
+
+    data class Ui(
+        val channel: Channel? = null,
+        val banner: Boolean = false,
+        val listOpen: Boolean = false,
+        val listIndex: Int = 0,
+        val message: String? = null,
+        val clock: Long = System.currentTimeMillis(),
+        val favourites: Set<String> = emptySet(),
+        val catchupTitle: String? = null,
+        val bar: Boolean = false,
+        val barIndex: Int = 0,
+    )
+
+    private lateinit var player: ExoPlayer
+    private lateinit var playerView: PlayerView
+    private val ui = mutableStateOf(Ui())
+
+    private var list: List<Channel> = emptyList()
+    private var index = 0
+    private var previousKey: String? = null
+    private var hls = false
+    private var retries = 0
+    private var catchupUrl: String? = null
+    private var zapJob: Job? = null
+    private var bannerJob: Job? = null
+    private var messageJob: Job? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        player = ExoPlayer.Builder(
+            this,
+            DefaultRenderersFactory(this)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                .setEnableDecoderFallback(true),
+        )
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                true,
+            )
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(30_000)
+            .build()
+        player.addListener(listener)
+
+        catchupUrl = intent.getStringExtra(EXTRA_CATCHUP_URL)
+        playerView = PlayerView(this).apply {
+            player = this@LivePlayerActivity.player
+            useController = catchupUrl != null
+            setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            setShowSubtitleButton(true)
+            keepScreenOn = true
+        }
+        val overlayView = ComposeView(this).apply {
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            setContent { ReelTheme { LiveOverlay(ui.value, list) } }
+        }
+        setContentView(FrameLayout(this).apply {
+            addView(playerView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(overlayView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        })
+        playerView.requestFocus()
+
+        val key = intent.getStringExtra(EXTRA_CHANNEL)
+        val all = LiveStore.channels.value
+        val ch = all.firstOrNull { it.key == key }
+
+        val cu = catchupUrl
+        if (cu != null) {
+            ui.value = Ui(channel = ch, catchupTitle = intent.getStringExtra(EXTRA_CATCHUP_TITLE), banner = true)
+            hideBannerLater()
+            player.setMediaSource(LiveMedia.source(cu, ch?.let { LiveStore.headersFor(it) } ?: emptyMap(), hls = false))
+            player.prepare()
+            player.playWhenReady = true
+            return
+        }
+
+        list = LiveStore.channelsIn(intent.getStringExtra(EXTRA_GROUP) ?: LiveStore.GROUP_ALL).ifEmpty { all }
+        index = list.indexOfFirst { it.key == key }.coerceAtLeast(0)
+        if (list.isEmpty()) { finish(); return }
+        ui.value = Ui(favourites = LiveStore.favourites.value)
+        tune(index, immediate = true)
+
+        lifecycleScope.launch {
+            while (isActive) {
+                delay(30_000)
+                ui.value = ui.value.copy(clock = System.currentTimeMillis())
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ tuning
+
+    private fun tune(i: Int, immediate: Boolean) {
+        if (list.isEmpty()) return
+        val target = ((i % list.size) + list.size) % list.size
+        if (target != index) previousKey = list[index].key
+        index = target
+        val ch = list[target]
+        ui.value = ui.value.copy(channel = ch, listIndex = target, clock = System.currentTimeMillis())
+        showBanner()
+        zapJob?.cancel()
+        zapJob = lifecycleScope.launch {
+            if (!immediate) delay(450) // let fast ▲▼ presses settle before connecting
+            start(ch)
+        }
+    }
+
+    private fun start(ch: Channel) {
+        hls = ch.url.contains(".m3u8")
+        retries = 0
+        LiveStore.markWatched(ch)
+        load(ch)
+    }
+
+    private fun load(ch: Channel) {
+        player.setMediaSource(LiveMedia.source(ch.url, LiveStore.headersFor(ch), hls))
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) retries = 0
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                player.seekToDefaultPosition()
+                player.prepare()
+                return
+            }
+            val ch = if (catchupUrl == null) list.getOrNull(index) else null
+            if (ch == null) { flash("Can't play this (${error.errorCodeName})"); return }
+            val parsingError = error.errorCode in 3001..3004
+            if (parsingError && !hls) {
+                // Some providers serve HLS from URLs with no .m3u8 extension.
+                hls = true
+                load(ch)
+                return
+            }
+            if (retries < MAX_RETRIES) {
+                retries++
+                flash("Reconnecting…")
+                lifecycleScope.launch {
+                    delay(1500L * retries)
+                    if (list.getOrNull(index)?.key == ch.key) load(ch)
+                }
+            } else {
+                flash("${ch.name} isn't working right now (${error.errorCodeName})")
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ input
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (catchupUrl != null) return super.dispatchKeyEvent(event)
+        val code = event.keyCode
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val up = event.action == KeyEvent.ACTION_UP
+        val isOk = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+        val u = ui.value
+
+        if (u.listOpen) {
+            when {
+                code == KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) moveList(1); return true }
+                code == KeyEvent.KEYCODE_DPAD_UP -> { if (down) moveList(-1); return true }
+                code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) moveList(10); return true }
+                code == KeyEvent.KEYCODE_PAGE_UP || code == KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) moveList(-10); return true }
+                isOk -> {
+                    if (up) {
+                        ui.value = ui.value.copy(listOpen = false)
+                        if (u.listIndex != index) tune(u.listIndex, immediate = true)
+                    }
+                    return true
+                }
+                code == KeyEvent.KEYCODE_MENU -> {
+                    if (up) list.getOrNull(u.listIndex)?.let {
+                        LiveStore.toggleFavourite(it)
+                        ui.value = ui.value.copy(favourites = LiveStore.favourites.value)
+                    }
+                    return true
+                }
+                code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (up) ui.value = ui.value.copy(listOpen = false)
+                    return true
+                }
+                else -> return true
+            }
+        }
+
+        // Control bar (OK): ◀ ▶ pick, OK press, Back hide. ▲▼ still change channel.
+        if (u.bar && u.banner) {
+            when {
+                code == KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) ui.value = u.copy(barIndex = (u.barIndex - 1).coerceAtLeast(0)); hideBannerLater(); return true }
+                code == KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) ui.value = u.copy(barIndex = (u.barIndex + 1).coerceAtMost(LIVE_BAR.lastIndex)); hideBannerLater(); return true }
+                isOk -> { if (up) pressBar(LIVE_BAR[u.barIndex]); return true }
+                code == KeyEvent.KEYCODE_BACK -> { if (up) ui.value = u.copy(banner = false, bar = false); return true }
+            }
+        }
+
+        when (code) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) tune(index - 1, immediate = false); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) tune(index + 1, immediate = false); return true }
+            // ◀ / Last: jump back to the channel you were on before.
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_LAST_CHANNEL -> { if (up) previousChannel(); return true }
+            // ▶: channel list.
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (up) openList(); return true }
+            // ☰ / Guide: the full TV Guide.
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_GUIDE -> { if (up) openGuide(); return true }
+            KeyEvent.KEYCODE_INFO -> { if (up) showBanner(); return true }
+        }
+        if (isOk) {
+            if (up) {
+                ui.value = ui.value.copy(bar = true, barIndex = 0)
+                showBanner()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun previousChannel() {
+        val prev = list.indexOfFirst { it.key == previousKey }
+        if (prev >= 0) tune(prev, immediate = true) else flash("No previous channel yet")
+    }
+
+    private fun openList() {
+        ui.value = ui.value.copy(listOpen = true, listIndex = index, banner = false, bar = false, clock = System.currentTimeMillis())
+    }
+
+    private fun openGuide() {
+        LiveStore.guideRequest.value = intent.getStringExtra(EXTRA_GROUP) ?: LiveStore.GROUP_ALL
+        finish()
+    }
+
+    private fun pressBar(id: String) {
+        when (id) {
+            "last" -> { ui.value = ui.value.copy(bar = false, banner = false); previousChannel() }
+            "list" -> openList()
+            "guide" -> openGuide()
+            "fav" -> list.getOrNull(index)?.let {
+                LiveStore.toggleFavourite(it)
+                ui.value = ui.value.copy(favourites = LiveStore.favourites.value)
+                flash(if (it.key in LiveStore.favourites.value) "Added to favourites" else "Removed from favourites")
+                hideBannerLater()
+            }
+        }
+    }
+
+    private fun moveList(delta: Int) {
+        val n = list.size
+        if (n == 0) return
+        val i = ((ui.value.listIndex + delta) % n + n) % n
+        ui.value = ui.value.copy(listIndex = i)
+    }
+
+    // ------------------------------------------------------------------ overlay helpers
+
+    private fun showBanner() {
+        ui.value = ui.value.copy(banner = true, clock = System.currentTimeMillis())
+        hideBannerLater()
+    }
+
+    private fun hideBannerLater() {
+        bannerJob?.cancel()
+        bannerJob = lifecycleScope.launch { delay(if (ui.value.bar) 8000 else 5000); ui.value = ui.value.copy(banner = false, bar = false) }
+    }
+
+    private fun flash(msg: String) {
+        ui.value = ui.value.copy(message = msg)
+        messageJob?.cancel()
+        messageJob = lifecycleScope.launch {
+            delay(4000)
+            if (ui.value.message == msg) ui.value = ui.value.copy(message = null)
+        }
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+
+    override fun onRestart() {
+        super.onRestart()
+        // Live streams can't be "paused": reconnect when coming back to the app.
+        if (catchupUrl == null) list.getOrNull(index)?.let { load(it) } else player.play()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (catchupUrl == null) player.stop() else player.pause()
+    }
+
+    override fun onDestroy() {
+        player.release()
+        super.onDestroy()
+    }
+}
+
+private val LIVE_BAR = listOf("last", "list", "guide", "fav")
+
+@Composable
+private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
+    Box(Modifier.fillMaxSize()) {
+        val ch = u.channel
+
+        if (u.banner && ch != null) {
+            val now = Epg.now(ch, u.clock)
+            val next = Epg.next(ch, u.clock)
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.92f)))
+                    .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 32.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChannelLogo(ch, Modifier.width(110.dp).height(64.dp))
+                Spacer(Modifier.width(20.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (u.catchupTitle != null) "${ch.name} · Catch-up" else "${ch.number}   ${ch.name}" + if (ch.key in u.favourites) "  ★" else "",
+                        color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    )
+                    if (u.catchupTitle != null) {
+                        Text(u.catchupTitle, color = TextPrimary, fontSize = 16.sp)
+                    } else if (now != null) {
+                        Text("${timeRange(now)}   ${now.title}", color = TextPrimary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        ProgressLine(now.progress(u.clock), Modifier.padding(vertical = 6.dp).width(420.dp))
+                        if (now.desc.isNotBlank()) Text(now.desc, color = TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        Text("No guide information", color = TextSecondary, fontSize = 14.sp)
+                    }
+                    if (u.catchupTitle == null) {
+                        next?.let { Text("Next  ${timeOf(it.start)}  ${it.title}", color = TextSecondary, fontSize = 12.sp, maxLines = 1) }
+                        Spacer(Modifier.height(4.dp))
+                        if (u.bar) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LIVE_BAR.forEachIndexed { i, id ->
+                                    val sel = i == u.barIndex
+                                    val label = when (id) {
+                                        "last" -> "↶  Last channel"
+                                        "list" -> "☰  Channels"
+                                        "guide" -> "▦  TV Guide"
+                                        else -> if (ch.key in u.favourites) "★  Favourite" else "☆  Favourite"
+                                    }
+                                    Text(
+                                        label, color = if (sel) Color.Black else TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(if (sel) Color.White else Color.White.copy(alpha = 0.12f))
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            Text("▲▼ channel   ◀ last channel   ▶ channels   ☰ TV Guide   OK more", color = TextSecondary.copy(alpha = 0.7f), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (u.listOpen) {
+            val state = rememberLazyListState()
+            LaunchedEffect(u.listIndex) { state.scrollToItem((u.listIndex - 5).coerceAtLeast(0)) }
+            Column(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(420.dp)
+                    .fillMaxHeight()
+                    .background(Color.Black.copy(alpha = 0.88f))
+                    .padding(vertical = 24.dp, horizontal = 16.dp),
+            ) {
+                Text("Channels", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("OK watch  ·  ☰ favourite  ·  ◀ close", color = TextSecondary, fontSize = 11.sp)
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(state = state) {
+                    itemsIndexed(list, key = { _, c -> c.key }) { i, c ->
+                        val sel = i == u.listIndex
+                        val now = Epg.now(c, u.clock)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sel) Color.White else Color.Transparent)
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${c.number}", color = if (sel) Color.DarkGray else TextSecondary, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+                            ChannelLogo(c, Modifier.width(50.dp).height(30.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.name, color = if (sel) Color.Black else TextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                now?.let { Text(it.title, color = if (sel) Color.DarkGray else TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
+                            if (c.key in u.favourites) Text("★", color = Gold, fontSize = 13.sp)
+                            if (c.key == u.channel?.key) Text("  ●", color = Accent, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        u.message?.let { m ->
+            Text(
+                m,
+                color = TextPrimary,
+                fontSize = 15.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Surface2.copy(alpha = 0.9f))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
+    }
+}

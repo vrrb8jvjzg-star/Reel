@@ -1,0 +1,439 @@
+package com.reel.tv.ui
+
+import android.view.KeyEvent
+import android.view.TextureView
+import androidx.annotation.OptIn
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import coil.compose.AsyncImage
+import com.reel.tv.data.ConfigServer
+import com.reel.tv.data.Prefs
+import com.reel.tv.data.live.Channel
+import com.reel.tv.data.live.Epg
+import com.reel.tv.data.live.LiveStore
+import com.reel.tv.data.live.Programme
+import com.reel.tv.player.LiveMedia
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Material "tv" icon (not in icons-core). */
+val TvIcon: ImageVector by lazy {
+    ImageVector.Builder("Tv", 24.dp, 24.dp, 24f, 24f)
+        .addPath(
+            pathData = addPathNodes(
+                "M21,3H3c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h5v2h8v-2h5c1.1,0 1.99,-0.9 1.99,-2L23,5c0,-1.1 -0.9,-2 -2,-2zM21,17H3V5h18v12z"
+            ),
+            fill = SolidColor(Color.Black),
+        )
+        .build()
+}
+
+private val hm = SimpleDateFormat("HH:mm", Locale.UK)
+fun timeOf(t: Long): String = hm.format(Date(t))
+fun timeRange(p: Programme) = "${timeOf(p.start)}–${timeOf(p.stop)}"
+
+@Composable
+fun rememberClock(periodMs: Long = 30_000): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(periodMs) {
+        while (true) { delay(periodMs); now = System.currentTimeMillis() }
+    }
+    return now
+}
+
+@Composable
+fun LiveScreen(app: AppState) {
+    val screen = Screen.Live.stateKey
+    val playlists by LiveStore.playlists.collectAsState()
+    val channels by LiveStore.channels.collectAsState()
+    val favs by LiveStore.favourites.collectAsState()
+    val recents by LiveStore.recents.collectAsState()
+    val status by LiveStore.status.collectAsState()
+    val epgStatus by Epg.status.collectAsState()
+    val epgVersion by Epg.version.collectAsState()
+    val clock = rememberClock()
+
+    if (playlists.isEmpty()) {
+        LiveSetupPrompt(app)
+        return
+    }
+
+    val custom by LiveStore.customGroups.collectAsState()
+    val hidden by LiveStore.hiddenGroups.collectAsState()
+    val groups = remember(channels, custom, hidden) { LiveStore.groups() }
+    var group by rememberSaveable { mutableStateOf(if (favs.isNotEmpty()) LiveStore.GROUP_FAVOURITES else LiveStore.GROUP_ALL) }
+    LaunchedEffect(groups) { if (group !in groups) group = LiveStore.GROUP_ALL }
+    val list = remember(channels, group, favs, recents, custom) { LiveStore.channelsIn(group) }
+
+    // Channel and category management (UHF-style)
+    var menuFor by remember { mutableStateOf<Channel?>(null) }
+    var editing by remember { mutableStateOf<Channel?>(null) }
+    var categoriesFor by remember { mutableStateOf<Channel?>(null) }
+    var groupMenu by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf<Channel?>(null) }
+    var previewOn by remember { mutableStateOf(true) }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_START) previewOn = true }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+
+    val channelState = rememberLazyListState()
+    var lastGroup by rememberSaveable { mutableStateOf(group) }
+    LaunchedEffect(group) {
+        if (group != lastGroup) { channelState.scrollToItem(0); lastGroup = group }
+    }
+
+    Row(Modifier.fillMaxSize().padding(start = 32.dp, top = 6.dp, end = 24.dp)) {
+        // ---- groups
+        Column(Modifier.width(190.dp).fillMaxHeight()) {
+            Text("Live TV", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvButton("Guide", icon = Icons.Default.DateRange) { app.push(Screen.Guide(group)) }
+                TvButton("", icon = Icons.Default.Add) { creating = true }
+                TvButton("", icon = Icons.Default.Refresh) { LiveStore.refresh() }
+            }
+            Spacer(Modifier.height(12.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+                items(groups, key = { it }) { g ->
+                    GroupItem(
+                        LiveStore.groupLabel(g), custom = LiveStore.isCustom(g), selected = g == group,
+                        onMenu = { if (g !in listOf(LiveStore.GROUP_ALL, LiveStore.GROUP_FAVOURITES, LiveStore.GROUP_RECENT)) groupMenu = g },
+                    ) { group = g }
+                }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+
+        // ---- channels
+        Column(Modifier.width(340.dp).fillMaxHeight()) {
+            Text("${LiveStore.groupLabel(group)} · ${list.size}", color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(8.dp))
+            if (list.isEmpty()) {
+                Text(
+                    when {
+                        channels.isEmpty() -> status ?: "Loading channels…"
+                        group == LiveStore.GROUP_FAVOURITES -> "Hold OK (or press ☰) on any channel to add it to your favourites."
+                        LiveStore.isCustom(group) -> "Empty for now. Hold OK on any channel › Categories… to add it here."
+                        group == LiveStore.GROUP_RECENT -> "Channels you watch will show up here."
+                        else -> "No channels in this group."
+                    },
+                    color = TextSecondary, fontSize = 14.sp,
+                )
+            }
+            LazyColumn(state = channelState, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
+                itemsIndexed(list, key = { _, c -> c.key }) { i, c ->
+                    val now = remember(c.key, clock, epgVersion) { Epg.now(c, clock) }
+                    ChannelRow(
+                        app, screen, c, now, clock,
+                        isFav = c.key in favs,
+                        isDefault = i == 0,
+                        onFocus = { focused = c },
+                        onMenu = { menuFor = c },
+                        onClick = { previewOn = false; app.playLive(c, group) },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+
+        // ---- preview + programme info
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            LivePreview(
+                focused, enabled = previewOn && Prefs.livePreview,
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
+            )
+            Spacer(Modifier.height(12.dp))
+            focused?.let { ch ->
+                val now = remember(ch.key, clock, epgVersion) { Epg.now(ch, clock) }
+                val next = remember(ch.key, clock, epgVersion) { Epg.next(ch, clock) }
+                Text("${ch.number}  ${ch.name}", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                if (now != null) {
+                    Text(now.title, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                    Text(timeRange(now), color = TextSecondary, fontSize = 12.sp)
+                    ProgressLine(now.progress(clock), Modifier.padding(vertical = 6.dp))
+                    if (now.desc.isNotBlank()) Text(now.desc, color = TextSecondary, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                } else {
+                    Text(if (epgStatus != null) epgStatus!! else "No guide information", color = TextSecondary, fontSize = 13.sp)
+                }
+                next?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Next  ${timeOf(it.start)}  ${it.title}", color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            val footer = listOfNotNull(status, epgStatus).joinToString("  ·  ")
+            Text(
+                footer.ifBlank { "OK watch  ·  hold OK or ☰ for options  ·  + new category" },
+                color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(bottom = 16.dp),
+            )
+        }
+    }
+
+    menuFor?.let { c ->
+        ChannelMenu(
+            c, group, isFav = c.key in favs,
+            onEdit = { menuFor = null; editing = c },
+            onCategories = { menuFor = null; categoriesFor = c },
+            onDismiss = { menuFor = null },
+        )
+    }
+    editing?.let { c -> ChannelEditor(c) { editing = null } }
+    categoriesFor?.let { c -> CategoryPicker(c) { categoriesFor = null } }
+    groupMenu?.let { g -> CategoryMenu(g, onRename = { groupMenu = null; renaming = g }) { groupMenu = null } }
+    renaming?.let { g ->
+        NameDialog("Rename category", LiveStore.groupLabel(g), onDismiss = { renaming = null }) { LiveStore.renameGroup(g, it); renaming = null }
+    }
+    if (creating) {
+        NameDialog("New category", "", onDismiss = { creating = false }) { group = LiveStore.createGroup(it); creating = false }
+    }
+}
+
+@Composable
+fun ProgressLine(fraction: Float, modifier: Modifier = Modifier, dark: Boolean = false) {
+    Box(modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (dark) Color.Black.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.2f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Accent))
+    }
+}
+
+@Composable
+private fun GroupItem(name: String, custom: Boolean, selected: Boolean, onMenu: () -> Unit, onSelect: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Text(
+        if (custom) "◆ $name" else name,
+        color = when { focused -> Color.Black; selected -> TextPrimary; else -> TextSecondary },
+        fontSize = 14.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onSelect() }
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White else if (selected) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+            .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MENU) {
+                    if (ev.nativeKeyEvent.action == KeyEvent.ACTION_UP) onMenu()
+                    true
+                } else false
+            }
+            .dpadClickable(onSelect, onLongClick = onMenu)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun ChannelRow(
+    app: AppState,
+    screen: String,
+    ch: Channel,
+    now: Programme?,
+    clock: Long,
+    isFav: Boolean,
+    isDefault: Boolean,
+    onFocus: () -> Unit,
+    onMenu: () -> Unit,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val fr = rememberRestoringFocus(app, screen, ch.key, isDefault)
+    val fg = if (focused) Color.Black else TextPrimary
+    val sub = if (focused) Color.DarkGray else TextSecondary
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MENU) {
+                    if (ev.nativeKeyEvent.action == KeyEvent.ACTION_UP) onMenu()
+                    true
+                } else false
+            }
+            .focusRequester(fr)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) { app.rememberFocus(screen, ch.key); onFocus() }
+            }
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White else Surface2.copy(alpha = 0.6f))
+            .dpadClickable(onClick, onLongClick = onMenu)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("${ch.number}", color = sub, fontSize = 12.sp, modifier = Modifier.width(34.dp))
+        ChannelLogo(ch, Modifier.width(56.dp).height(34.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(ch.name, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (now != null) {
+                Text(now.title, color = sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ProgressLine(now.progress(clock), Modifier.padding(top = 3.dp), dark = focused)
+            }
+        }
+        if (isFav) Text("★", color = Gold, fontSize = 14.sp, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+@Composable
+fun ChannelLogo(ch: Channel, modifier: Modifier = Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (ch.logo != null) {
+            AsyncImage(model = ch.logo, contentDescription = ch.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        } else {
+            Text(ch.name.take(3).uppercase(), color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Small live preview of the focused channel, started after a short pause so scrolling stays fast. */
+@OptIn(UnstableApi::class)
+@Composable
+fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val player = remember { ExoPlayer.Builder(ctx).build() }
+    var showing by remember { mutableStateOf(false) }
+    val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(300), label = "previewAlpha")
+
+    DisposableEffect(Unit) {
+        val l = object : Player.Listener {
+            override fun onRenderedFirstFrame() { showing = true }
+        }
+        player.addListener(l)
+        onDispose { player.removeListener(l); player.release() }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) { player.stop(); showing = false } }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(ch?.key, enabled) {
+        showing = false
+        player.stop()
+        player.clearMediaItems()
+        if (ch == null || !enabled) return@LaunchedEffect
+        delay(900)
+        player.setMediaSource(LiveMedia.source(ch.url, LiveStore.headersFor(ch), hls = ch.url.contains(".m3u8")))
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        if (ch != null && !showing) ChannelLogo(ch, Modifier.size(140.dp, 80.dp))
+        AndroidView(
+            factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
+            modifier = Modifier.fillMaxSize().alpha(alpha),
+        )
+    }
+}
+
+/** Favourite channel tile for the Home screen. */
+@Composable
+fun ChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+    val now = Epg.now(ch, clock)
+    Column(Modifier.width(208.dp)) {
+        TvCard(app, screen, "ch:" + ch.key, width = 208.dp, height = 117.dp, onFocus = onFocus, onClick = onClick) {
+            Box(Modifier.fillMaxSize().background(Surface2).padding(18.dp), contentAlignment = Alignment.Center) {
+                ChannelLogo(ch, Modifier.fillMaxSize())
+            }
+            if (now != null) {
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth()) { ProgressLine(now.progress(clock)) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(ch.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(now?.title ?: "Live", color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun LiveSetupPrompt(app: AppState) {
+    val url = remember { ConfigServer.url() }
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { fr.requestFocus() } }
+    Column(Modifier.fillMaxSize().padding(start = 120.dp, top = 80.dp, end = 80.dp)) {
+        Text("Live TV", color = TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Text("Add your IPTV provider: an Xtream Codes login (server, username, password) or an M3U playlist link.", color = TextSecondary, fontSize = 16.sp)
+        Spacer(Modifier.height(20.dp))
+        if (url != null) {
+            Text("Easiest: on your phone, open", color = TextSecondary, fontSize = 15.sp)
+            Text(url, color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(20.dp))
+        }
+        Row {
+            TvButton("Open Settings", icon = Icons.Default.Settings, focusRequester = fr) { app.setRoot(Screen.Settings) }
+        }
+    }
+}

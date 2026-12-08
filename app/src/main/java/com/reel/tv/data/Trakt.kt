@@ -1,0 +1,266 @@
+package com.reel.tv.data
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+
+/**
+ * Trakt: device sign-in, trending lists, scrobbling, watchlist and playback-progress sync.
+ * Uses your own Trakt API app (client id + secret from trakt.tv/oauth/applications), so nothing
+ * depends on a third-party developer.
+ */
+object Trakt {
+    private const val API = "https://api.trakt.tv"
+    private const val OOB = "urn:ietf:wg:oauth:2.0:oob"
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    data class DeviceCode(val deviceCode: String, val userCode: String, val verificationUrl: String, val intervalSec: Int, val expiresSec: Int)
+    data class PlaybackItem(val title: Title, val season: Int?, val episode: Int?, val episodeName: String?, val fraction: Float, val pausedAt: Long)
+    data class ShowProgress(val watched: Set<Pair<Int, Int>>, val next: Triple<Int, Int, String?>?)
+
+    /** Bumped after a sync so screens refresh. */
+    val synced = MutableStateFlow(0)
+
+    val hasApp get() = Prefs.traktClientId.isNotBlank()
+
+    private fun headers(auth: Boolean): Map<String, String> = buildMap {
+        put("Content-Type", "application/json")
+        put("trakt-api-version", "2")
+        put("trakt-api-key", Prefs.traktClientId)
+        if (auth && Prefs.traktAccess.isNotBlank()) put("Authorization", "Bearer ${Prefs.traktAccess}")
+    }
+
+    // ------------------------------------------------------------------ sign-in (device code)
+
+    suspend fun startDeviceAuth(): DeviceCode {
+        if (!hasApp) throw IllegalStateException("Add your Trakt client ID and secret first")
+        val r = Http.send("POST", "$API/oauth/device/code", JSONObject().put("client_id", Prefs.traktClientId).toString(), headers(false))
+        if (r.code !in 200..299) throw IllegalStateException("Trakt rejected the client ID (HTTP ${r.code})")
+        val o = JSONObject(r.body)
+        return DeviceCode(
+            o.getString("device_code"), o.getString("user_code"),
+            o.optString("verification_url", "https://trakt.tv/activate"),
+            o.optInt("interval", 5), o.optInt("expires_in", 600),
+        )
+    }
+
+    /** Waits for you to approve the code on trakt.tv/activate. Returns your Trakt username. */
+    suspend fun pollForToken(dc: DeviceCode): String {
+        val deadline = System.currentTimeMillis() + dc.expiresSec * 1000L
+        var wait = dc.intervalSec * 1000L
+        while (System.currentTimeMillis() < deadline) {
+            delay(wait)
+            val body = JSONObject()
+                .put("code", dc.deviceCode)
+                .put("client_id", Prefs.traktClientId)
+                .put("client_secret", Prefs.traktClientSecret)
+            val r = Http.send("POST", "$API/oauth/device/token", body.toString(), headers(false))
+            when (r.code) {
+                200 -> { saveTokens(JSONObject(r.body)); return fetchUser() }
+                400 -> {} // still waiting for you
+                429 -> wait += 1000
+                404 -> throw IllegalStateException("Invalid code, try again")
+                409 -> throw IllegalStateException("That code was already used")
+                410 -> throw IllegalStateException("The code expired, try again")
+                418 -> throw IllegalStateException("You denied access on Trakt")
+                401 -> throw IllegalStateException("Check your Trakt client secret")
+            }
+        }
+        throw IllegalStateException("The code expired, try again")
+    }
+
+    private fun saveTokens(o: JSONObject) {
+        Prefs.traktAccess = o.getString("access_token")
+        Prefs.traktRefresh = o.optString("refresh_token")
+        val created = o.optLong("created_at", System.currentTimeMillis() / 1000)
+        Prefs.traktExpiresAt = (created + o.optLong("expires_in", 7776000)) * 1000
+    }
+
+    private suspend fun ensureFresh() {
+        if (Prefs.traktAccess.isBlank() || Prefs.traktRefresh.isBlank()) return
+        if (System.currentTimeMillis() < Prefs.traktExpiresAt - 24 * 3600_000L) return
+        val body = JSONObject()
+            .put("refresh_token", Prefs.traktRefresh)
+            .put("client_id", Prefs.traktClientId)
+            .put("client_secret", Prefs.traktClientSecret)
+            .put("redirect_uri", OOB)
+            .put("grant_type", "refresh_token")
+        val r = Http.send("POST", "$API/oauth/token", body.toString(), headers(false))
+        if (r.code == 200) saveTokens(JSONObject(r.body))
+    }
+
+    suspend fun fetchUser(): String {
+        val r = call("GET", "/users/settings")
+        val name = runCatching { JSONObject(r.body).getJSONObject("user").optString("username") }.getOrDefault("")
+        Prefs.traktUser = name
+        return name
+    }
+
+    fun signOut() {
+        Prefs.traktAccess = ""
+        Prefs.traktRefresh = ""
+        Prefs.traktUser = ""
+    }
+
+    private suspend fun call(method: String, path: String, body: JSONObject? = null): Http.Reply {
+        ensureFresh()
+        val r = Http.send(method, API + path, body?.toString(), headers(true))
+        if (r.code == 401 && Prefs.traktAccess.isNotBlank()) signOut() // revoked: ask to sign in again
+        return r
+    }
+
+    // ------------------------------------------------------------------ lists
+
+    private suspend fun titlesFromTmdbIds(ids: List<Int>, type: MediaType): List<Title> = coroutineScope {
+        ids.distinct().map { id -> async { runCatching { Tmdb.details(id, type).title }.getOrNull() } }
+            .awaitAll().filterNotNull()
+    }
+
+    /** Public: works with just a client ID. */
+    suspend fun trending(type: MediaType, limit: Int = 15): List<Title> {
+        val path = if (type == MediaType.MOVIE) "/movies/trending?limit=$limit" else "/shows/trending?limit=$limit"
+        val r = Http.send("GET", API + path, null, headers(false))
+        if (r.code !in 200..299) throw IllegalStateException("Trakt trending HTTP ${r.code}")
+        val key = if (type == MediaType.MOVIE) "movie" else "show"
+        val ids = JSONArray(r.body).objects().mapNotNull {
+            it.optJSONObject(key)?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { id -> id > 0 }
+        }
+        return titlesFromTmdbIds(ids, type)
+    }
+
+    /**
+     * Any public Trakt list: "trending", "popular", "anticipated", "watched/weekly"…
+     * Handles both shapes Trakt uses ({movie: {...}} wrappers and bare objects).
+     */
+    suspend fun list(kind: String, type: MediaType, page: Int = 1, limit: Int = 20): List<Title> {
+        val base = if (type == MediaType.MOVIE) "/movies" else "/shows"
+        val r = Http.send("GET", "$API$base/$kind?page=$page&limit=$limit", null, headers(false))
+        if (r.code !in 200..299) throw IllegalStateException("Trakt $kind HTTP ${r.code}")
+        val key = if (type == MediaType.MOVIE) "movie" else "show"
+        val ids = JSONArray(r.body).objects().mapNotNull {
+            (it.optJSONObject(key) ?: it).optJSONObject("ids")?.optInt("tmdb")?.takeIf { id -> id > 0 }
+        }
+        return titlesFromTmdbIds(ids, type)
+    }
+
+    suspend fun watchlist(): List<Title> = coroutineScope {
+        val movies = async { call("GET", "/sync/watchlist/movies?sort=added,desc") }
+        val shows = async { call("GET", "/sync/watchlist/shows?sort=added,desc") }
+        fun ids(r: Http.Reply, key: String) = if (r.code !in 200..299) emptyList()
+        else JSONArray(r.body).objects().mapNotNull { it.optJSONObject(key)?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { id -> id > 0 } }
+        val m = async { titlesFromTmdbIds(ids(movies.await(), "movie"), MediaType.MOVIE) }
+        val s = async { titlesFromTmdbIds(ids(shows.await(), "show"), MediaType.TV) }
+        m.await() + s.await()
+    }
+
+    suspend fun playback(): List<PlaybackItem> {
+        val r = call("GET", "/sync/playback?limit=40")
+        if (r.code !in 200..299) return emptyList()
+        return JSONArray(r.body).objects().mapNotNull { o ->
+            val fraction = (o.optDouble("progress", 0.0) / 100.0).toFloat()
+            val paused = runCatching { Instant.parse(o.optString("paused_at")).toEpochMilli() }.getOrDefault(0L)
+            when (o.optString("type")) {
+                "movie" -> {
+                    val id = o.optJSONObject("movie")?.optJSONObject("ids")?.optInt("tmdb") ?: return@mapNotNull null
+                    val t = runCatching { Tmdb.details(id, MediaType.MOVIE).title }.getOrNull() ?: return@mapNotNull null
+                    PlaybackItem(t, null, null, null, fraction, paused)
+                }
+                "episode" -> {
+                    val id = o.optJSONObject("show")?.optJSONObject("ids")?.optInt("tmdb") ?: return@mapNotNull null
+                    val ep = o.optJSONObject("episode") ?: return@mapNotNull null
+                    val t = runCatching { Tmdb.details(id, MediaType.TV).title }.getOrNull() ?: return@mapNotNull null
+                    PlaybackItem(t, ep.optInt("season"), ep.optInt("number"), ep.str("title"), fraction, paused)
+                }
+                else -> null
+            }
+        }
+    }
+
+    /** Watched episodes + Trakt's "next episode" for a show (by IMDb id). */
+    suspend fun showProgress(imdb: String): ShowProgress? {
+        if (!Prefs.traktLinked) return null
+        val r = call("GET", "/shows/$imdb/progress/watched?hidden=false&specials=false")
+        if (r.code !in 200..299) return null
+        val o = JSONObject(r.body)
+        val watched = HashSet<Pair<Int, Int>>()
+        o.optJSONArray("seasons")?.objects()?.forEach { s ->
+            val sn = s.optInt("number")
+            s.optJSONArray("episodes")?.objects()?.forEach { e -> if (e.optBoolean("completed")) watched += sn to e.optInt("number") }
+        }
+        val next = o.optJSONObject("next_episode")?.let { Triple(it.optInt("season"), it.optInt("number"), it.str("title")) }
+        return ShowProgress(watched, next)
+    }
+
+    // ------------------------------------------------------------------ writes
+
+    private fun ids(t: Title) = JSONObject().put("ids", JSONObject().put("tmdb", t.tmdbId))
+
+    private fun item(t: Title, s: Int?, e: Int?): JSONObject =
+        if (t.type == MediaType.TV && s != null && e != null) {
+            JSONObject().put("show", ids(t)).put("episode", JSONObject().put("season", s).put("number", e))
+        } else JSONObject().put("movie", ids(t))
+
+    /** action = start | pause | stop. Stop at ≥80% marks it watched on Trakt. */
+    fun scrobble(action: String, t: Title, s: Int?, e: Int?, progressPercent: Double) {
+        if (!Prefs.traktLinked) return
+        scope.launch {
+            runCatching {
+                call("POST", "/scrobble/$action", item(t, s, e).put("progress", progressPercent.coerceIn(0.0, 100.0)).put("app_version", "1.0"))
+            }
+        }
+    }
+
+    fun setWatchlist(t: Title, add: Boolean) {
+        if (!Prefs.traktLinked) return
+        scope.launch {
+            val key = if (t.type == MediaType.MOVIE) "movies" else "shows"
+            val body = JSONObject().put(key, JSONArray().put(ids(t)))
+            runCatching { call("POST", if (add) "/sync/watchlist" else "/sync/watchlist/remove", body) }
+        }
+    }
+
+    /** Rates a film or show 1–10 on Trakt. */
+    fun rate(t: Title, rating: Int) {
+        if (!Prefs.traktLinked) return
+        scope.launch {
+            val key = if (t.type == MediaType.MOVIE) "movies" else "shows"
+            val body = JSONObject().put(key, JSONArray().put(ids(t).put("rating", rating.coerceIn(1, 10))))
+            runCatching { call("POST", "/sync/ratings", body) }
+        }
+    }
+
+    /** Removes a title from Trakt's continue-watching (playback) list. */
+    fun removePlayback(t: Title) {
+        if (!Prefs.traktLinked) return
+        scope.launch {
+            runCatching {
+                val r = call("GET", "/sync/playback?limit=100")
+                JSONArray(r.body).objects().filter { o ->
+                    val id = (o.optJSONObject("movie") ?: o.optJSONObject("show"))?.optJSONObject("ids")?.optInt("tmdb")
+                    id == t.tmdbId
+                }.forEach { o -> call("DELETE", "/sync/playback/${o.optLong("id")}") }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ sync into the local library
+
+    fun syncNow() {
+        if (!Prefs.traktLinked) return
+        scope.launch {
+            runCatching { Library.replaceWatchlist(watchlist()) }
+            runCatching { Library.mergeTraktPlayback(playback()) }
+            synced.value++
+        }
+    }
+}

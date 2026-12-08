@@ -1,0 +1,243 @@
+package com.reel.tv.ui
+
+import android.view.KeyEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.reel.tv.data.live.Channel
+import com.reel.tv.data.live.Epg
+import com.reel.tv.data.live.LiveStore
+import com.reel.tv.data.live.Programme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private const val SLOT = 30 * 60_000L
+private const val SPAN_MIN = 150
+private const val SPAN = SPAN_MIN * 60_000L
+
+/**
+ * EPG grid: channels down the side, 2½ hours across. Move right/left past the edge to page through time;
+ * OK on a live programme watches it, on a past one plays catch-up (where the provider offers it).
+ */
+@Composable
+fun GuideScreen(app: AppState, group: String) {
+    val screen = "guide:$group"
+    val channels by LiveStore.channels.collectAsState()
+    val favs by LiveStore.favourites.collectAsState()
+    val epgVersion by Epg.version.collectAsState()
+    val clock = rememberClock(60_000)
+    val list = remember(channels, group, favs) { LiveStore.channelsIn(group) }
+
+    val base = clock - clock % SLOT
+    val maxCatchup = remember(list) { list.maxOfOrNull { it.catchupDays } ?: 0 }
+    val minStart = if (maxCatchup > 0) base - maxCatchup * 24 * 3600_000L else base - SLOT
+    val maxStart = base + 30 * 3600_000L
+    var windowStart by rememberSaveable { mutableLongStateOf(base) }
+    val day = remember(windowStart) { SimpleDateFormat("EEE d MMM", Locale.UK).format(Date(windowStart)) }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Bg).padding(start = 24.dp, top = 20.dp, end = 16.dp)) {
+        val nameW = 200.dp
+        val gridW = maxWidth - nameW
+        val minuteW = gridW / SPAN_MIN.toFloat()
+
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.width(nameW)) {
+                    Text(LiveStore.groupLabel(group), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(day, color = TextSecondary, fontSize = 11.sp)
+                }
+                Box(Modifier.width(gridW).fillMaxHeight()) {
+                    for (i in 0 until SPAN_MIN / 30) {
+                        Text(
+                            timeOf(windowStart + i * SLOT),
+                            color = TextSecondary, fontSize = 12.sp,
+                            modifier = Modifier.offset(x = minuteW * (i * 30f)).align(Alignment.CenterStart).padding(start = 4.dp),
+                        )
+                    }
+                }
+            }
+            if (list.isEmpty()) Text("No channels in this group.", color = TextSecondary)
+            LazyColumn(contentPadding = PaddingValues(bottom = 40.dp)) {
+                itemsIndexed(list, key = { _, c -> c.key }) { i, ch ->
+                    // epgVersion is read so rows refresh when the guide finishes loading.
+                    val progs = remember(ch.key, windowStart, epgVersion) { Epg.between(ch, windowStart, windowStart + SPAN) }
+                    GuideRow(
+                        app, screen, ch, group, progs, windowStart, clock, nameW, gridW, minuteW,
+                        isFirst = i == 0, isFav = ch.key in favs,
+                        canGoBack = windowStart > minStart,
+                        onShift = { delta -> windowStart = (windowStart + delta).coerceIn(minStart, maxStart) },
+                    )
+                }
+            }
+        }
+        // "Now" line
+        if (clock in windowStart until windowStart + SPAN) {
+            Box(
+                Modifier
+                    .offset(x = nameW + minuteW * ((clock - windowStart) / 60_000f), y = 40.dp)
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(Accent)
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuideRow(
+    app: AppState,
+    screen: String,
+    ch: Channel,
+    group: String,
+    progs: List<Programme>,
+    windowStart: Long,
+    now: Long,
+    nameW: Dp,
+    gridW: Dp,
+    minuteW: Dp,
+    isFirst: Boolean,
+    isFav: Boolean,
+    canGoBack: Boolean,
+    onShift: (Long) -> Unit,
+) {
+    val windowEnd = windowStart + SPAN
+    Row(Modifier.height(56.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.width(nameW).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            ChannelLogo(ch, Modifier.width(52.dp).height(32.dp))
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(ch.name, color = TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text((if (isFav) "★ " else "") + ch.number, color = TextSecondary, fontSize = 11.sp)
+            }
+        }
+        Box(Modifier.width(gridW).fillMaxHeight()) {
+            if (progs.isEmpty()) {
+                GuideCell(
+                    app, screen, focusKey = "${ch.key}:none", title = "No guide information", sub = ch.name,
+                    x = 0.dp, w = gridW - 2.dp, live = true, past = false, catchup = false,
+                    atLeft = true, atRight = true, canGoBack = canGoBack, isDefault = isFirst, onShift = onShift,
+                ) { app.playLive(ch, group) }
+            } else {
+                progs.forEach { p ->
+                    key(p.start) {
+                        val s = maxOf(p.start, windowStart)
+                        val e = minOf(p.stop, windowEnd)
+                        val live = p.isLive(now)
+                        val catchup = LiveStore.canCatchUp(ch, p, now)
+                        GuideCell(
+                            app, screen, focusKey = "${ch.key}:${p.start}",
+                            title = p.title, sub = timeRange(p),
+                            x = minuteW * ((s - windowStart) / 60_000f),
+                            w = (minuteW * ((e - s) / 60_000f) - 2.dp).coerceAtLeast(4.dp),
+                            live = live, past = p.stop <= now, catchup = catchup,
+                            atLeft = p.start <= windowStart, atRight = p.stop >= windowEnd,
+                            canGoBack = canGoBack, isDefault = isFirst && live, onShift = onShift,
+                        ) {
+                            when {
+                                live -> app.playLive(ch, group)
+                                catchup -> app.playCatchup(ch, p)
+                                p.start > now -> app.showToast("${p.title} starts at ${timeOf(p.start)}")
+                                else -> app.showToast("Catch-up isn't available for this channel")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideCell(
+    app: AppState,
+    screen: String,
+    focusKey: String,
+    title: String,
+    sub: String,
+    x: Dp,
+    w: Dp,
+    live: Boolean,
+    past: Boolean,
+    catchup: Boolean,
+    atLeft: Boolean,
+    atRight: Boolean,
+    canGoBack: Boolean,
+    isDefault: Boolean,
+    onShift: (Long) -> Unit,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val fr = rememberRestoringFocus(app, screen, focusKey, isDefault)
+    val bg = when {
+        focused -> Color.White
+        live -> Color(0xFF2A2A35)
+        past -> Color(0xFF15151B)
+        else -> Surface2
+    }
+    Column(
+        Modifier
+            .offset(x = x)
+            .width(w)
+            .fillMaxHeight()
+            .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                when (ev.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (atRight) { onShift(SLOT); true } else false
+                    KeyEvent.KEYCODE_DPAD_LEFT -> if (atLeft && canGoBack) { onShift(-SLOT); true } else false
+                    else -> false
+                }
+            }
+            .focusRequester(fr)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) app.rememberFocus(screen, focusKey) }
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        val fg = when { focused -> Color.Black; past && !catchup -> TextSecondary; else -> TextPrimary }
+        Text(
+            (if (catchup) "↺ " else "") + title,
+            color = fg, fontSize = 13.sp, fontWeight = if (live) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(sub, color = if (focused) Color.DarkGray else TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Clip)
+    }
+}

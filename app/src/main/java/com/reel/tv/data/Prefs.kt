@@ -1,0 +1,226 @@
+package com.reel.tv.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** All user settings. Keys stay on the device; nothing is sent anywhere except the services they belong to. */
+enum class DebridProvider(val label: String, val tag: String) {
+    PREMIUMIZE("Premiumize", "PM"), REALDEBRID("Real-Debrid", "RD"), TORBOX("TorBox", "TB")
+}
+
+object Prefs {
+    private lateinit var sp: SharedPreferences
+
+    /** Bumped on every change so Compose screens can re-read settings. */
+    val version = MutableStateFlow(0)
+
+    fun init(ctx: Context) {
+        sp = ctx.getSharedPreferences("reel_settings", Context.MODE_PRIVATE)
+    }
+
+    private fun str(key: String, def: String = "") = sp.getString(key, def) ?: def
+    private fun putStr(key: String, v: String) { sp.edit().putString(key, v).apply(); version.value++ }
+    private fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
+    private fun putBool(key: String, v: Boolean) { sp.edit().putBoolean(key, v).apply(); version.value++ }
+    private fun int(key: String, def: Int) = sp.getInt(key, def)
+    private fun putInt(key: String, v: Int) { sp.edit().putInt(key, v).apply(); version.value++ }
+
+    var premiumizeKey: String
+        get() = str("pm_key").trim()
+        set(v) = putStr("pm_key", v.trim())
+
+    /** Which debrid service resolves links: PREMIUMIZE, REALDEBRID or TORBOX. */
+    var debridProvider: DebridProvider
+        get() = runCatching { DebridProvider.valueOf(str("debrid", DebridProvider.PREMIUMIZE.name)) }.getOrDefault(DebridProvider.PREMIUMIZE)
+        set(v) = putStr("debrid", v.name)
+
+    var realDebridKey: String
+        get() = str("rd_key").trim()
+        set(v) = putStr("rd_key", v.trim())
+
+    var torboxKey: String
+        get() = str("tb_key").trim()
+        set(v) = putStr("tb_key", v.trim())
+
+    val debridKey: String
+        get() = when (debridProvider) {
+            DebridProvider.PREMIUMIZE -> premiumizeKey
+            DebridProvider.REALDEBRID -> realDebridKey
+            DebridProvider.TORBOX -> torboxKey
+        }
+
+    // ---- Trakt (your own API app from trakt.tv/oauth/applications) ----
+    var traktClientId: String
+        get() = str("trakt_id").trim()
+        set(v) = putStr("trakt_id", v.trim())
+
+    var traktClientSecret: String
+        get() = str("trakt_secret").trim()
+        set(v) = putStr("trakt_secret", v.trim())
+
+    var traktAccess: String
+        get() = str("trakt_access")
+        set(v) = putStr("trakt_access", v)
+
+    var traktRefresh: String
+        get() = str("trakt_refresh")
+        set(v) = putStr("trakt_refresh", v)
+
+    var traktExpiresAt: Long
+        get() = sp.getLong("trakt_expires", 0L)
+        set(v) { sp.edit().putLong("trakt_expires", v).apply(); version.value++ }
+
+    var traktUser: String
+        get() = str("trakt_user")
+        set(v) = putStr("trakt_user", v)
+
+    val traktLinked: Boolean get() = traktAccess.isNotBlank() && traktClientId.isNotBlank()
+
+    // ---- Look ----
+    var colourScheme: String
+        get() = str("scheme", "Cinema")
+        set(v) = putStr("scheme", v)
+
+    /** TMDB v3 API key or v4 read access token (both work). */
+    var tmdbKey: String
+        get() = str("tmdb_key").trim()
+        set(v) = putStr("tmdb_key", v.trim())
+
+    /** One Stremio-compatible addon URL per line (the same URL you'd paste into DebridStream/Stremio). */
+    var addons: String
+        get() = str("addons")
+        set(v) = putStr("addons", v)
+
+    val addonList: List<String>
+        get() = addons.lines().map { normaliseAddon(it) }.filter { it.isNotBlank() }.distinct()
+
+    var autoplay: Boolean
+        get() = bool("autoplay", true)
+        set(v) = putBool("autoplay", v)
+
+    var autoplayNext: Boolean
+        get() = bool("autoplay_next", true)
+        set(v) = putBool("autoplay_next", v)
+
+    var trailerAutoplay: Boolean
+        get() = bool("trailer_autoplay", true)
+        set(v) = putBool("trailer_autoplay", v)
+
+    var trailerSound: Boolean
+        get() = bool("trailer_sound", false)
+        set(v) = putBool("trailer_sound", v)
+
+    /** 2160, 1080 or 720 */
+    var maxResolution: Int
+        get() = int("max_res", 2160)
+        set(v) = putInt("max_res", v)
+
+    /** 0 = no limit */
+    var maxSizeGb: Int
+        get() = int("max_size_gb", 0)
+        set(v) = putInt("max_size_gb", v)
+
+    /** ANY, PREFER_DV, PREFER_HDR10, SDR_ONLY */
+    var hdrPref: String
+        get() = str("hdr_pref", "PREFER_DV")
+        set(v) = putStr("hdr_pref", v)
+
+    /** BEST (Atmos/TrueHD/DTS-HD first), SURROUND (5.1 DD/DD+ is fine), ANY */
+    var audioPref: String
+        get() = str("audio_pref", "BEST")
+        set(v) = putStr("audio_pref", v)
+
+    // ---- Player options (the ⚙ panel while watching) ----
+    var showTimeLeft: Boolean
+        get() = bool("p_time_left", true)
+        set(v) = putBool("p_time_left", v)
+
+    var hideProvider: Boolean
+        get() = bool("p_hide_provider", false)
+        set(v) = putBool("p_hide_provider", v)
+
+    var showBitrate: Boolean
+        get() = bool("p_bitrate", false)
+        set(v) = putBool("p_bitrate", v)
+
+    var rewindAfterPause: Boolean
+        get() = bool("p_rewind", false)
+        set(v) = putBool("p_rewind", v)
+
+    /** Decode audio with FFmpeg first instead of passing it through to the TV / soundbar. */
+    var forceSoftwareAudio: Boolean
+        get() = bool("p_soft_audio", false)
+        set(v) = putBool("p_soft_audio", v)
+
+    var downmixStereo: Boolean
+        get() = bool("p_downmix", false)
+        set(v) = putBool("p_downmix", v)
+
+    /** 0 = small, 1 = medium, 2 = large, 3 = extra large */
+    var subtitleSize: Int
+        get() = int("sub_size", 1)
+        set(v) = putInt("sub_size", v)
+
+    var subtitleBackground: Boolean
+        get() = bool("sub_bg", false)
+        set(v) = putBool("sub_bg", v)
+
+    /** Skip intros/recaps automatically instead of showing the button. */
+    var autoSkipIntro: Boolean
+        get() = bool("auto_skip", false)
+        set(v) = putBool("auto_skip", v)
+
+    /** true = prefer REMUX/BluRay, false = prefer smaller WEB files */
+    var preferRemux: Boolean
+        get() = bool("prefer_remux", true)
+        set(v) = putBool("prefer_remux", v)
+
+    /** ISO 639-1, e.g. "en" */
+    var subLang: String
+        get() = str("sub_lang", "en")
+        set(v) = putStr("sub_lang", v.trim().lowercase())
+
+    var subsAuto: Boolean
+        get() = bool("subs_auto", false)
+        set(v) = putBool("subs_auto", v)
+
+    var matchFrameRate: Boolean
+        get() = bool("match_fps", true)
+        set(v) = putBool("match_fps", v)
+
+    // ---- Live TV ----
+    /** Open on the Live TV screen instead of Home. */
+    var startOnLive: Boolean
+        get() = bool("start_live", false)
+        set(v) = putBool("start_live", v)
+
+    /** Xtream stream format: false = MPEG-TS (default, like UHF), true = HLS. */
+    var liveHls: Boolean
+        get() = bool("live_hls", false)
+        set(v) = putBool("live_hls", v)
+
+    /** Offer matching IPTV VOD films/episodes after the debrid links ("Other sources"). */
+    var vodOtherSources: Boolean
+        get() = bool("vod_other", true)
+        set(v) = putBool("vod_other", v)
+
+    /** Play the focused channel in the preview window. */
+    var livePreview: Boolean
+        get() = bool("live_preview", true)
+        set(v) = putBool("live_preview", v)
+
+    val isConfigured: Boolean
+        get() = tmdbKey.isNotBlank() && addonList.isNotEmpty()
+
+    val hasCatalogue: Boolean
+        get() = tmdbKey.isNotBlank()
+
+    fun normaliseAddon(raw: String): String {
+        var s = raw.trim()
+        if (s.isEmpty()) return ""
+        if (s.startsWith("stremio://")) s = "https://" + s.removePrefix("stremio://")
+        s = s.removeSuffix("/manifest.json").removeSuffix("/")
+        return s
+    }
+}

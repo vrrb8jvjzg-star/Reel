@@ -1,0 +1,167 @@
+package com.reel.tv.data
+
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+/** Catalogue, artwork, trailers and episode lists from The Movie Database. */
+object Tmdb {
+    private const val BASE = "https://api.themoviedb.org/3"
+    private const val CACHE_MS = 15 * 60 * 1000L
+    private val cache = ConcurrentHashMap<String, Pair<Long, JSONObject>>()
+
+    fun img(path: String?, size: String): String? = path?.let { "https://image.tmdb.org/t/p/$size$it" }
+
+    private suspend fun call(path: String, params: Map<String, String> = emptyMap()): JSONObject {
+        val key = Prefs.tmdbKey
+        if (key.isBlank()) throw IllegalStateException("Add your TMDB API key in Settings")
+        val bearer = key.length > 40 // v4 read access tokens are long JWTs
+        val sb = StringBuilder(BASE).append(path).append("?language=en-GB")
+        params.forEach { (k, v) -> sb.append('&').append(k).append('=').append(URLEncoder.encode(v, "UTF-8")) }
+        val cacheKey = sb.toString()
+        cache[cacheKey]?.let { (t, o) -> if (System.currentTimeMillis() - t < CACHE_MS) return o }
+        if (!bearer) sb.append("&api_key=").append(key)
+        val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
+        val o = Http.getJson(sb.toString(), headers)
+        cache[cacheKey] = System.currentTimeMillis() to o
+        return o
+    }
+
+    fun parseTitle(o: JSONObject, forced: MediaType? = null): Title? {
+        val type = forced ?: when (o.optString("media_type")) {
+            "movie" -> MediaType.MOVIE
+            "tv" -> MediaType.TV
+            else -> return null
+        }
+        val isMovie = type == MediaType.MOVIE
+        val name = o.str(if (isMovie) "title" else "name") ?: return null
+        val date = o.str(if (isMovie) "release_date" else "first_air_date") ?: ""
+        return Title(
+            tmdbId = o.optInt("id"),
+            type = type,
+            name = name,
+            poster = o.str("poster_path"),
+            backdrop = o.str("backdrop_path"),
+            overview = o.optString("overview"),
+            year = date.take(4),
+            rating = o.optDouble("vote_average", 0.0),
+        )
+    }
+
+    /** e.g. list("/trending/movie/week", MediaType.MOVIE) */
+    suspend fun list(path: String, type: MediaType?, params: Map<String, String> = emptyMap(), page: Int = 1): List<Title> =
+        call(path, params + ("page" to page.toString())).optJSONArray("results")?.objects()
+            ?.mapNotNull { parseTitle(it, type) }
+            ?.filter { it.poster != null }
+            ?: emptyList()
+
+    suspend fun search(query: String): List<Title> =
+        call("/search/multi", mapOf("query" to query, "include_adult" to "false"))
+            .optJSONArray("results")?.objects()
+            ?.mapNotNull { parseTitle(it) }
+            ?.filter { it.poster != null }
+            ?: emptyList()
+
+    suspend fun details(id: Int, type: MediaType): TitleDetails {
+        val o = call(
+            "/${type.tmdb}/$id",
+            mapOf(
+                "append_to_response" to "videos,external_ids,images,release_dates,content_ratings," +
+                    if (type == MediaType.MOVIE) "credits" else "aggregate_credits",
+                "include_image_language" to "en,null",
+                "include_video_language" to "en,null",
+            )
+        )
+        val title = parseTitle(o, type) ?: throw IllegalStateException("Title not found")
+        val imdb = o.str("imdb_id") ?: o.optJSONObject("external_ids")?.str("imdb_id")
+
+        val logos = o.optJSONObject("images")?.optJSONArray("logos")?.objects().orEmpty()
+        val logo = (logos.firstOrNull { it.str("iso_639_1") == "en" } ?: logos.firstOrNull())?.str("file_path")
+
+        val videos = o.optJSONObject("videos")?.optJSONArray("results")?.objects().orEmpty()
+            .filter { it.optString("site") == "YouTube" && it.optString("type") in setOf("Trailer", "Teaser") }
+            .sortedWith(
+                compareByDescending<JSONObject> { it.optString("type") == "Trailer" }
+                    .thenByDescending { it.optBoolean("official") }
+                    .thenByDescending { it.optInt("size") }
+            )
+            .mapNotNull { it.str("key") }
+
+        val seasons = o.optJSONArray("seasons")?.objects().orEmpty()
+            .filter { it.optInt("season_number") > 0 && it.optInt("episode_count") > 0 }
+            .map { SeasonInfo(it.optInt("season_number"), it.optString("name"), it.optInt("episode_count")) }
+
+        val runtime = if (type == MediaType.MOVIE) o.optInt("runtime").takeIf { it > 0 }
+        else o.optJSONArray("episode_run_time")?.optInt(0)?.takeIf { it > 0 }
+
+        return TitleDetails(
+            title = title,
+            imdbId = imdb,
+            logo = logo,
+            genres = o.optJSONArray("genres")?.objects().orEmpty().map { it.optString("name") },
+            runtime = runtime,
+            certification = certification(o, type),
+            seasons = seasons,
+            trailerKeys = videos,
+            cast = people(o, type),
+        )
+    }
+
+    /** All the cast, then the key crew (director/creator/writers). */
+    private fun people(o: JSONObject, type: MediaType): List<Person> {
+        val credits = o.optJSONObject(if (type == MediaType.MOVIE) "credits" else "aggregate_credits") ?: return emptyList()
+        val cast = credits.optJSONArray("cast")?.objects().orEmpty().mapNotNull { c ->
+            val name = c.str("name") ?: return@mapNotNull null
+            val role = c.str("character")
+                ?: c.optJSONArray("roles")?.optJSONObject(0)?.str("character")
+                ?: ""
+            Person(name, role, c.str("profile_path"))
+        }
+        val creators = o.optJSONArray("created_by")?.objects().orEmpty().mapNotNull { c ->
+            c.str("name")?.let { Person(it, "Creator", c.str("profile_path")) }
+        }
+        val wanted = setOf("Director", "Screenplay", "Writer", "Novel", "Original Music Composer")
+        val crew = credits.optJSONArray("crew")?.objects().orEmpty().mapNotNull { c ->
+            val name = c.str("name") ?: return@mapNotNull null
+            val job = c.str("job") ?: c.optJSONArray("jobs")?.optJSONObject(0)?.str("job") ?: return@mapNotNull null
+            if (job !in wanted) null else Person(name, job, c.str("profile_path"))
+        }
+        return (cast + creators + crew).distinctBy { it.name + "|" + it.role }
+    }
+
+    private fun certification(o: JSONObject, type: MediaType): String? {
+        fun pick(country: String): String? = if (type == MediaType.MOVIE) {
+            o.optJSONObject("release_dates")?.optJSONArray("results")?.objects()
+                ?.firstOrNull { it.optString("iso_3166_1") == country }
+                ?.optJSONArray("release_dates")?.objects()
+                ?.mapNotNull { it.str("certification") }?.firstOrNull()
+        } else {
+            o.optJSONObject("content_ratings")?.optJSONArray("results")?.objects()
+                ?.firstOrNull { it.optString("iso_3166_1") == country }?.str("rating")
+        }
+        return pick("GB") ?: pick("US")
+    }
+
+    suspend fun season(id: Int, season: Int): List<Episode> =
+        call("/tv/$id/season/$season").optJSONArray("episodes")?.objects().orEmpty().map {
+            Episode(
+                season = season,
+                number = it.optInt("episode_number"),
+                name = it.optString("name"),
+                overview = it.optString("overview"),
+                still = it.str("still_path"),
+                runtime = it.optInt("runtime").takeIf { r -> r > 0 },
+                airDate = it.str("air_date"),
+            )
+        }
+
+    /** The episode after (season, episode), or null if this was the last aired one. */
+    suspend fun nextEpisode(id: Int, season: Int, episode: Int): Episode? {
+        val today = java.time.LocalDate.now().toString()
+        fun aired(e: Episode) = e.airDate != null && e.airDate <= today
+        runCatching { season(id, season) }.getOrNull()
+            ?.firstOrNull { it.number == episode + 1 }?.let { return if (aired(it)) it else null }
+        return runCatching { season(id, season + 1) }.getOrNull()
+            ?.firstOrNull { it.number == 1 }?.takeIf { aired(it) }
+    }
+}

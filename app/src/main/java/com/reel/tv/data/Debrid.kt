@@ -1,0 +1,128 @@
+package com.reel.tv.data
+
+import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** One front door for Premiumize, Real-Debrid and TorBox. */
+object Debrid {
+    private val videoExt = Regex("""\.(mkv|mp4|m4v|avi|ts|m2ts|webm|mov|wmv)$""", RegexOption.IGNORE_CASE)
+
+    val provider get() = Prefs.debridProvider
+
+    suspend fun accountStatus(): String = when (provider) {
+        DebridProvider.PREMIUMIZE -> Premiumize.accountStatus()
+        DebridProvider.REALDEBRID -> RealDebrid.accountStatus()
+        DebridProvider.TORBOX -> TorBox.accountStatus()
+    }
+
+    /** A direct, seekable link for this source. Addon links are already resolved; bare hashes go to your debrid service. */
+    suspend fun resolve(source: Source, season: Int?, episode: Int?): String {
+        source.url?.let { return it }
+        val hash = source.infoHash ?: throw IllegalStateException("Source has no link")
+        if (Prefs.debridKey.isBlank()) throw IllegalStateException("Add your ${provider.label} API key in Settings")
+        return when (provider) {
+            DebridProvider.PREMIUMIZE -> Premiumize.resolveHash(hash, source.filename, season, episode)
+            DebridProvider.REALDEBRID -> RealDebrid.resolveHash(hash, source.filename, season, episode)
+            DebridProvider.TORBOX -> TorBox.resolveHash(hash, source.filename, season, episode)
+        }
+    }
+
+    /** Picks the right video file in a torrent: by filename hint, then SxxEyy, then the largest. */
+    fun <T> pickFile(files: List<T>, name: (T) -> String, size: (T) -> Long, filename: String?, season: Int?, episode: Int?): T? {
+        val videos = files.filter { videoExt.containsMatchIn(name(it)) }.ifEmpty { return null }
+        filename?.let { fn -> videos.firstOrNull { name(it).endsWith(fn, ignoreCase = true) }?.let { return it } }
+        if (season != null && episode != null) {
+            val re = Regex("""(?i)(s0*${season}[ ._-]*e0*${episode}(?!\d))|(\b0*${season}x0*${episode}(?!\d))""")
+            videos.filter { re.containsMatchIn(name(it).substringAfterLast('/')) }.maxByOrNull(size)?.let { return it }
+        }
+        return videos.maxByOrNull(size)
+    }
+
+    fun date(epochSeconds: Long): String = SimpleDateFormat("d MMM yyyy", Locale.UK).format(Date(epochSeconds * 1000))
+}
+
+// ------------------------------------------------------------------------------------------ Real-Debrid
+
+object RealDebrid {
+    private const val API = "https://api.real-debrid.com/rest/1.0"
+    private fun auth() = mapOf("Authorization" to "Bearer ${Prefs.realDebridKey}")
+
+    suspend fun accountStatus(): String {
+        val o = Http.getJson("$API/user", auth())
+        val type = o.optString("type")
+        val exp = o.str("expiration")?.take(10)
+        return if (type == "premium") "Premium until ${exp ?: "?"} (${o.optString("username")})" else "Connected (not premium)"
+    }
+
+    suspend fun resolveHash(hash: String, filename: String?, season: Int?, episode: Int?): String {
+        val added = JSONObject(Http.postForm("$API/torrents/addMagnet", mapOf("magnet" to "magnet:?xt=urn:btih:$hash"), auth()))
+        val id = added.str("id") ?: throw IllegalStateException(added.str("error") ?: "Real-Debrid refused the torrent")
+        try {
+            var info = Http.getJson("$API/torrents/info/$id", auth())
+            val files = info.optJSONArray("files")?.objects().orEmpty()
+            val file = Debrid.pickFile(files, { it.optString("path") }, { it.optLong("bytes") }, filename, season, episode)
+                ?: throw IllegalStateException("No video file in this torrent")
+            Http.postForm("$API/torrents/selectFiles/$id", mapOf("files" to file.optString("id")), auth())
+            // Cached torrents flip to "downloaded" almost instantly.
+            for (i in 0 until 6) {
+                info = Http.getJson("$API/torrents/info/$id", auth())
+                if (info.optString("status") == "downloaded") break
+                delay(700)
+            }
+            if (info.optString("status") != "downloaded") throw IllegalStateException("Not cached on Real-Debrid")
+            val link = info.optJSONArray("links")?.optString(0)?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Real-Debrid gave no link")
+            val un = JSONObject(Http.postForm("$API/unrestrict/link", mapOf("link" to link), auth()))
+            return un.str("download") ?: throw IllegalStateException(un.str("error") ?: "Couldn't unrestrict link")
+        } catch (e: Exception) {
+            if (e.message?.startsWith("Not cached") == true) runCatching { Http.send("DELETE", "$API/torrents/delete/$id", headers = auth()) }
+            throw e
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------ TorBox
+
+object TorBox {
+    private const val API = "https://api.torbox.app/v1/api"
+    private fun auth() = mapOf("Authorization" to "Bearer ${Prefs.torboxKey}")
+
+    private fun data(o: JSONObject): Any? {
+        if (!o.optBoolean("success", true)) throw IllegalStateException(o.str("detail") ?: o.str("error") ?: "TorBox error")
+        return o.opt("data")
+    }
+
+    suspend fun accountStatus(): String {
+        val d = data(Http.getJson("$API/user/me", auth())) as? JSONObject ?: return "Connected"
+        val plan = when (d.optInt("plan")) { 0 -> "Free"; 1 -> "Essential"; 2 -> "Pro"; 3 -> "Standard"; else -> "Plan ${d.optInt("plan")}" }
+        val exp = d.str("premium_expires_at")?.take(10)
+        return "$plan" + (exp?.let { " until $it" } ?: "") + (d.str("email")?.let { " ($it)" } ?: "")
+    }
+
+    suspend fun resolveHash(hash: String, filename: String?, season: Int?, episode: Int?): String {
+        val cached = data(Http.getJson("$API/torrents/checkcached?hash=$hash&format=list", auth()))
+        if (cached == null || cached == JSONObject.NULL || (cached is JSONArray && cached.length() == 0)) {
+            throw IllegalStateException("Not cached on TorBox")
+        }
+        val created = data(JSONObject(Http.postMultipart("$API/torrents/createtorrent", mapOf("magnet" to "magnet:?xt=urn:btih:$hash"), auth())))
+        val torrentId = (created as? JSONObject)?.optString("torrent_id")?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("TorBox didn't add the torrent")
+        var files = emptyList<JSONObject>()
+        for (i in 0 until 8) {
+            val t = data(Http.getJson("$API/torrents/mylist?id=$torrentId&bypass_cache=true", auth())) as? JSONObject
+            files = t?.optJSONArray("files")?.objects().orEmpty()
+            if (files.isNotEmpty()) break
+            delay(700)
+        }
+        val file = Debrid.pickFile(files, { it.optString("name") }, { it.optLong("size") }, filename, season, episode)
+            ?: throw IllegalStateException("No video file in this torrent")
+        val token = URLEncoder.encode(Prefs.torboxKey, "UTF-8")
+        // Permanent link that redirects to the file; the player follows it.
+        return "$API/torrents/requestdl?token=$token&torrent_id=$torrentId&file_id=${file.optString("id")}&redirect=true"
+    }
+}

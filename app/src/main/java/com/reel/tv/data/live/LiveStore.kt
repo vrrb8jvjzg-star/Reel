@@ -1,0 +1,390 @@
+package com.reel.tv.data.live
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import com.reel.tv.data.Prefs
+import com.reel.tv.data.objects
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+
+/** Playlists, channels, favourites and recently watched for Live TV. */
+object LiveStore {
+    const val GROUP_FAVOURITES = "★ Favourites"
+    const val GROUP_RECENT = "Recently watched"
+    const val GROUP_ALL = "All channels"
+
+    private const val CHANNELS_MAX_AGE = 24 * 3600_000L
+    private const val EPG_MAX_AGE = 12 * 3600_000L
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private lateinit var sp: SharedPreferences
+    private lateinit var channelsFile: File
+
+    val playlists = MutableStateFlow<List<Playlist>>(emptyList())
+    /** What you see: the provider's channels with your edits applied and hidden ones removed. */
+    val channels = MutableStateFlow<List<Channel>>(emptyList())
+    /** Exactly what the playlists sent. */
+    private var raw: List<Channel> = emptyList()
+
+    val edits = MutableStateFlow<Map<String, ChannelEdit>>(emptyMap())
+    val customGroups = MutableStateFlow<List<CustomGroup>>(emptyList())
+    val hiddenGroups = MutableStateFlow<Set<String>>(emptySet())
+    val favourites = MutableStateFlow<Set<String>>(emptySet())
+    val recents = MutableStateFlow<List<String>>(emptyList())
+    val status = MutableStateFlow<String?>(null)
+
+    /** Set by the full-screen player when you press ☰ / Guide; the main screen opens the TV Guide for that group. */
+    val guideRequest = MutableStateFlow<String?>(null)
+
+    private val epgUrls = HashMap<String, String>()
+    private val serverTz = HashMap<String, String>()
+    private var channelsUpdatedAt = 0L
+    private var refreshJob: Job? = null
+
+    fun init(ctx: Context) {
+        sp = ctx.getSharedPreferences("reel_live", Context.MODE_PRIVATE)
+        channelsFile = File(ctx.filesDir, "channels.json")
+        playlists.value = runCatching {
+            JSONArray(sp.getString("playlists", "[]") ?: "[]").objects().map { Playlist.fromJson(it) }
+        }.getOrDefault(emptyList())
+        favourites.value = sp.getStringSet("favourites", emptySet())?.toSet() ?: emptySet()
+        recents.value = sp.getString("recents", "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+        epgExtra.value = sp.getString("epg_extra", "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+        runCatching {
+            val o = JSONObject(sp.getString("edits", "{}") ?: "{}")
+            edits.value = o.keys().asSequence().associateWith { ChannelEdit.fromJson(o.getJSONObject(it)) }
+        }
+        customGroups.value = runCatching {
+            JSONArray(sp.getString("custom_groups", "[]") ?: "[]").objects().map { CustomGroup.fromJson(it) }
+        }.getOrDefault(emptyList())
+        hiddenGroups.value = sp.getStringSet("hidden_groups", emptySet())?.toSet() ?: emptySet()
+        runCatching {
+            val o = JSONObject(sp.getString("meta", "{}") ?: "{}")
+            o.optJSONObject("epg")?.let { e -> e.keys().forEach { epgUrls[it] = e.getString(it) } }
+            o.optJSONObject("tz")?.let { e -> e.keys().forEach { serverTz[it] = e.getString(it) } }
+        }
+        scope.launch {
+            Epg.init(ctx.filesDir)
+            Logos.init(ctx.filesDir)
+            Vod.init(ctx.filesDir)
+            runCatching {
+                val o = JSONObject(channelsFile.readText())
+                channelsUpdatedAt = o.optLong("at")
+                raw = o.getJSONArray("channels").objects().map { Channel.fromJson(it) }
+                publish()
+            }
+            refreshIfStale()
+        }
+    }
+
+    private fun saveMeta() {
+        val o = JSONObject()
+            .put("epg", JSONObject(epgUrls as Map<*, *>))
+            .put("tz", JSONObject(serverTz as Map<*, *>))
+        sp.edit().putString("meta", o.toString()).apply()
+    }
+
+    // ------------------------------------------------------------------ playlists
+
+    fun addPlaylist(p: Playlist) {
+        val withId = if (p.id.isBlank()) p.copy(id = UUID.randomUUID().toString().take(8)) else p
+        playlists.value = playlists.value.filterNot { it.id == withId.id } + withId
+        sp.edit().putString("playlists", JSONArray(playlists.value.map { it.toJson() }).toString()).apply()
+        refresh()
+    }
+
+    fun removePlaylist(id: String) {
+        playlists.value = playlists.value.filterNot { it.id == id }
+        sp.edit().putString("playlists", JSONArray(playlists.value.map { it.toJson() }).toString()).apply()
+        raw = raw.filterNot { it.playlistId == id }
+        publish()
+        saveChannels()
+        scope.launch { Vod.removePlaylist(id) }
+    }
+
+    fun playlistFor(ch: Channel): Playlist? = playlists.value.firstOrNull { it.id == ch.playlistId }
+
+    fun headersFor(ch: Channel): Map<String, String> = playlistFor(ch)?.let { PlaylistLoader.headers(it) } ?: emptyMap()
+
+    // ------------------------------------------------------------------ loading
+
+    private fun refreshIfStale() {
+        if (playlists.value.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (channels.value.isEmpty() || now - channelsUpdatedAt > CHANNELS_MAX_AGE) refresh()
+        else if (now - Epg.updatedAt > EPG_MAX_AGE) refreshGuide()
+    }
+
+    /** Reloads every playlist, then the guide. */
+    fun refresh() {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            val lists = playlists.value
+            if (lists.isEmpty()) return@launch
+            status.value = "Loading channels…"
+            val all = ArrayList<Channel>()
+            val allVod = ArrayList<Vod.Item>()
+            val errors = mutableListOf<String>()
+            val multi = lists.size > 1
+            for (p in lists) {
+                runCatching { PlaylistLoader.load(p) }
+                    .onSuccess { r ->
+                        all += if (multi) r.channels.map { it.copy(group = "${p.name} · ${it.group}") } else r.channels
+                        allVod += r.vod
+                        r.epgUrl?.let { epgUrls[p.id] = it } ?: epgUrls.remove(p.id)
+                        r.serverTz?.let { serverTz[p.id] = it }
+                    }
+                    .onFailure { e ->
+                        errors += (e.message ?: p.name)
+                        all += raw.filter { it.playlistId == p.id } // keep what we had
+                    }
+            }
+            saveMeta()
+            if (allVod.isNotEmpty() || !Prefs.vodOtherSources) Vod.replace(allVod)
+            if (all.isNotEmpty()) {
+                raw = all
+                publish()
+                channelsUpdatedAt = System.currentTimeMillis()
+                saveChannels()
+            }
+            status.value = errors.firstOrNull()
+            refreshGuideNow()
+        }
+    }
+
+    fun refreshGuide() { scope.launch { refreshGuideNow() } }
+
+    val guideUpdatedAt get() = Epg.updatedAt
+
+    private suspend fun refreshGuideNow() {
+        val sources = playlists.value.mapNotNull { p ->
+            epgUrls[p.id]?.let { url -> p.id to (url to PlaylistLoader.headers(p)) }
+        }.toMap() + epgExtra.value.associate { url -> "*$url" to (url to emptyMap<String, String>()) }
+        Epg.refresh(channels.value, sources)
+    }
+
+    // ------------------------------------------------------------------ extra EPG (XMLTV) sources
+
+    /** Guide URLs that aren't tied to one playlist; matched against every channel. */
+    val epgExtra = MutableStateFlow<List<String>>(emptyList())
+
+    fun addEpgSource(url: String) {
+        val u = url.trim()
+        if (u.isBlank() || u in epgExtra.value) return
+        epgExtra.value = epgExtra.value + u
+        sp.edit().putString("epg_extra", epgExtra.value.joinToString("\n")).apply()
+        refreshGuide()
+    }
+
+    fun removeEpgSource(url: String) {
+        epgExtra.value = epgExtra.value - url
+        sp.edit().putString("epg_extra", epgExtra.value.joinToString("\n")).apply()
+    }
+
+    /** Every guide in use, for Settings: (label, url). */
+    fun guideSources(): List<Pair<String, String>> =
+        playlists.value.mapNotNull { p -> epgUrls[p.id]?.let { "${p.name} (from playlist)" to it } } +
+            epgExtra.value.map { "Extra guide" to it }
+
+    private fun saveChannels() {
+        runCatching {
+            val o = JSONObject().put("at", channelsUpdatedAt).put("channels", JSONArray(raw.map { it.toJson() }))
+            val tmp = File(channelsFile.path + ".tmp")
+            tmp.writeText(o.toString())
+            tmp.renameTo(channelsFile)
+        }
+    }
+
+    // ------------------------------------------------------------------ groups, favourites, recents
+
+    /** Custom categories are keyed "◆<id>" so renaming one doesn't lose your place. */
+    const val CUSTOM_PREFIX = "◆"
+
+    fun isCustom(group: String) = group.startsWith(CUSTOM_PREFIX)
+
+    fun groupLabel(group: String): String =
+        if (isCustom(group)) customGroups.value.firstOrNull { CUSTOM_PREFIX + it.id == group }?.name ?: "Category" else group
+
+    /** Favourites, Recent, All, your categories, then the provider's (minus any you hid). */
+    fun groups(): List<String> {
+        val base = listOf(GROUP_FAVOURITES, GROUP_RECENT, GROUP_ALL)
+        val custom = customGroups.value.map { CUSTOM_PREFIX + it.id }
+        return base + custom + providerGroups().filter { it !in hiddenGroups.value }
+    }
+
+    fun providerGroups(): List<String> = raw.map { it.group }.distinct()
+
+    fun channelsIn(group: String): List<Channel> {
+        val all = channels.value
+        return when {
+            group == GROUP_ALL -> all
+            group == GROUP_FAVOURITES -> all.filter { it.key in favourites.value }
+            group == GROUP_RECENT -> {
+                val byKey = all.associateBy { it.key }
+                recents.value.mapNotNull { byKey[it] }
+            }
+            isCustom(group) -> {
+                val g = customGroups.value.firstOrNull { CUSTOM_PREFIX + it.id == group } ?: return emptyList()
+                val byKey = all.associateBy { it.key }
+                g.keys.mapNotNull { byKey[it] }
+            }
+            else -> all.filter { it.group == group }
+        }
+    }
+
+    // ------------------------------------------------------------------ your edits
+
+    /** Rebuilds [channels] from the provider list plus your edits. */
+    private fun publish() {
+        val e = edits.value
+        channels.value = raw.mapNotNull { c ->
+            val ed = e[c.key] ?: return@mapNotNull c
+            if (ed.hidden) return@mapNotNull null
+            c.copy(
+                name = ed.name ?: c.name,
+                logo = ed.logo ?: c.logo,
+                epgId = ed.epgId ?: c.epgId,
+                epgSource = ed.epgSource,
+                epgOffsetMin = ed.offsetMin,
+                providerName = c.name,
+            )
+        }
+    }
+
+    /** The provider's version of a channel, before your edits. */
+    fun original(key: String): Channel? = raw.firstOrNull { it.key == key }
+
+    fun editFor(key: String): ChannelEdit = edits.value[key] ?: ChannelEdit()
+
+    /** Saves an edit. Refreshes the guide when the guide match changed. */
+    fun saveEdit(key: String, edit: ChannelEdit) {
+        val before = editFor(key)
+        val m = edits.value.toMutableMap()
+        if (edit.isEmpty) m.remove(key) else m[key] = edit
+        edits.value = m
+        persistEdits()
+        publish()
+        if (before.epgSource != edit.epgSource || before.epgId != edit.epgId || before.name != edit.name) refreshGuide()
+    }
+
+    fun hideChannel(ch: Channel) = saveEdit(ch.key, editFor(ch.key).copy(hidden = true))
+
+    fun hiddenChannels(): List<Channel> = raw.filter { edits.value[it.key]?.hidden == true }
+
+    fun unhideChannel(key: String) = saveEdit(key, editFor(key).copy(hidden = false))
+
+    private fun persistEdits() {
+        val o = JSONObject()
+        edits.value.forEach { (k, v) -> o.put(k, v.toJson()) }
+        sp.edit().putString("edits", o.toString()).apply()
+    }
+
+    /** Guides a channel can be matched against: (key, label). */
+    fun guideChoices(): List<Pair<String, String>> =
+        playlists.value.filter { epgUrls[it.id] != null }.map { it.id to "${it.name} guide" } +
+            epgExtra.value.map { "*$it" to (runCatching { java.net.URI(it).host }.getOrNull() ?: it) }
+
+    fun guideLabel(source: String?): String = when (source) {
+        null -> "Automatic"
+        else -> guideChoices().firstOrNull { it.first == source }?.second ?: "Removed guide"
+    }
+
+    // ------------------------------------------------------------------ your categories
+
+    private fun saveGroups() {
+        sp.edit().putString("custom_groups", JSONArray(customGroups.value.map { it.toJson() }).toString()).apply()
+    }
+
+    /** Creates a category and returns its group key. */
+    fun createGroup(name: String, firstChannel: String? = null): String {
+        val g = CustomGroup(UUID.randomUUID().toString().take(8), name.trim().ifBlank { "My channels" }, listOfNotNull(firstChannel))
+        customGroups.value = customGroups.value + g
+        saveGroups()
+        return CUSTOM_PREFIX + g.id
+    }
+
+    private fun updateGroup(group: String, f: (CustomGroup) -> CustomGroup?) {
+        customGroups.value = customGroups.value.mapNotNull { if (CUSTOM_PREFIX + it.id == group) f(it) else it }
+        saveGroups()
+    }
+
+    fun renameGroup(group: String, name: String) = updateGroup(group) { it.copy(name = name.trim().ifBlank { it.name }) }
+
+    fun deleteGroup(group: String) = updateGroup(group) { null }
+
+    fun moveGroup(group: String, delta: Int) {
+        val l = customGroups.value.toMutableList()
+        val i = l.indexOfFirst { CUSTOM_PREFIX + it.id == group }
+        val j = i + delta
+        if (i < 0 || j !in l.indices) return
+        l.add(j, l.removeAt(i))
+        customGroups.value = l
+        saveGroups()
+    }
+
+    fun inGroup(group: String, key: String) = customGroups.value.any { CUSTOM_PREFIX + it.id == group && key in it.keys }
+
+    fun toggleInGroup(group: String, key: String) = updateGroup(group) {
+        it.copy(keys = if (key in it.keys) it.keys - key else it.keys + key)
+    }
+
+    fun moveInGroup(group: String, key: String, delta: Int) = updateGroup(group) {
+        val l = it.keys.toMutableList()
+        val i = l.indexOf(key)
+        val j = i + delta
+        if (i >= 0 && j in l.indices) l.add(j, l.removeAt(i))
+        it.copy(keys = l)
+    }
+
+    fun hideGroup(group: String) {
+        hiddenGroups.value = hiddenGroups.value + group
+        sp.edit().putStringSet("hidden_groups", hiddenGroups.value).apply()
+    }
+
+    fun unhideGroup(group: String) {
+        hiddenGroups.value = hiddenGroups.value - group
+        sp.edit().putStringSet("hidden_groups", hiddenGroups.value).apply()
+    }
+
+    fun toggleFavourite(ch: Channel) {
+        val set = favourites.value.toMutableSet()
+        if (!set.add(ch.key)) set.remove(ch.key)
+        favourites.value = set
+        sp.edit().putStringSet("favourites", set).apply()
+    }
+
+    fun markWatched(ch: Channel) {
+        recents.value = (listOf(ch.key) + recents.value.filterNot { it == ch.key }).take(30)
+        sp.edit().putString("recents", recents.value.joinToString("\n")).apply()
+    }
+
+    // ------------------------------------------------------------------ catch-up
+
+    fun canCatchUp(ch: Channel, p: Programme, now: Long = System.currentTimeMillis()): Boolean =
+        ch.catchupDays > 0 && ch.streamId != null && p.stop <= now && p.start >= now - ch.catchupDays * 24 * 3600_000L &&
+            playlistFor(ch)?.type == PlaylistType.XTREAM
+
+    /** Xtream timeshift URL for a past programme. */
+    fun catchupUrl(ch: Channel, p: Programme): String? {
+        val pl = playlistFor(ch) ?: return null
+        val id = ch.streamId ?: return null
+        val fmt = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).apply {
+            timeZone = serverTz[pl.id]?.let { TimeZone.getTimeZone(it) } ?: TimeZone.getDefault()
+        }
+        val minutes = ((p.stop - p.start) / 60_000).coerceAtLeast(1)
+        return "${pl.server}/timeshift/${pl.username}/${pl.password}/$minutes/${fmt.format(Date(p.start))}/$id.ts"
+    }
+}
