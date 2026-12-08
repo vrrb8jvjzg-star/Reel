@@ -4,6 +4,7 @@ import android.app.Activity
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,12 +42,14 @@ object ExitGate {
     fun recentPlayerBack() = System.currentTimeMillis() - lastPlayerBack < WINDOW_MS
 }
 
-/** The "Exit Reel?" card. [selected]: 0 = Exit, 1 = Cancel. Purely visual, so the players can drive it from their key handling. */
+/** The "Exit DebridReel?" card. [selected]: 0 = Exit, 1 = Cancel. Purely visual, so the players can drive it from their key handling. */
 @Composable
 fun ExitPrompt(selected: Int) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+    // Solid card straight over whatever is behind it: no glass, no see-through, no dimming.
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.width(320.dp).glass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 22.dp, vertical = 22.dp),
+            Modifier.width(320.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF1C1C22))
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp)).padding(horizontal = 22.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Exit Reel?", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -64,7 +67,7 @@ private fun ExitChoice(label: String, on: Boolean) {
     val shape = RoundedCornerShape(10.dp)
     Box(
         Modifier.width(128.dp).height(36.dp)
-            .then(if (on) Modifier.clip(shape).background(Color.White) else Modifier.glass(shape)),
+            .clip(shape).background(if (on) Color.White else Color(0xFF34343C)),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

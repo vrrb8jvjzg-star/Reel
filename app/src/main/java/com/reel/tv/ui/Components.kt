@@ -321,8 +321,13 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     var barTop by remember { mutableFloatStateOf(0f) }
     var barBottom by remember { mutableFloatStateOf(0f) }
     var texture by remember { mutableStateOf<TextureView?>(null) }
-    LaunchedEffect(showing) { onShowing(showing) }
-    val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(700), label = "trailerAlpha")
+    // The trailer stays hidden (and silent) until its black bars have been measured, so the zoom is already set
+    // when it fades in and never jumps on screen.
+    var measured by remember { mutableStateOf(false) }
+    val visible = showing && measured
+    LaunchedEffect(visible) { onShowing(visible) }
+    LaunchedEffect(visible) { player.volume = if (visible) 1f else 0f }
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(700), label = "trailerAlpha")
 
     DisposableEffect(Unit) {
         val l = object : Player.Listener {
@@ -348,42 +353,44 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
 
     LaunchedEffect(youtubeKey) {
         showing = false
+        measured = false
         barTop = 0f; barBottom = 0f
         player.stop()
         player.clearMediaItems()
         if (youtubeKey == null) return@LaunchedEffect
         delay(delayMs)
         val streams = Trailers.resolve(youtubeKey) ?: return@LaunchedEffect
-        val sound = true // trailers always play with sound
-        player.volume = if (sound) 1f else 0f
-        player.setMediaSource(TrailerMedia.source(streams, withAudio = sound))
+        player.volume = 0f // sound comes up when the picture appears
+        player.setMediaSource(TrailerMedia.source(streams, withAudio = true))
         player.prepare()
         player.playWhenReady = true
     }
 
-    // Look for letterbox bars while it plays (only trusting bright frames) and zoom past them.
+    // Measure letterbox bars before showing: two matching bright frames in a row, or give up after ~2.5s.
     LaunchedEffect(showing, youtubeKey) {
-        if (!showing) return@LaunchedEffect
-        var n = 0
-        var minTop = 1f; var minBottom = 1f
-        while (true) {
-            delay(if (n < 20) 300L else 2_500L); n++
+        if (!showing || measured) return@LaunchedEffect
+        var last: Pair<Float, Float>? = null
+        var waited = 0L
+        while (waited < 2_500L) {
+            delay(100L); waited += 100L
             val bmp = runCatching { texture?.getBitmap(96, 54) }.getOrNull() ?: continue
             val bars = letterbox(bmp); bmp.recycle()
-            if (bars != null) {
-                minTop = minOf(minTop, bars.first); minBottom = minOf(minBottom, bars.second)
-                barTop = minTop; barBottom = minBottom
+            if (bars == null) { last = null; continue }
+            val prev = last
+            if (prev != null && kotlin.math.abs(prev.first - bars.first) < 0.03f && kotlin.math.abs(prev.second - bars.second) < 0.03f) {
+                barTop = minOf(prev.first, bars.first); barBottom = minOf(prev.second, bars.second)
+                break
             }
+            last = bars
         }
+        measured = true
     }
-    val top by animateFloatAsState(barTop, tween(450), label = "barTop")
-    val bottom by animateFloatAsState(barBottom, tween(450), label = "barBottom")
 
     // Fill the box like the artwork does (trim the edges), never stretch the picture.
     Box(Modifier.fillMaxSize().clipToBounds()) {
         AndroidView(
             factory = { c -> TextureView(c).also { player.setVideoTextureView(it); texture = it } },
-            modifier = Modifier.coverFill(ratio, top, bottom).alpha(alpha),
+            modifier = Modifier.coverFill(ratio, barTop, barBottom).alpha(alpha),
         )
     }
 }

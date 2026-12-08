@@ -152,7 +152,7 @@ private fun App() {
         }
     }
 
-    // Back on any main tab (or twice quickly from a player) asks "Exit Reel?".
+    // Back on any main tab (or twice quickly from a player) asks "Exit DebridReel?".
     // The prompt takes keys without taking focus, so Cancel leaves you exactly where you were.
     var exitSel by remember { mutableStateOf<Int?>(null) }
     val activity = ctx as? android.app.Activity
@@ -229,7 +229,7 @@ private fun App() {
     }
 }
 
-/** Reel logo for a moment on launch, then fades into Home (the same logo the system shows the instant the app opens). */
+/** DebridReel logo for a moment on launch, then fades into Home (the same logo the system shows the instant the app opens). */
 @Composable
 private fun StartupSplash() {
     var show by rememberSaveable { mutableStateOf(true) }
@@ -252,11 +252,11 @@ private fun StartupSplash() {
             ) {
                 androidx.compose.foundation.Image(
                     painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
-                    contentDescription = "Reel",
+                    contentDescription = "DebridReel",
                     modifier = Modifier.size(144.dp),
                 )
                 Spacer(Modifier.width(28.dp))
-                Text("Reel", color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.ExtraBold)
+                Text(androidx.compose.ui.text.buildAnnotatedString { append("Debrid"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B3B))); append("Reel"); pop() }, color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
@@ -277,7 +277,7 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text("Reel", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+            Text(androidx.compose.ui.text.buildAnnotatedString { append("Debrid"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B3B))); append("Reel"); pop() }, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
         }
         val tabs = listOf(
             NavItem(null, Icons.Default.Search, Screen.Search),

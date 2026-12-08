@@ -213,7 +213,7 @@ fun SettingsScreen(app: AppState) {
         item {
             InfoRow(
                 "Player",
-                "Reel's built-in player (ExoPlayer): Dolby Vision, HDR10, 4K remux, Atmos/TrueHD passthrough",
+                "DebridReel's built-in player (ExoPlayer): Dolby Vision, HDR10, 4K remux, Atmos/TrueHD passthrough",
             )
         }
         item {
@@ -229,7 +229,7 @@ fun SettingsScreen(app: AppState) {
 
         item {
             Spacer(Modifier.height(16.dp))
-            Text("Reel ${appVersion(app)} · keys are stored only on this TV", color = TextSecondary, fontSize = 12.sp)
+            Text("DebridReel ${appVersion(app)} · keys are stored only on this TV", color = TextSecondary, fontSize = 12.sp)
         }
     }
 }

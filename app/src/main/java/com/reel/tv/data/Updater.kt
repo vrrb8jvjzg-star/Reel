@@ -42,7 +42,7 @@ object Updater {
         val o = Http.getJson("https://api.github.com/repos/$repo/releases/latest", mapOf("Accept" to "application/vnd.github+json"), 15_000)
         val tag = o.optString("tag_name")
         val code = tag.substringAfterLast('.').toIntOrNull() ?: return "Couldn't read the latest version ($tag)"
-        if (code <= BuildConfig.VERSION_CODE) return "You're up to date (Reel $currentVersion)"
+        if (code <= BuildConfig.VERSION_CODE) return "You're up to date (DebridReel $currentVersion)"
         val asset = o.optJSONArray("assets")?.objects()?.firstOrNull { it.optString("name").endsWith(".apk") }
             ?: return "The latest release has no APK yet"
         available.value = Update(
@@ -52,7 +52,7 @@ object Updater {
             sizeBytes = asset.optLong("size"),
             notes = o.optString("body").lines().filter { it.isNotBlank() && !it.startsWith("**Full Changelog") }.take(8).joinToString("\n"),
         )
-        return "Update available: Reel ${available.value?.version}"
+        return "Update available: DebridReel ${available.value?.version}"
     }
 
     fun dismiss() {
@@ -64,7 +64,7 @@ object Updater {
     suspend fun downloadAndInstall(ctx: Context) {
         val u = available.value ?: return
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
-            status.value = "Allow Reel to install apps on the next screen, then press Update now again"
+            status.value = "Allow DebridReel to install apps on the next screen, then press Update now again"
             ctx.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

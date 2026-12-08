@@ -51,7 +51,7 @@ fun UpdateDialog(u: Updater.Update) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("UPDATE AVAILABLE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text("Reel ${u.version}", color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("DebridReel ${u.version}", color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text(
                 "You have ${Updater.currentVersion}" + if (u.sizeBytes > 0) " · ${u.sizeBytes / 1_000_000} MB" else "",
                 color = TextSecondary, fontSize = 13.sp,

@@ -341,7 +341,7 @@ fun ChannelEditor(ch: Channel, onDismiss: () -> Unit) {
                     chevron = true,
                 ) { pickingGuide = true }
                 Text(
-                    "When a channel has no guide id, Reel guesses the guide channel by name.",
+                    "When a channel has no guide id, DebridReel guesses the guide channel by name.",
                     color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp),
                 )
             }

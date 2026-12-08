@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Shown the instant Reel opens, before the app has drawn anything. -->
+<!-- Shown the instant DebridReel opens, before the app has drawn anything. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@android:color/black" />
     <item android:width="144dp" android:height="144dp" android:gravity="center" android:drawable="@drawable/splash_mark" />

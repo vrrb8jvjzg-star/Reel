@@ -195,7 +195,7 @@ object ConfigServer {
 
     private fun page(content: String) = """
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Reel setup</title><style>
+        <title>DebridReel setup</title><style>
         body{font-family:system-ui,sans-serif;background:#0e0e12;color:#eee;max-width:560px;margin:0 auto;padding:20px}
         h1{font-size:22px} label{display:block;margin:18px 0 6px;font-weight:600} label span{font-weight:400;color:#9a9}
         input,textarea{width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #444;background:#1b1b22;color:#fff;font-size:15px}
@@ -204,6 +204,6 @@ object ConfigServer {
         h2{font-size:18px;margin-top:34px;border-top:1px solid #333;padding-top:20px}
         select{width:100%;padding:12px;border-radius:8px;background:#1b1b22;color:#fff;border:1px solid #444;font-size:15px}
         ul{padding-left:18px} li{margin:6px 0} a{color:#e50914} .muted,span{color:#9a9}
-        </style></head><body><h1>Reel setup</h1>$content</body></html>
+        </style></head><body><h1>DebridReel setup</h1>$content</body></html>
     """.trimIndent()
 }
