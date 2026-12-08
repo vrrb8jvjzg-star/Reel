@@ -166,12 +166,13 @@ fun HomeScreen(app: AppState) {
     var heroDetails by remember { mutableStateOf<TitleDetails?>(null) }
     LaunchedEffect(heroTitle?.key) {
         val t = heroTitle ?: return@LaunchedEffect
-        if (heroDetails?.title?.key != t.key) heroDetails = null
+        if (heroDetails?.title?.key != t.key) heroDetails = Tmdb.cachedDetails(t.tmdbId, t.type)
+        if (heroDetails != null) return@LaunchedEffect
         delay(if (hero == Hero.Rotate) 0L else 400L) // don't hammer TMDB while scrolling quickly
         heroDetails = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
     }
 
-    if (!Prefs.hasCatalogue && recentChannels.isEmpty()) {
+    if (!Prefs.hasCatalogue) {
         SetupPrompt(app)
         return
     }
@@ -211,17 +212,23 @@ fun HomeScreen(app: AppState) {
             cw.map { Tmdb.img(it.title.backdrop, "w780") } + rotation.map { Tmdb.img(it.backdrop, "original") }
         urls.filterNotNull().distinct().forEach { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
     }
-    LaunchedEffect(recentChannels) {
+    // Fetch details (and title-logo images) up front so a card or the hero shows its logo straight away,
+    // instead of the plain title swapping to the logo a moment later.
+    LaunchedEffect(trendingMovies, trendingShows) {
         val loader = coil.Coil.imageLoader(ctx)
-        recentChannels.forEach { ch ->
-            runCatching { com.reel.tv.data.live.Logos.best(ch) }.getOrNull()?.let {
-                loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build())
-            }
+        val titles = (rotation + trendingMovies.take(12) + trendingShows.take(12)).distinctBy { it.key }
+        titles.chunked(4).forEach { batch ->
+            batch.map { t ->
+                scope.launch {
+                    val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() ?: return@launch
+                    d.logo?.let { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(it, "w780")).build()) }
+                }
+            }.forEach { it.join() }
         }
+    }
     }
 
     val rows = buildList {
-        if (recentChannels.isNotEmpty()) add("live")
         if (cw.isNotEmpty()) add("cw")
         if (trendingMovies.isNotEmpty()) add("tm")
         if (trendingShows.isNotEmpty()) add("ts")
@@ -258,7 +265,7 @@ fun HomeScreen(app: AppState) {
             ) {
                 HeroBackground(
                     heroTitle, heroDetails, trailerDelayMs = 1500,
-                    playTrailer = heroVisible && !immersiveOpen,
+                    playTrailer = heroVisible,
                     onTrailerShowing = { trailerShowing = it },
                 )
                 HeroCopy(
@@ -289,19 +296,6 @@ fun HomeScreen(app: AppState) {
         rows.forEachIndexed { i, kind ->
             val rowIndex = i + 1
             when (kind) {
-                "live" -> item("live") {
-                    HomeRow("Live TV", "Recently watched") {
-                        items(recentChannels, key = { "ch:" + it.key }) { ch ->
-                            HomeChannelTile(
-                                app, screen, ch, clock,
-                                focusRequester = tileFocus.getOrPut(ch.key) { FocusRequester() },
-                                modifier = Modifier.onGloballyPositioned { tileBounds[ch.key] = it.boundsInRoot() },
-                                onFocus = { hero = Hero.Rotate; focusRow(rowIndex) },
-                                onLongClick = { app.push(Screen.Guide(ch.group)) },
-                            ) { immersive = ch; immersiveOpen = true }
-                        }
-                    }
-                }
                 "cw" -> item("cw") {
                     HomeRow("Continue Watching") {
                         itemsIndexed(cw, key = { _, it -> "cw:" + it.title.key }) { ci, item ->
@@ -325,30 +319,6 @@ fun HomeScreen(app: AppState) {
             Text("Couldn't load trending: $error", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.padding(start = 40.dp))
         }
     }
-    }
-    immersive?.let { ch ->
-        LiveImmersive(
-            app, recentChannels, ch, clock, epgVersion, visible = immersiveOpen,
-            from = tileBounds[ch.key],
-            onChannel = { immersive = it },
-            onExit = { dir ->
-                val last = immersive
-                immersiveOpen = false
-                scope.launch {
-                    delay(120)
-                    when {
-                        dir < 0 -> { listState.animateScrollToItem(0); runCatching { heroFocus.requestFocus() } }
-                        dir > 0 -> {
-                            val nextKey = rows.getOrNull(rows.indexOf("live") + 1)
-                            val fr = nextKey?.let { rowEntry[it] }
-                            if (fr != null) { listState.animateScrollToItem(rows.indexOf(nextKey) + 1); runCatching { fr.requestFocus() } }
-                            else last?.let { runCatching { tileFocus[it.key]?.requestFocus() } }
-                        }
-                        else -> last?.let { runCatching { tileFocus[it.key]?.requestFocus() } }
-                    }
-                }
-            },
-        )
     }
     }
 }
@@ -493,15 +463,14 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
     val f = (grow.value - POSTER_W) / (WIDE_W - POSTER_W)
     val w = grow.value.dp
     val h = (CARD_H + (FOCUS_H - CARD_H) * f).dp
-    var details by remember(t.key) { mutableStateOf<TitleDetails?>(null) }
+    var details by remember(t.key) { mutableStateOf(Tmdb.cachedDetails(t.tmdbId, t.type)) }
     // Trailer only once you've settled on a card, so moving along the row stays smooth.
     var armed by remember { mutableStateOf(false) }
     LaunchedEffect(focused, t.key) {
         armed = false
         if (focused) {
-            delay(300)
             if (details == null) details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
-            delay(500)
+            delay(800)
             armed = true
         }
     }
@@ -546,18 +515,10 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
                     AsyncImage(Tmdb.img(t.backdrop ?: t.poster, "w1280"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     if (armed && Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 150)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
-                    val logo = details?.logo
-                    if (logo != null) {
-                        AsyncImage(
-                            Tmdb.img(logo, "w780"), t.name, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(14.dp).width(200.dp).heightIn(max = 60.dp),
-                        )
-                    } else {
-                        Text(
-                            t.name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
-                        )
-                    }
+                    TitleArt(
+                        t, details, Modifier.align(Alignment.BottomStart).padding(14.dp),
+                        logoModifier = Modifier.width(200.dp).heightIn(max = 60.dp), fontSize = 24.sp,
+                    )
                 } else {
                     AsyncImage(Tmdb.img(t.poster, "w500"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     if (t.rating > 0) Text(
@@ -830,20 +791,11 @@ private fun LiveImmersive(
 private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Modifier, button: @Composable () -> Unit) {
     Column(modifier.width(460.dp)) {
         if (t != null) {
-            val logo = d?.takeIf { it.title.key == t.key }?.logo
-            Crossfade(targetState = t.key to logo, label = "heroTitle") { (_, l) ->
-                if (l != null) {
-                    AsyncImage(
-                        model = Tmdb.img(l, "w780"),
-                        contentDescription = t.name,
-                        modifier = Modifier.heightIn(max = if (compact) 58.dp else 76.dp).width(if (compact) 250.dp else 320.dp),
-                        alignment = Alignment.CenterStart,
-                        contentScale = ContentScale.Fit,
-                    )
-                } else {
-                    Text(t.name, color = TextPrimary, fontSize = if (compact) 24.sp else 32.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 34.sp)
-                }
-            }
+            TitleArt(
+                t, d?.takeIf { it.title.key == t.key }, Modifier,
+                logoModifier = Modifier.heightIn(max = if (compact) 58.dp else 76.dp).width(if (compact) 250.dp else 320.dp),
+                fontSize = if (compact) 24.sp else 32.sp, minHeight = if (compact) 58.dp else 76.dp,
+            )
             androidx.compose.animation.AnimatedVisibility(visible = !compact) {
                 Column {
                     Spacer(Modifier.height(9.dp))
@@ -901,6 +853,40 @@ private fun SetupPrompt(app: AppState) {
         LaunchedEffect(Unit) { delay(100); if (!app.browsingNav) runCatching { fr.requestFocus() } }
         Row {
             TvButton("Open Settings", icon = Icons.Default.Settings, focusRequester = fr) { app.setRoot(Screen.Settings) }
+        }
+    }
+}
+
+
+/**
+ * A title's logo, shown only once it's ready: nothing while the details or image are on their way (usually
+ * already cached), and the plain name only if there's genuinely no logo, so the name never swaps to the logo.
+ */
+@Composable
+private fun TitleArt(
+    t: Title, d: TitleDetails?, modifier: Modifier, logoModifier: Modifier,
+    fontSize: androidx.compose.ui.unit.TextUnit, minHeight: androidx.compose.ui.unit.Dp = 0.dp,
+) {
+    var waitedOut by remember(t.key) { mutableStateOf(false) }
+    var logoFailed by remember(t.key) { mutableStateOf(false) }
+    var logoReady by remember(t.key) { mutableStateOf(false) }
+    LaunchedEffect(t.key) { delay(1_500); waitedOut = true }
+    val logo = d?.logo?.takeIf { !logoFailed }
+    Box(modifier.heightIn(min = minHeight), contentAlignment = Alignment.BottomStart) {
+        when {
+            logo != null -> {
+                val a by animateFloatAsState(if (logoReady) 1f else 0f, tween(180), label = "logo")
+                AsyncImage(
+                    model = Tmdb.img(logo, "w780"), contentDescription = t.name,
+                    modifier = logoModifier.graphicsLayer { alpha = a },
+                    alignment = Alignment.BottomStart, contentScale = ContentScale.Fit,
+                    onSuccess = { logoReady = true }, onError = { logoFailed = true },
+                )
+            }
+            d != null || waitedOut || logoFailed -> Text(
+                t.name, color = Color.White, fontSize = fontSize, fontWeight = FontWeight.ExtraBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = fontSize * 1.1f,
+            )
         }
     }
 }

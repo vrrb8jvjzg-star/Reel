@@ -62,7 +62,15 @@ object Tmdb {
             ?.filter { it.poster != null }
             ?: emptyList()
 
-    suspend fun details(id: Int, type: MediaType): TitleDetails {
+    private val detailsCache = ConcurrentHashMap<String, TitleDetails>()
+
+    /** Details already fetched this session (no network), so title logos can be drawn on the first frame. */
+    fun cachedDetails(id: Int, type: MediaType): TitleDetails? = detailsCache["${type.tmdb}:$id"]
+
+    suspend fun details(id: Int, type: MediaType): TitleDetails =
+        cachedDetails(id, type) ?: fetchDetails(id, type).also { detailsCache["${type.tmdb}:$id"] = it }
+
+    private suspend fun fetchDetails(id: Int, type: MediaType): TitleDetails {
         val o = call(
             "/${type.tmdb}/$id",
             mapOf(
