@@ -99,7 +99,7 @@ import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 object TrailerMedia {
-    private val factory by lazy { ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(Http.client)) }
+    private val factory by lazy { ProgressiveMediaSource.Factory(ChunkedDataSource.Factory(OkHttpDataSource.Factory(Http.client))) }
 
     fun source(st: Trailers.Streams, withAudio: Boolean): MediaSource {
         val video = factory.createMediaSource(MediaItem.fromUri(st.video))

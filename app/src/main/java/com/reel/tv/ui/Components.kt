@@ -1,5 +1,6 @@
 package com.reel.tv.ui
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.layout
@@ -94,6 +95,7 @@ fun TvCard(
     isDefault: Boolean = false,
     shape: RoundedCornerShape = RoundedCornerShape(10.dp),
     scaleOnFocus: Boolean = true,
+    focusRequester: FocusRequester? = null,
     onFocus: () -> Unit = {},
     onMenu: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -102,16 +104,31 @@ fun TvCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused && scaleOnFocus) 1.08f else 1f, label = "cardScale")
-    val fr = remember { FocusRequester() }
+    val fr = focusRequester ?: remember { FocusRequester() }
     LaunchedEffect(focusKey) { app.maybeRestore(screen, focusKey, isDefault, fr) }
+    val ring by animateFloatAsState(if (focused) 1f else 0f, tween(160), label = "ring")
     Box(
         modifier
             .size(width, height)
             .zIndex(if (focused) 1f else 0f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            // Thin white ring just outside the card you're on (shows even on white channel tiles).
+            .drawBehind {
+                if (ring > 0f) {
+                    val gap = 3.5.dp.toPx()
+                    val stroke = 2.dp.toPx()
+                    val r = shape.topStart.toPx(size, this) + gap
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = ring),
+                        topLeft = androidx.compose.ui.geometry.Offset(-gap, -gap),
+                        size = androidx.compose.ui.geometry.Size(size.width + gap * 2, size.height + gap * 2),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+                    )
+                }
+            }
             .clip(shape)
             .background(Surface2)
-            .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
             .onPreviewKeyEvent { ev ->
                 if (onMenu != null && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MENU) {
                     if (ev.nativeKeyEvent.action == KeyEvent.ACTION_UP) onMenu()
@@ -266,17 +283,24 @@ fun HeroBackground(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        var playing by remember { mutableStateOf(false) }
         if (Prefs.trailerAutoplay && playTrailer) {
-            TrailerLayer(details?.takeIf { it.title.key == title?.key }?.trailerKeys?.firstOrNull(), trailerDelayMs, onTrailerShowing)
+            TrailerLayer(details?.takeIf { it.title.key == title?.key }?.trailerKeys?.firstOrNull(), trailerDelayMs) {
+                playing = it; onTrailerShowing(it)
+            }
         } else {
-            LaunchedEffect(Unit) { onTrailerShowing(false) }
+            LaunchedEffect(Unit) { playing = false; onTrailerShowing(false) }
         }
+        // Shade for the text. While a trailer plays, only a light shade in the bottom-left corner so the video stays bright.
+        val edge by animateFloatAsState(if (playing) 0.55f else 0.97f, tween(600), label = "shadeEdge")
+        val mid by animateFloatAsState(if (playing) 0.12f else 0.55f, tween(600), label = "shadeMid")
+        val bottom by animateFloatAsState(if (playing) 0.45f else 1f, tween(600), label = "shadeBottom")
         Box(
             Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(0f to Bg.copy(alpha = 0.97f), 0.5f to Bg.copy(alpha = 0.55f), 1f to Color.Transparent)
+                Brush.horizontalGradient(0f to Bg.copy(alpha = edge), 0.45f to Bg.copy(alpha = mid), 0.75f to Color.Transparent)
             )
         )
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Bg)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Bg.copy(alpha = bottom))))
     }
 }
 
@@ -284,7 +308,13 @@ fun HeroBackground(
 @Composable
 fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
-    val player = remember { ExoPlayer.Builder(ctx).build().apply { repeatMode = Player.REPEAT_MODE_OFF } }
+    val player = remember {
+        ExoPlayer.Builder(ctx).build().apply {
+            repeatMode = Player.REPEAT_MODE_OFF
+            // Never show subtitles on trailers.
+            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
+        }
+    }
     var showing by remember { mutableStateOf(false) }
     var ratio by remember { mutableFloatStateOf(16f / 9f) }
     LaunchedEffect(showing) { onShowing(showing) }

@@ -2,6 +2,7 @@
 
 package com.reel.tv.ui
 
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.core.tween
@@ -267,7 +268,7 @@ fun HomeScreen(app: AppState) {
                                 },
                                 progress = item.fraction,
                                 width = 224.dp,
-                                onFocus = { hero = Hero.ForTitle(item.title); focusRow(rowIndex, minimal = true) },
+                                onFocus = { hero = Hero.ForTitle(item.title); focusRow(0, minimal = true) },
                                 onLongClick = { app.openDetails(item.title) },
                                 onMenu = { app.openDetails(item.title) },
                                 onClick = { app.playContinue(item) },
@@ -278,7 +279,7 @@ fun HomeScreen(app: AppState) {
                 "live" -> item("live") {
                     HomeRow("Live TV", "Recently watched") {
                         items(recentChannels, key = { "ch:" + it.key }) { ch ->
-                            HomeChannelTile(app, screen, ch, clock, onFocus = { hero = Hero.ForChannel(ch); focusRow(rowIndex, minimal = true) },
+                            HomeChannelTile(app, screen, ch, clock, onFocus = { hero = Hero.ForChannel(ch); focusRow(0, minimal = true) },
                                 onLongClick = { app.push(Screen.Guide(ch.group)) }) {
                                 app.playLive(ch, LiveStore.GROUP_RECENT)
                             }
@@ -315,7 +316,7 @@ private fun HomeRow(name: String, sub: String? = null, content: LazyListScope.()
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivotScrollSpec(40f)) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(start = 40.dp, end = 600.dp, top = 4.dp, bottom = 4.dp),
+                contentPadding = PaddingValues(start = 40.dp, end = 600.dp, top = 8.dp, bottom = 8.dp),
                 content = content,
             )
         }
@@ -333,19 +334,39 @@ private const val CARD_H = 216
 private fun FeatureRow(app: AppState, screen: String, name: String, titles: List<Title>, ranked: Boolean, onFocus: (Title) -> Unit) {
     val rowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    Column {
+    var inside by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    Column(
+        Modifier.onFocusChanged {
+            inside = it.hasFocus
+            // Leaving the row resets it, so coming back always starts at number 1.
+            if (!it.hasFocus) scope.launch { rowState.scrollToItem(0) }
+        }
+    ) {
         RowTitle(name)
-        // The card you're on is always first in the row (index-anchored, so it never overshoots or bounces).
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyRow(
                 state = rowState,
                 horizontalArrangement = Arrangement.spacedBy(if (ranked) 6.dp else 14.dp),
-                contentPadding = PaddingValues(start = 40.dp, end = 700.dp, top = 4.dp, bottom = 4.dp),
+                contentPadding = PaddingValues(start = 40.dp, end = 700.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 itemsIndexed(titles.take(if (ranked) 10 else 20), key = { _, t -> name + t.key }) { i, t ->
-                    FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, onFocus = {
+                    FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, focusRequester = if (i == 0) first else null, onFocus = {
+                        if (!inside && i != 0) {
+                            // Arriving from the row above/below: jump to number 1.
+                            scope.launch { rowState.scrollToItem(0); runCatching { first.requestFocus() } }
+                            return@FeatureCard
+                        }
                         onFocus(t)
-                        scope.launch { rowState.scrollToItem(i) }
+                        scope.launch {
+                            // Wait for the previous card to shrink, then glide this one to the left edge.
+                            withFrameNanos { }
+                            withFrameNanos { }
+                            val item = rowState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
+                            if (item != null) {
+                                if (item.offset != 0) rowState.animateScrollBy(item.offset.toFloat(), tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                            } else rowState.animateScrollToItem(i)
+                        }
                     })
                 }
             }
@@ -354,9 +375,14 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
 }
 
 @Composable
-private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, onFocus: () -> Unit) {
+private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, focusRequester: FocusRequester?, onFocus: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val w by animateDpAsState(if (focused) 384.dp else 144.dp, tween(200), label = "featureW")
+    // The card you land on grows smoothly; the one you leave snaps back (so the row never overshoots).
+    val grow = remember { androidx.compose.animation.core.Animatable(144f) }
+    LaunchedEffect(focused) {
+        if (focused) grow.animateTo(384f, tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else grow.snapTo(144f)
+    }
+    val w = grow.value.dp
     var details by remember(t.key) { mutableStateOf<TitleDetails?>(null) }
     LaunchedEffect(focused, t.key) {
         if (focused && details == null) { delay(350); details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
@@ -379,7 +405,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, onF
         Column(Modifier.width(w).onFocusChanged { focused = it.hasFocus }) {
             TvCard(
                 app, screen, focusKey = t.key, width = w, height = CARD_H.dp,
-                shape = RoundedCornerShape(12.dp), scaleOnFocus = false,
+                shape = RoundedCornerShape(12.dp), scaleOnFocus = false, focusRequester = focusRequester,
                 onFocus = onFocus, onClick = { app.openDetails(t) },
             ) { f ->
                 if (f) {

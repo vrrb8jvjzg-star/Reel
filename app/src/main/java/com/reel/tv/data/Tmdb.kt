@@ -81,7 +81,10 @@ object Tmdb {
         val videos = o.optJSONObject("videos")?.optJSONArray("results")?.objects().orEmpty()
             .filter { it.optString("site") == "YouTube" && it.optString("type") in setOf("Trailer", "Teaser") }
             .sortedWith(
-                compareByDescending<JSONObject> { it.optString("type") == "Trailer" }
+                // English-language official trailers first: "no language" trailers are often foreign cuts with subtitles burned in.
+                compareByDescending<JSONObject> { it.optString("iso_639_1") == "en" }
+                    .thenByDescending { it.optString("type") == "Trailer" }
+                    .thenByDescending { !it.optString("name").contains("subtit", ignoreCase = true) && !it.optString("name").contains("international", ignoreCase = true) }
                     .thenByDescending { it.optBoolean("official") }
                     .thenByDescending { it.optInt("size") }
             )
