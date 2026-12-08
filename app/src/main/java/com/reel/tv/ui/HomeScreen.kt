@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.reel.tv.ui
 
 import androidx.compose.animation.core.tween
