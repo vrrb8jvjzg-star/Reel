@@ -159,7 +159,14 @@ class LivePlayerActivity : ComponentActivity() {
         val overlayView = ComposeView(this).apply {
             isFocusable = false
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            setContent { ReelTheme { LiveOverlay(ui.value, list) } }
+            setContent {
+                ReelTheme {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                        LiveOverlay(ui.value, list)
+                        exitSel.value?.let { com.reel.tv.ui.ExitPrompt(it) }
+                    }
+                }
+            }
         }
         setContentView(FrameLayout(this).apply {
             addView(playerView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -260,7 +267,11 @@ class LivePlayerActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------ input
 
+    private val exitSel = androidx.compose.runtime.mutableStateOf<Int?>(null)
+    private val exitGate by lazy { com.reel.tv.ui.PlayerExitGate(this, exitSel) }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (exitGate.handle(event)) return true
         if (catchupUrl != null) return super.dispatchKeyEvent(event)
         val code = event.keyCode
         val down = event.action == KeyEvent.ACTION_DOWN

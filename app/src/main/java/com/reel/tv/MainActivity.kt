@@ -152,15 +152,32 @@ private fun App() {
         }
     }
 
-    BackHandler(enabled = app.loading != null || app.stack.size > 1 || top != startScreen) {
+    // Back on any main tab (or twice quickly from a player) asks "Exit Reel?".
+    // The prompt takes keys without taking focus, so Cancel leaves you exactly where you were.
+    var exitSel by remember { mutableStateOf<Int?>(null) }
+    val activity = ctx as? android.app.Activity
+    BackHandler(enabled = exitSel == null) {
         when {
             app.loading != null -> app.cancelLoading()
+            com.reel.tv.ui.ExitGate.recentPlayerBack() -> { com.reel.tv.ui.ExitGate.lastPlayerBack = 0L; exitSel = 0 }
             app.stack.size > 1 -> app.pop()
-            else -> app.setRoot(startScreen)
+            else -> exitSel = 0
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Bg)) {
+    Box(Modifier.fillMaxSize().background(Bg).onPreviewKeyEvent { ev ->
+        val sel = exitSel ?: return@onPreviewKeyEvent false
+        val e = ev.nativeKeyEvent
+        val up = e.action == android.view.KeyEvent.ACTION_UP
+        when (e.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> if (!up) exitSel = 0
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> if (!up) exitSel = 1
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ->
+                if (up) { if (sel == 0) activity?.finishAffinity() else exitSel = null }
+            android.view.KeyEvent.KEYCODE_BACK -> if (up) exitSel = null
+        }
+        true
+    }) {
         Column(Modifier.fillMaxSize()) {
             if (top.isRoot && top != Screen.Home) TopNav(app, top)
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -207,6 +224,7 @@ private fun App() {
             )
         }
         update?.let { UpdateDialog(it) }
+        exitSel?.let { com.reel.tv.ui.ExitPrompt(it) }
         StartupSplash()
     }
 }

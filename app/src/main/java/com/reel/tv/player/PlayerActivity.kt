@@ -182,6 +182,7 @@ class PlayerActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize()) {
                         PlayerHud(this@PlayerActivity.hud.value)
                         PlayerOverlay(this@PlayerActivity.overlay.value)
+                        exitSel.value?.let { com.reel.tv.ui.ExitPrompt(it) }
                     }
                 }
             }
@@ -973,7 +974,11 @@ class PlayerActivity : ComponentActivity() {
 
     // ---- keys
 
+    private val exitSel = androidx.compose.runtime.mutableStateOf<Int?>(null)
+    private val exitGate by lazy { com.reel.tv.ui.PlayerExitGate(this, exitSel) }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (exitGate.handle(event)) return true
         if (req == null) return super.dispatchKeyEvent(event)
         val o = overlay.value
         val code = event.keyCode
