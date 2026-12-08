@@ -241,6 +241,18 @@ fun HomeScreen(app: AppState) {
             Box(
                 Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(480.dp)
                     .onFocusChanged { heroHasFocus = it.hasFocus }
+                    // ◀ ▶ on the focused hero flicks between the trending trailers.
+                    .onPreviewKeyEvent { ev ->
+                        if (rotation.size < 2 || ev.nativeKeyEvent.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                        val step = when (ev.nativeKeyEvent.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        hero = Hero.Rotate
+                        rotateIndex = ((rotateIndex + step) % rotation.size + rotation.size) % rotation.size
+                        true
+                    }
                     .clip(shape).background(Surface2)
                     .border(0.5.dp, Color.White.copy(alpha = 0.08f), shape)
             ) {

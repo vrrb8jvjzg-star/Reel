@@ -247,19 +247,21 @@ private fun StartupSplash() {
 /** Pill navigation across the top: Home · Live TV · TV Shows · Movies · Watchlist, with Search and Settings. */
 @Composable
 private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier) {
-    Row(
-        modifier.fillMaxWidth().onFocusChanged { if (!it.hasFocus) app.browsingNav = false }
-            .padding(start = 40.dp, end = 40.dp, top = 10.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    // 42dp tall = the gap above the hero, so the bar sits exactly halfway between the screen top and the hero.
+    // Tabs are centred on screen; logo and Settings line up with the hero's left and right edges.
+    Box(
+        modifier.fillMaxWidth().height(42.dp).onFocusChanged { if (!it.hasFocus) app.browsingNav = false }
+            .padding(horizontal = 40.dp),
     ) {
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text("Reel", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-        Spacer(Modifier.weight(1f))
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("Reel", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+        }
         val tabs = listOf(
             NavItem(null, Icons.Default.Search, Screen.Search),
             NavItem("Home", null, Screen.Home),
@@ -269,16 +271,19 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
             NavItem("Watchlist", null, Screen.Watchlist),
         )
         val down = { app.contentEntry?.let { runCatching { it.requestFocus() }.isSuccess } ?: false }
-        NavPill(
-            tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down, onRequesters = { app.navFocus = it },
-            onBrowse = { app.setRootFromNav(it.screen) },
-        ) { app.setRoot(it.screen) }
-        Spacer(Modifier.width(6.dp))
-        NavPill(
-            listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down,
-            onBrowse = { app.setRootFromNav(it.screen) },
-        ) {
-            app.setRoot(Screen.Settings)
+        Box(Modifier.align(Alignment.Center)) {
+            NavPill(
+                tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down, onRequesters = { app.navFocus = it },
+                onBrowse = { app.setRootFromNav(it.screen) },
+            ) { app.setRoot(it.screen) }
+        }
+        Box(Modifier.align(Alignment.CenterEnd)) {
+            NavPill(
+                listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down,
+                onBrowse = { app.setRootFromNav(it.screen) },
+            ) {
+                app.setRoot(Screen.Settings)
+            }
         }
     }
 }
