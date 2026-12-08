@@ -131,7 +131,7 @@ fun SettingsScreen(app: AppState) {
         item {
             KeyField("Stream addon URLs (one per line)", Prefs.addons, v, singleLine = false) { Prefs.addons = it }
             Text(
-                "Use an addon configured with your debrid key, e.g. the one you pasted into DebridStream.",
+                "Stremio addons (…/manifest.json) or a DebridStream scraper list (e.g. LightningFast.json). Uncached links are checked against your debrid account.",
                 color = TextSecondary, fontSize = 12.sp,
             )
         }

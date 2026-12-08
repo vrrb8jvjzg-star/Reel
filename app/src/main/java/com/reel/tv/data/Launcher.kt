@@ -21,7 +21,7 @@ object Launcher {
         val streams = async { if (Prefs.addonList.isEmpty()) emptyList() else Addons.streams(t.type, imdb, s, e) }
         val vod = async { if (vodOn) runCatching { com.reel.tv.data.live.Vod.find(t, s, e) }.getOrDefault(emptyList()) else emptyList() }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }
-        val ranked = Ranker.rank(streams.await()) + vod.await()
+        val ranked = Ranker.rank(Debrid.markCached(streams.await())) + vod.await()
         if (ranked.isEmpty()) throw IllegalStateException("No sources found")
         Found(imdb, ranked, subs.await()).also { cache[key(t, s, e)] = System.currentTimeMillis() to it }
     }

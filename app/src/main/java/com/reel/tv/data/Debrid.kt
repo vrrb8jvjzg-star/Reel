@@ -32,6 +32,26 @@ object Debrid {
         }
     }
 
+    /**
+     * Fills in "cached" for bare hashes whose addon didn't say (e.g. DebridStream scraper lists, which aren't set up for a debrid service).
+     * Premiumize and TorBox can check in bulk; Real-Debrid no longer offers this, so those stay unknown.
+     */
+    suspend fun markCached(list: List<Source>): List<Source> {
+        val unknown = list.filter { it.url == null && it.infoHash != null && it.cached == null }.mapNotNull { it.infoHash?.lowercase() }.distinct()
+        if (unknown.isEmpty() || Prefs.debridKey.isBlank()) return list
+        val hits = runCatching {
+            when (provider) {
+                DebridProvider.PREMIUMIZE -> Premiumize.cachedHashes(unknown)
+                DebridProvider.TORBOX -> TorBox.cachedHashes(unknown)
+                DebridProvider.REALDEBRID -> null
+            }
+        }.getOrNull() ?: return list
+        return list.map { src ->
+            val h = src.infoHash?.lowercase()
+            if (src.url == null && h != null && src.cached == null) src.copy(cached = h in hits) else src
+        }
+    }
+
     /** Picks the right video file in a torrent: by filename hint, then SxxEyy, then the largest. */
     fun <T> pickFile(files: List<T>, name: (T) -> String, size: (T) -> Long, filename: String?, season: Int?, episode: Int?): T? {
         val videos = files.filter { videoExt.containsMatchIn(name(it)) }.ifEmpty { return null }
@@ -102,6 +122,16 @@ object TorBox {
         val plan = when (d.optInt("plan")) { 0 -> "Free"; 1 -> "Essential"; 2 -> "Pro"; 3 -> "Standard"; else -> "Plan ${d.optInt("plan")}" }
         val exp = d.str("premium_expires_at")?.take(10)
         return "$plan" + (exp?.let { " until $it" } ?: "") + (d.str("email")?.let { " ($it)" } ?: "")
+    }
+
+    suspend fun cachedHashes(hashes: List<String>): Set<String> {
+        val out = HashSet<String>()
+        for (chunk in hashes.chunked(80)) {
+            val d = data(Http.getJson("$API/torrents/checkcached?hash=${chunk.joinToString(",")}&format=list", auth()))
+            if (d is JSONArray) d.objects().forEach { o -> o.str("hash")?.let { out += it.lowercase() } }
+            else if (d is JSONObject) d.keys().forEach { out += it.lowercase() }
+        }
+        return out
     }
 
     suspend fun resolveHash(hash: String, filename: String?, season: Int?, episode: Int?): String {

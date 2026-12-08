@@ -169,7 +169,7 @@ object ConfigServer {
           <label>TMDB API key or read access token ${if (tmdbSet) "<span>(saved, leave blank to keep)</span>" else ""}</label>
           <input name="tmdb_key" autocomplete="off" placeholder="From themoviedb.org/settings/api">
           <label>Stream addon URLs (one per line)</label>
-          <textarea name="addons" rows="5" placeholder="https://your-addon.example/....../manifest.json">${esc(addonsOverride ?: Prefs.addons)}</textarea>
+          <textarea name="addons" rows="5" placeholder="Stremio addon …/manifest.json, or a DebridStream scraper list such as …/LightningFast.json">${esc(addonsOverride ?: Prefs.addons)}</textarea>
           <h2>Live TV (IPTV)</h2>
           $existing
           <label>Add a playlist</label>

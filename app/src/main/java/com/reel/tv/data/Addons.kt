@@ -15,16 +15,49 @@ object Addons {
     private fun id(imdb: String, s: Int?, e: Int?) = if (s != null && e != null) "$imdb:$s:$e" else imdb
 
     suspend fun streams(type: MediaType, imdb: String, s: Int?, e: Int?): List<Source> = coroutineScope {
-        Prefs.addonList.map { base ->
-            async { runCatching { fetch(base, type.stremio, id(imdb, s, e)) }.getOrDefault(emptyList()) }
+        // Each line is either a Stremio addon or a DebridStream-style scraper list (a .json file of addon endpoints).
+        val endpoints = Prefs.addonList.flatMap { line ->
+            if (isScraperList(line)) runCatching { scraperEndpoints(line, imdb, s, e) }.getOrDefault(emptyList())
+            else listOf(addonHost(line) to "$line/stream/${type.stremio}/${id(imdb, s, e)}.json")
+        }
+        endpoints.map { (name, url) ->
+            async { runCatching { fetch(url, name) }.getOrDefault(emptyList()) }
         }.awaitAll().flatten()
-            .distinctBy { it.url ?: "${it.infoHash}:${it.fileIdx}" }
+            .distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
     }
 
-    private suspend fun fetch(base: String, type: String, id: String): List<Source> {
-        val json = Http.getJson("$base/stream/$type/$id.json", timeoutMs = 25_000)
-        val addonName = runCatching { URI(base).host ?: base }.getOrDefault(base)
-            .removePrefix("www.").substringBefore('.')
+    private fun addonHost(base: String) = runCatching { URI(base).host ?: base }.getOrDefault(base)
+        .removePrefix("www.").substringBefore('.')
+
+    // ---- DebridStream scraper lists, e.g. .../codebutter-bit/scraper/.../LightningFast.json:
+    // [{ "name": "Torrentio", "type": "json_imdb", "searchPattern": {"movie": "movie/%imdbId", "tv": "series/%imdbId:%season:%episode"},
+    //    "url": "https://torrentio.strem.fun/sort=qualitysize/stream/%searchPattern.json" }, ...]
+
+    fun isScraperList(line: String) = line.endsWith(".json", ignoreCase = true) && !line.endsWith("manifest.json", ignoreCase = true)
+
+    private val listCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, org.json.JSONArray>>()
+
+    private suspend fun scraperEndpoints(listUrl: String, imdb: String, s: Int?, e: Int?): List<Pair<String, String>> {
+        val now = System.currentTimeMillis()
+        val arr = listCache[listUrl]?.takeIf { now - it.first < 3600_000 }?.second
+            ?: org.json.JSONArray(Http.get(listUrl, timeoutMs = 15_000)).also { listCache[listUrl] = now to it }
+        val tv = s != null && e != null
+        return arr.objects().mapNotNull { o ->
+            val url = o.str("url") ?: return@mapNotNull null
+            val type = o.optString("type")
+            if (type.isNotBlank() && !type.startsWith("json")) return@mapNotNull null
+            val pattern = o.optJSONObject("searchPattern")?.str(if (tv) "tv" else "movie")
+                ?: if (tv) "series/%imdbId:%season:%episode" else "movie/%imdbId"
+            val filled = url.replace("%searchPattern", pattern)
+                .replace("%imdbId", imdb)
+                .replace("%season", (s ?: 0).toString())
+                .replace("%episode", (e ?: 0).toString())
+            (o.str("name") ?: addonHost(url)) to filled
+        }
+    }
+
+    private suspend fun fetch(url: String, addonName: String): List<Source> {
+        val json = Http.getJson(url, timeoutMs = 25_000)
         return json.optJSONArray("streams")?.objects().orEmpty().mapNotNull { st ->
             val url = st.str("url")
             val hash = st.str("infoHash")

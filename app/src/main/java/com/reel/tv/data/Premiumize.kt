@@ -22,15 +22,27 @@ object Premiumize {
 
     /** Human-readable account status for the Settings screen. */
     suspend fun accountStatus(): String {
-        val o = check(Http.getJson("$API/account/info", auth()))
+        val o = check(Http.getJson("$API/account/info?apikey=${java.net.URLEncoder.encode(Prefs.premiumizeKey, "UTF-8")}", auth()))
         val until = o.optLong("premium_until")
         return if (until > 0) {
             "Premium until " + SimpleDateFormat("d MMM yyyy", Locale.UK).format(Date(until * 1000))
         } else "Account connected (not premium)"
     }
 
+    /** Which of these hashes are already cached on Premiumize (so they play instantly). */
+    suspend fun cachedHashes(hashes: List<String>): Set<String> {
+        val out = HashSet<String>()
+        for (chunk in hashes.chunked(100)) {
+            val q = chunk.joinToString("&") { "items[]=$it" }
+            val o = check(Http.getJson("$API/cache/check?apikey=${java.net.URLEncoder.encode(Prefs.premiumizeKey, "UTF-8")}&$q", auth()))
+            val r = o.optJSONArray("response") ?: continue
+            chunk.forEachIndexed { i, h -> if (r.optBoolean(i)) out += h.lowercase() }
+        }
+        return out
+    }
+
     suspend fun resolveHash(hash: String, filename: String?, season: Int?, episode: Int?): String {
-        val o = check(JSONObject(Http.postForm("$API/transfer/directdl", mapOf("src" to "magnet:?xt=urn:btih:$hash"), auth())))
+        val o = check(JSONObject(Http.postForm("$API/transfer/directdl", mapOf("src" to "magnet:?xt=urn:btih:$hash", "apikey" to Prefs.premiumizeKey), auth())))
         val files = o.optJSONArray("content")?.objects().orEmpty().filter { it.str("link") != null }
         val file = Debrid.pickFile(files, { it.optString("path") }, { it.optLong("size") }, filename, season, episode)
             ?: throw IllegalStateException("Not cached on Premiumize")
