@@ -16,9 +16,9 @@ object Launcher {
     /** Debrid links first (ranked by your preferences), then IPTV VOD matches as "other sources". */
     suspend fun find(t: Title, s: Int?, e: Int?): Found = coroutineScope {
         val vodOn = Prefs.vodOtherSources && com.reel.tv.data.live.Vod.hasCatalogue()
-        if (Prefs.addonList.isEmpty() && !vodOn) throw IllegalStateException("Add a stream addon URL in Settings")
+        if (!Prefs.hasLinkSources && !vodOn) throw IllegalStateException("Turn on a link source in Settings")
         val imdb = imdbFor(t)
-        val streams = async { if (Prefs.addonList.isEmpty()) emptyList() else Addons.streams(t.type, imdb, s, e) }
+        val streams = async { if (!Prefs.hasLinkSources) emptyList() else Addons.streams(t.type, imdb, s, e) }
         val vod = async { if (vodOn) runCatching { com.reel.tv.data.live.Vod.find(t, s, e) }.getOrDefault(emptyList()) else emptyList() }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }
         val ranked = Ranker.rank(Debrid.markCached(streams.await())) + vod.await()

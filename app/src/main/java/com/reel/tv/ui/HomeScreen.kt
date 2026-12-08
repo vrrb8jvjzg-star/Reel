@@ -362,8 +362,8 @@ private fun SetupPrompt(app: AppState) {
         Spacer(Modifier.height(12.dp))
         Text("1.  A free TMDB API key (posters, trailers, episodes, cast)", color = TextPrimary, fontSize = 16.sp)
         Text("2.  Your debrid service: Premiumize, Real-Debrid or TorBox", color = TextPrimary, fontSize = 16.sp)
-        Text("3.  Your stream addon URL (the same one you use in DebridStream)", color = TextPrimary, fontSize = 16.sp)
-        Text("4.  Optional: Trakt, and your IPTV provider for Live TV", color = TextPrimary, fontSize = 16.sp)
+        Text("3.  Optional: Trakt, and your IPTV provider for Live TV", color = TextPrimary, fontSize = 16.sp)
+        Text("Link finders (Torrentio, MediaFusion, Meteor, StremThru) are built in.", color = TextSecondary, fontSize = 14.sp)
         Spacer(Modifier.height(24.dp))
         if (url != null) {
             Text("Easiest: on your phone, open", color = TextSecondary, fontSize = 15.sp)

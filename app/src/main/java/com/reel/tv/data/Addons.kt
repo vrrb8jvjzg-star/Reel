@@ -16,12 +16,18 @@ object Addons {
 
     suspend fun streams(type: MediaType, imdb: String, s: Int?, e: Int?): List<Source> = coroutineScope {
         // Each line is either a Stremio addon or a DebridStream-style scraper list (a .json file of addon endpoints).
-        val endpoints = Prefs.addonList.flatMap { line ->
+        val builtIn = Scrapers.active.map { it.name to Scrapers.endpoint(it, type.stremio, id(imdb, s, e)) }
+        val endpoints = builtIn + Prefs.addonList.flatMap { line ->
             if (isScraperList(line)) runCatching { scraperEndpoints(line, imdb, s, e) }.getOrDefault(emptyList())
             else listOf(addonHost(line) to "$line/stream/${type.stremio}/${id(imdb, s, e)}.json")
         }
         endpoints.map { (name, url) ->
-            async { runCatching { fetch(url, name) }.getOrDefault(emptyList()) }
+            async {
+                runCatching { fetch(url, name) }
+                    .onSuccess { Scrapers.report(name, it.size, null) }
+                    .onFailure { Scrapers.report(name, 0, it.message ?: "failed") }
+                    .getOrDefault(emptyList())
+            }
         }.awaitAll().flatten()
             .distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
     }

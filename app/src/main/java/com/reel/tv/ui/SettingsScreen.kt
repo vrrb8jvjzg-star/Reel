@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -47,6 +48,7 @@ import com.reel.tv.data.Debrid
 import com.reel.tv.data.DebridProvider
 import com.reel.tv.data.Trakt
 import com.reel.tv.data.Prefs
+import com.reel.tv.data.Scrapers
 import com.reel.tv.data.Tmdb
 import com.reel.tv.data.MediaType
 import com.reel.tv.data.live.LiveStore
@@ -128,10 +130,21 @@ fun SettingsScreen(app: AppState) {
                 tmdbStatus?.let { Text(it, color = TextSecondary, fontSize = 14.sp) }
             }
         }
+        item { Header("Link sources") }
+        items(Scrapers.builtIn, key = { "scraper:" + it.id }) { sc ->
+            val on = remember(v) { Scrapers.enabled(sc.id) }
+            val h = Scrapers.health[sc.name]
+            val last = when {
+                h == null -> null
+                h.error != null -> "Last search failed"
+                else -> "Last search: ${h.count} links"
+            }
+            SettingRow(sc.name, listOfNotNull(sc.about, last).joinToString(" · "), switch = on) { Scrapers.setEnabled(sc.id, !on) }
+        }
         item {
-            KeyField("Stream addon URLs (one per line)", Prefs.addons, v, singleLine = false) { Prefs.addons = it }
+            KeyField("Extra addons (optional, one per line)", Prefs.addons, v, singleLine = false) { Prefs.addons = it }
             Text(
-                "Stremio addons (…/manifest.json) or a DebridStream scraper list (e.g. LightningFast.json). Uncached links are checked against your debrid account.",
+                "Built in above, so nothing else is needed. You can still add Stremio addons (…/manifest.json) or a DebridStream scraper list. Every link is checked against your debrid account to see if it's cached.",
                 color = TextSecondary, fontSize = 12.sp,
             )
         }

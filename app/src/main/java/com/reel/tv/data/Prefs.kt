@@ -92,6 +92,11 @@ object Prefs {
         get() = str("addons")
         set(v) = putStr("addons", v)
 
+    /** Built-in link finders you've switched off (see Scrapers). */
+    var disabledScrapers: Set<String>
+        get() = str("scrapers_off").split(',').filter { it.isNotBlank() }.toSet()
+        set(v) = putStr("scrapers_off", v.joinToString(","))
+
     val addonList: List<String>
         get() = addons.lines().map { normaliseAddon(it) }.filter { it.isNotBlank() }.distinct()
 
@@ -211,7 +216,11 @@ object Prefs {
         set(v) = putBool("live_preview", v)
 
     val isConfigured: Boolean
-        get() = tmdbKey.isNotBlank() && addonList.isNotEmpty()
+        get() = tmdbKey.isNotBlank() && hasLinkSources
+
+    /** Built-in finders switched on, or your own addons. */
+    val hasLinkSources: Boolean
+        get() = addonList.isNotEmpty() || disabledScrapers.size < Scrapers.builtIn.size
 
     val hasCatalogue: Boolean
         get() = tmdbKey.isNotBlank()
