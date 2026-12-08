@@ -2,6 +2,10 @@
 
 package com.reel.tv.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -171,34 +175,21 @@ fun HomeScreen(app: AppState) {
         return
     }
 
-    // One scrolling page: hero first, then the rows. Moving down past the first row slides the hero away.
+    // One scrolling page, a screen at a time: hero alone, then Live TV, Continue Watching, Trending Movies, Trending TV Shows.
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     val heroVisible by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    /** Hero: back to the top. Continue Watching / Live TV: scroll just enough to show the whole row. Trending: row at the top. */
-    fun focusRow(index: Int, minimal: Boolean) {
-        scope.launch {
-            if (index == 0) { listState.animateScrollToItem(0); return@launch }
-            if (!minimal) { listState.animateScrollToItem(index); return@launch }
-            val info = listState.layoutInfo
-            val item = info.visibleItemsInfo.firstOrNull { it.index == index }
-            if (item == null) { listState.animateScrollToItem(index); return@launch }
-            val margin = with(density) { 14.dp.toPx() }
-            val over = item.offset + item.size - (info.viewportEndOffset - margin)
-            val under = with(density) { 6.dp.toPx() } - item.offset - with(density) { 0.dp.toPx() }
-            when {
-                over > 0 -> listState.animateScrollBy(over, tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                item.offset < 0 -> listState.animateScrollBy(item.offset.toFloat(), tween(280))
-                else -> Unit
-            }
-        }
+    fun focusRow(index: Int) {
+        scope.launch { listState.animateScrollToItem(index) }
     }
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = true)
+    var heroHasFocus by remember { mutableStateOf(false) }
     // Live TV preview (option C): opened by pressing a tile once.
     var immersive by remember { mutableStateOf<Channel?>(null) }
     var immersiveOpen by remember { mutableStateOf(false) }
     val tileFocus = remember { mutableMapOf<String, FocusRequester>() }
+    val tileBounds = remember { mutableMapOf<String, androidx.compose.ui.geometry.Rect>() }
     val rowEntry = remember { mutableMapOf<String, FocusRequester>() }
     BackHandler(enabled = immersiveOpen) { immersiveOpen = false }
     // Pressing ▼ on the top bar always lands on the hero.
@@ -207,9 +198,25 @@ fun HomeScreen(app: AppState) {
         onDispose { if (app.contentEntry === heroFocus) app.contentEntry = null }
     }
 
+    // Warm the image cache so artwork and logos are ready before you reach them.
+    LaunchedEffect(trendingMovies, trendingShows, cw) {
+        val loader = coil.Coil.imageLoader(ctx)
+        val urls = (trendingMovies.take(10) + trendingShows.take(10)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
+            cw.map { Tmdb.img(it.title.backdrop, "w780") } + rotation.map { Tmdb.img(it.backdrop, "original") }
+        urls.filterNotNull().distinct().forEach { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+    }
+    LaunchedEffect(recentChannels) {
+        val loader = coil.Coil.imageLoader(ctx)
+        recentChannels.forEach { ch ->
+            runCatching { com.reel.tv.data.live.Logos.best(ch) }.getOrNull()?.let {
+                loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build())
+            }
+        }
+    }
+
     val rows = buildList {
-        if (cw.isNotEmpty()) add("cw")
         if (recentChannels.isNotEmpty()) add("live")
+        if (cw.isNotEmpty()) add("cw")
         if (trendingMovies.isNotEmpty()) add("tm")
         if (trendingShows.isNotEmpty()) add("ts")
     }
@@ -218,45 +225,44 @@ fun HomeScreen(app: AppState) {
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
     LazyColumn(
         state = listState,
-        // Leaving the page (e.g. up to the top bar) puts the hero back on trending.
-        modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) hero = Hero.Rotate },
+        // Leaving the page (e.g. up to the top bar) puts the hero back to the start of trending.
+        modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) { hero = Hero.Rotate; scope.launch { listState.animateScrollToItem(0) } } },
         contentPadding = PaddingValues(top = 42.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         item("hero") {
-            val shape = RoundedCornerShape(14.dp)
+            val shape = RoundedCornerShape(16.dp)
             Box(
-                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(404.dp)
+                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(480.dp)
+                    .onFocusChanged { heroHasFocus = it.hasFocus }
                     .clip(shape).background(Surface2)
                     .border(0.5.dp, Color.White.copy(alpha = 0.08f), shape)
             ) {
-                when (val h = hero) {
-                    is Hero.ForChannel -> HeroLive(h.channel, clock, epgVersion, playing = heroVisible)
-                    else -> {
-                        HeroBackground(
-                            heroTitle, heroDetails, trailerDelayMs = 1500,
-                            playTrailer = heroVisible && !immersiveOpen,
-                            onTrailerShowing = { trailerShowing = it },
-                        )
-                        HeroCopy(
-                            heroTitle, heroDetails, compact = trailerShowing,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 34.dp, bottom = 30.dp),
-                        ) {
-                            HeroButton(
-                                "View Details", icon = Icons.Default.Info, focusRequester = heroFocus,
-                                onFocus = { app.rememberFocus(screen, "hero"); hero = Hero.Rotate; focusRow(0, true) },
-                            ) { heroTitle?.let { app.openDetails(it) } }
-                        }
-                        if (h == Hero.Rotate && rotation.size > 1) {
-                            Row(
-                                Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                for (i in rotation.indices) {
-                                    val on = i == rotateIndex % rotation.size
-                                    Box(Modifier.size(if (on) 11.dp else 3.5.dp, 3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = if (on) 1f else 0.35f)))
-                                }
-                            }
+                HeroBackground(
+                    heroTitle, heroDetails, trailerDelayMs = 1500,
+                    playTrailer = heroVisible && !immersiveOpen,
+                    onTrailerShowing = { trailerShowing = it },
+                )
+                HeroCopy(
+                    heroTitle, heroDetails, compact = trailerShowing,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 36.dp, bottom = 34.dp),
+                ) {
+                    // Only shows once you move down onto the hero.
+                    val a by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(200), label = "viewDetails")
+                    HeroButton(
+                        "View Details", icon = Icons.Default.Info, focusRequester = heroFocus,
+                        modifier = Modifier.graphicsLayer { alpha = a },
+                        onFocus = { app.rememberFocus(screen, "hero"); hero = Hero.Rotate; focusRow(0) },
+                    ) { heroTitle?.let { app.openDetails(it) } }
+                }
+                if (rotation.size > 1) {
+                    Row(
+                        Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        for (i in rotation.indices) {
+                            val on = i == rotateIndex % rotation.size
+                            Box(Modifier.size(if (on) 11.dp else 3.5.dp, 3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = if (on) 1f else 0.35f)))
                         }
                     }
                 }
@@ -265,46 +271,35 @@ fun HomeScreen(app: AppState) {
         rows.forEachIndexed { i, kind ->
             val rowIndex = i + 1
             when (kind) {
-                "cw" -> item("cw") {
-                    HomeRow("Continue Watching") {
-                        items(cw, key = { "cw:" + it.title.key }) { item ->
-                            val epLabel = if (item.season != null) "S${item.season}:E${item.episode}" else null
-                            WideCard(
-                                app, screen, focusKey = "cw:" + item.title.key,
-                                image = Tmdb.img(item.title.backdrop, "w1280"),
-                                label = item.title.name,
-                                sublabel = when {
-                                    item.upNext && epLabel != null -> "Up next · $epLabel"
-                                    epLabel != null -> epLabel + (item.episodeName?.let { " · $it" } ?: "")
-                                    else -> "Movie"
-                                },
-                                progress = item.fraction,
-                                width = 224.dp,
-                                onFocus = { hero = Hero.ForTitle(item.title); focusRow(0, minimal = true) },
-                                onLongClick = { app.openDetails(item.title) },
-                                onMenu = { app.openDetails(item.title) },
-                                onClick = { app.playContinue(item) },
-                            )
-                        }
-                    }
-                }
                 "live" -> item("live") {
                     HomeRow("Live TV", "Recently watched") {
                         items(recentChannels, key = { "ch:" + it.key }) { ch ->
                             HomeChannelTile(
                                 app, screen, ch, clock,
                                 focusRequester = tileFocus.getOrPut(ch.key) { FocusRequester() },
-                                onFocus = { hero = Hero.Rotate; focusRow(0, minimal = true) },
+                                modifier = Modifier.onGloballyPositioned { tileBounds[ch.key] = it.boundsInRoot() },
+                                onFocus = { hero = Hero.Rotate; focusRow(rowIndex) },
                                 onLongClick = { app.push(Screen.Guide(ch.group)) },
                             ) { immersive = ch; immersiveOpen = true }
                         }
                     }
                 }
+                "cw" -> item("cw") {
+                    HomeRow("Continue Watching") {
+                        itemsIndexed(cw, key = { _, it -> "cw:" + it.title.key }) { ci, item ->
+                            ContinueTile(
+                                app, screen, item,
+                                focusRequester = if (ci == 0) rowEntry.getOrPut("cw") { FocusRequester() } else null,
+                                onFocus = { hero = Hero.Rotate; focusRow(rowIndex) },
+                            )
+                        }
+                    }
+                }
                 "tm" -> item("tm") {
-                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true, entry = rowEntry.getOrPut("tm") { FocusRequester() }) { hero = Hero.Rotate; focusRow(rowIndex, minimal = false) }
+                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true, entry = rowEntry.getOrPut("tm") { FocusRequester() }) { hero = Hero.Rotate; focusRow(rowIndex) }
                 }
                 "ts" -> item("ts") {
-                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true, entry = rowEntry.getOrPut("ts") { FocusRequester() }) { hero = Hero.Rotate; focusRow(rowIndex, minimal = false) }
+                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true, entry = rowEntry.getOrPut("ts") { FocusRequester() }) { hero = Hero.Rotate; focusRow(rowIndex) }
                 }
             }
         }
@@ -316,6 +311,7 @@ fun HomeScreen(app: AppState) {
     immersive?.let { ch ->
         LiveImmersive(
             app, recentChannels, ch, clock, epgVersion, visible = immersiveOpen,
+            from = tileBounds[ch.key],
             onChannel = { immersive = it },
             onExit = { dir ->
                 val last = immersive
@@ -336,6 +332,54 @@ fun HomeScreen(app: AppState) {
             },
         )
     }
+    }
+}
+
+/** Continue Watching: a still of the show with its title and episode on the picture (no trailer). */
+@Composable
+private fun ContinueTile(app: AppState, screen: String, item: com.reel.tv.data.ContinueItem, focusRequester: FocusRequester?, onFocus: () -> Unit) {
+    val ep = if (item.season != null) "S${item.season}:E${item.episode}" else null
+    Column(Modifier.width(224.dp)) {
+        TvCard(
+            app, screen, "cw:" + item.title.key, width = 224.dp, height = 126.dp, shape = RoundedCornerShape(11.dp),
+            scaleOnFocus = false, focusRequester = focusRequester, onFocus = onFocus,
+            onLongClick = { app.openDetails(item.title) }, onMenu = { app.openDetails(item.title) },
+            onClick = { app.playContinue(item) },
+        ) {
+            AsyncImage(Tmdb.img(item.title.backdrop ?: item.title.poster, "w780"), item.title.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
+            // Title and episode flag share the bottom line, so the title can never run into the flag.
+            Row(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 10.dp, end = 8.dp, bottom = 11.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Text(
+                    item.title.name.uppercase(), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.2.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                if (ep != null) Text(
+                    ep, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+            if (item.fraction > 0.01f) {
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.25f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(item.fraction).background(Accent))
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(item.title.name, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(1.dp))
+        Text(
+            when {
+                item.upNext && ep != null -> "Up next · $ep"
+                ep != null -> ep + (item.episodeName?.let { " · $it" } ?: "")
+                else -> "Movie"
+            },
+            color = TextSecondary, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -361,8 +405,6 @@ private fun HomeRow(name: String, sub: String? = null, content: LazyListScope.()
     }
 }
 
-private const val CARD_H = 216
-
 /**
  * UHF / DebridStream-style row: posters, and the one you're on opens out into a wide picture that plays its
  * trailer (filled, never stretched), with its details underneath. Trending rows get big outline numbers.
@@ -381,12 +423,14 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
             if (!it.hasFocus) scope.launch { rowState.scrollToItem(0) }
         }
     ) {
-        RowTitle(name)
+        Row(Modifier.padding(start = 24.dp, bottom = 4.dp)) {
+            Text(name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyRow(
                 state = rowState,
-                horizontalArrangement = Arrangement.spacedBy(if (ranked) 6.dp else 14.dp),
-                contentPadding = PaddingValues(start = 40.dp, end = 700.dp, top = 8.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(start = 14.dp, end = 700.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 itemsIndexed(titles.take(if (ranked) 10 else 20), key = { _, t -> name + t.key }) { i, t ->
                     FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, focusRequester = if (i == 0) first else null, onFocus = {
@@ -412,31 +456,46 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
     }
 }
 
+private const val CARD_H = 216
+private const val POSTER_W = 144f
+private const val WIDE_W = 384f
+
 @Composable
 private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, focusRequester: FocusRequester?, onFocus: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     // The card you land on grows smoothly; the one you leave snaps back (so the row never overshoots).
-    val grow = remember { androidx.compose.animation.core.Animatable(144f) }
+    val grow = remember { androidx.compose.animation.core.Animatable(POSTER_W) }
     LaunchedEffect(focused) {
-        if (focused) grow.animateTo(384f, tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else grow.snapTo(144f)
+        if (focused) grow.animateTo(WIDE_W, tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else grow.snapTo(POSTER_W)
     }
+    val f = (grow.value - POSTER_W) / (WIDE_W - POSTER_W)
     val w = grow.value.dp
     var details by remember(t.key) { mutableStateOf<TitleDetails?>(null) }
+    // Trailer only once you've settled on a card, so moving along the row stays smooth.
+    var armed by remember { mutableStateOf(false) }
     LaunchedEffect(focused, t.key) {
-        if (focused && details == null) { delay(350); details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
+        armed = false
+        if (focused) {
+            delay(300)
+            if (details == null) details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
+            delay(500)
+            armed = true
+        }
     }
     Row(verticalAlignment = Alignment.Top) {
         if (rank != null) {
-            // Fixed-width number column so the number is always fully on screen.
-            Box(Modifier.width(if (rank >= 10) 128.dp else 76.dp).height(CARD_H.dp), contentAlignment = Alignment.BottomEnd) {
+            // The number tucks under its poster; on the card you're on it opens out so it's fully visible.
+            val full = if (rank >= 10) 176f else 96f
+            val numW = (36f + (full - 36f) * f).dp
+            Box(Modifier.width(numW).height(CARD_H.dp), contentAlignment = Alignment.BottomStart) {
                 Text(
                     rank.toString(),
                     style = TextStyle(
-                        fontSize = 112.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-4).sp,
+                        fontSize = 118.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-4).sp,
                         color = Color.White.copy(alpha = 0.55f), drawStyle = Stroke(width = 4f),
                     ),
-                    maxLines = 1,
-                    modifier = Modifier.offset(x = 14.dp, y = 14.dp),
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset(y = 16.dp),
                 )
             }
         }
@@ -445,10 +504,10 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, foc
                 app, screen, focusKey = t.key, width = w, height = CARD_H.dp,
                 shape = RoundedCornerShape(12.dp), scaleOnFocus = false, focusRequester = focusRequester,
                 onFocus = onFocus, onClick = { app.openDetails(t) },
-            ) { f ->
-                if (f) {
+            ) { fc ->
+                if (fc) {
                     AsyncImage(Tmdb.img(t.backdrop ?: t.poster, "w1280"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    if (Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 1200)
+                    if (armed && Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 150)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
                     val logo = details?.logo
                     if (logo != null) {
@@ -485,10 +544,10 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, foc
 
 /** UHF-style channel tile: the logo fits neatly inside a light card, with what's on now underneath. */
 @Composable
-private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, focusRequester: FocusRequester?, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, focusRequester: FocusRequester?, modifier: Modifier = Modifier, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
     val now = Epg.now(ch, clock)
     Column(Modifier.width(224.dp)) {
-        TvCard(app, screen, "ch:" + ch.key, width = 224.dp, height = 126.dp, shape = RoundedCornerShape(11.dp), scaleOnFocus = false, focusRequester = focusRequester, onFocus = onFocus, onLongClick = onLongClick, onClick = onClick) {
+        TvCard(app, screen, "ch:" + ch.key, width = 224.dp, height = 126.dp, modifier = modifier, shape = RoundedCornerShape(11.dp), scaleOnFocus = false, focusRequester = focusRequester, onFocus = onFocus, onLongClick = onLongClick, onClick = onClick) {
             Box(Modifier.fillMaxSize().background(Color(0xFFF1F2F5)))
             SharpChannelLogo(ch, Modifier.fillMaxSize().padding(horizontal = 30.dp, vertical = 26.dp))
             Text(
@@ -588,6 +647,7 @@ private fun LiveImmersive(
     clock: Long,
     epgVersion: Int,
     visible: Boolean,
+    from: androidx.compose.ui.geometry.Rect?,
     onChannel: (Channel) -> Unit,
     onExit: (direction: Int) -> Unit,
 ) {
@@ -606,14 +666,20 @@ private fun LiveImmersive(
     val now = remember(current.key, clock, epgVersion) { Epg.now(current, clock) }
     val next = remember(current.key, clock, epgVersion) { Epg.between(current, clock, clock + 6 * 3600_000L).firstOrNull { it.start > clock } }
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Grow from the hero's exact position to almost the whole screen.
+        // The page behind fades out completely, so no rows show around the preview.
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = t }.background(Bg))
+        // Grow from the exact tile you pressed to almost the whole screen.
         fun lerp(a: androidx.compose.ui.unit.Dp, b: androidx.compose.ui.unit.Dp) = a + (b - a) * t
-        val left = lerp(40.dp, 14.dp)
-        val top = lerp(42.dp, 12.dp)
-        val width = lerp(maxWidth - 80.dp, maxWidth - 28.dp)
-        val height = lerp(404.dp, maxHeight - 24.dp)
-        val shape = RoundedCornerShape(lerp(14.dp, 18.dp))
+        val start = with(density) {
+            from?.let { listOf(it.left.toDp(), it.top.toDp(), it.width.toDp(), it.height.toDp()) }
+        } ?: listOf(40.dp, 42.dp, maxWidth - 80.dp, 404.dp)
+        val left = lerp(start[0], 14.dp)
+        val top = lerp(start[1], 12.dp)
+        val width = lerp(start[2], maxWidth - 28.dp)
+        val height = lerp(start[3], maxHeight - 24.dp)
+        val shape = RoundedCornerShape(lerp(11.dp, 18.dp))
         Box(
             Modifier
                 .offset(x = left, y = top)

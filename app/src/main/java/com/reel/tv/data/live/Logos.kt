@@ -38,13 +38,14 @@ object Logos {
         val name = ch.providerName.substringAfterLast(':').substringAfterLast('|').trim()
         val words = norm(name).split(' ').filter { it.isNotBlank() }.toSet()
         if (words.isEmpty()) return ch.logo
-        val hit = runCatching { index() }.getOrDefault(emptyList()).asSequence()
+        val all = runCatching { index() }.getOrDefault(emptyList())
+        val hit = withContext(Dispatchers.Default) { all.asSequence()
             .filter { p ->
                 val file = norm(p.substringAfterLast('/').substringBeforeLast('.').replace('-', ' '))
                 file.split(' ').filter { it.isNotBlank() }.toSet() == words
             }
             .sortedWith(compareBy({ !it.contains("united-kingdom") }, { it.length }))
-            .firstOrNull()
+            .firstOrNull() }
         val url = hit?.let { url(it) }
         bestCache[ch.key] = url ?: ""
         return url ?: ch.logo
