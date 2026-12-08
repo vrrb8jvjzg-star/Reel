@@ -47,10 +47,10 @@ sealed interface Screen {
 /** Navigation, the "finding sources" flow, toasts and focus memory, shared by every screen. */
 class AppState(val ctx: Context, private val scope: CoroutineScope) {
     val stack = mutableStateListOf<Screen>(if (Prefs.startOnLive) Screen.Live else Screen.Home)
-    var loading by mutableStateOf<String?>(null)
-
     /** Where ▼ from the top bar should land on the current screen (e.g. Home's hero). */
     var contentEntry: androidx.compose.ui.focus.FocusRequester? = null
+
+    var loading by mutableStateOf<String?>(null)
         private set
     var toast by mutableStateOf<String?>(null)
         private set
