@@ -180,8 +180,8 @@ class PlayerActivity : ComponentActivity() {
             setContent {
                 ReelTheme {
                     Box(Modifier.fillMaxSize()) {
-                        PlayerHud(hud.value)
-                        PlayerOverlay(overlay.value)
+                        PlayerHud(this@PlayerActivity.hud.value)
+                        PlayerOverlay(this@PlayerActivity.overlay.value)
                     }
                 }
             }
