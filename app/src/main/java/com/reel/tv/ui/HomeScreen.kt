@@ -1,5 +1,6 @@
 package com.reel.tv.ui
 
+import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.ui.platform.LocalContext
@@ -157,8 +158,12 @@ fun HomeScreen(app: AppState) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val heroVisible by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-    fun focusRow(index: Int) {
-        scope.launch { listState.animateScrollToItem(if (index <= 1) 0 else index) }
+    // The hero is tall while you're on it, and shrinks a little when you're on Continue Watching / Live TV
+    // so the hero and that row both fit on screen. Lower rows scroll the hero away.
+    var heroFocused by remember { mutableStateOf(true) }
+    val heroH by animateDpAsState(if (heroFocused) 404.dp else 308.dp, tween(320), label = "heroH")
+    fun focusRow(index: Int, keepHero: Boolean) {
+        scope.launch { listState.animateScrollToItem(if (keepHero) 0 else index) }
     }
     var trailerShowing by remember { mutableStateOf(false) }
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = true)
@@ -170,16 +175,18 @@ fun HomeScreen(app: AppState) {
         if (trendingShows.isNotEmpty()) add("ts")
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 60.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(top = 42.dp, bottom = 200.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item("hero") {
-            val shape = RoundedCornerShape(13.dp)
+            val shape = RoundedCornerShape(14.dp)
             Box(
-                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(272.dp)
+                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(heroH)
+                    .onFocusChanged { if (it.hasFocus) heroFocused = true }
                     .clip(shape).background(Surface2)
                     .border(0.5.dp, Color.White.copy(alpha = 0.08f), shape)
             ) {
@@ -193,11 +200,11 @@ fun HomeScreen(app: AppState) {
                         )
                         HeroCopy(
                             heroTitle, heroDetails, compact = trailerShowing && h is Hero.ForTitle,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 30.dp, bottom = 26.dp),
+                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 34.dp, bottom = 30.dp),
                         ) {
                             HeroButton(
                                 "View Details", icon = Icons.Default.Info, focusRequester = heroFocus,
-                                onFocus = { app.rememberFocus(screen, "hero"); focusRow(0) },
+                                onFocus = { app.rememberFocus(screen, "hero"); focusRow(0, true) },
                             ) { heroTitle?.let { app.openDetails(it) } }
                         }
                         if (h == Hero.Rotate && rotation.size > 1) {
@@ -232,8 +239,8 @@ fun HomeScreen(app: AppState) {
                                     else -> "Movie"
                                 },
                                 progress = item.fraction,
-                                width = 200.dp,
-                                onFocus = { hero = Hero.ForTitle(item.title); focusRow(rowIndex) },
+                                width = 224.dp,
+                                onFocus = { heroFocused = false; hero = Hero.ForTitle(item.title); focusRow(rowIndex, keepHero = rowIndex == 1) },
                                 onLongClick = { app.openDetails(item.title) },
                                 onMenu = { app.openDetails(item.title) },
                                 onClick = { app.playContinue(item) },
@@ -244,17 +251,17 @@ fun HomeScreen(app: AppState) {
                 "live" -> item("live") {
                     HomeRow("Live TV", "Recently watched") {
                         items(recentChannels, key = { "ch:" + it.key }) { ch ->
-                            HomeChannelTile(app, screen, ch, clock, onFocus = { hero = Hero.ForChannel(ch); focusRow(rowIndex) }) {
+                            HomeChannelTile(app, screen, ch, clock, onFocus = { heroFocused = false; hero = Hero.ForChannel(ch); focusRow(rowIndex, keepHero = rowIndex <= 2) }) {
                                 app.playLive(ch, LiveStore.GROUP_RECENT)
                             }
                         }
                     }
                 }
                 "tm" -> item("tm") {
-                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true) { t -> hero = Hero.ForTitle(t); focusRow(rowIndex) }
+                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true) { heroFocused = false; focusRow(rowIndex, keepHero = false) }
                 }
                 "ts" -> item("ts") {
-                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true) { t -> hero = Hero.ForTitle(t); focusRow(rowIndex) }
+                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true) { heroFocused = false; focusRow(rowIndex, keepHero = false) }
                 }
             }
         }
@@ -262,13 +269,14 @@ fun HomeScreen(app: AppState) {
             Text("Couldn't load trending: $error", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.padding(start = 40.dp))
         }
     }
+    }
 }
 
 @Composable
 private fun RowTitle(name: String, sub: String? = null) {
-    Row(Modifier.padding(start = 40.dp, bottom = 7.dp), verticalAlignment = Alignment.Bottom) {
-        Text(name, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        if (sub != null) Text("   $sub", color = TextSecondary, fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold)
+    Row(Modifier.padding(start = 40.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+        Text(name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        if (sub != null) Text("   $sub", color = TextSecondary, fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -276,30 +284,35 @@ private fun RowTitle(name: String, sub: String? = null) {
 private fun HomeRow(name: String, sub: String? = null, content: LazyListScope.() -> Unit) {
     Column {
         RowTitle(name, sub)
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(start = 40.dp, end = 120.dp, top = 4.dp, bottom = 4.dp),
-            content = content,
-        )
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivotScrollSpec(40f)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(start = 40.dp, end = 600.dp, top = 4.dp, bottom = 4.dp),
+                content = content,
+            )
+        }
     }
 }
 
-private const val CARD_H = 132
+private const val CARD_H = 216
 
 /**
- * UHF-style row: posters, and the one you're on opens out into a wide picture with its details underneath.
- * Trending rows get big outline numbers.
+ * UHF / DebridStream-style row: posters, and the one you're on opens out into a wide picture that plays its
+ * trailer (filled, never stretched), with its details underneath. Trending rows get big outline numbers.
+ * The card you're on always sits at the left, so the row glides instead of jumping.
  */
 @Composable
 private fun FeatureRow(app: AppState, screen: String, name: String, titles: List<Title>, ranked: Boolean, onFocus: (Title) -> Unit) {
     Column {
         RowTitle(name)
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(if (ranked) 6.dp else 12.dp),
-            contentPadding = PaddingValues(start = 40.dp, end = 300.dp, top = 4.dp, bottom = 4.dp),
-        ) {
-            itemsIndexed(titles.take(20), key = { _, t -> name + t.key }) { i, t ->
-                FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, onFocus = { onFocus(t) })
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivotScrollSpec(40f)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(if (ranked) 4.dp else 12.dp),
+                contentPadding = PaddingValues(start = 40.dp, end = 700.dp, top = 4.dp, bottom = 4.dp),
+            ) {
+                itemsIndexed(titles.take(20), key = { _, t -> name + t.key }) { i, t ->
+                    FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, onFocus = { onFocus(t) })
+                }
             }
         }
     }
@@ -308,45 +321,59 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
 @Composable
 private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, onFocus: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val w by animateDpAsState(if (focused) 235.dp else 88.dp, label = "featureW")
+    val w by animateDpAsState(if (focused) 384.dp else 144.dp, tween(260), label = "featureW")
+    var details by remember(t.key) { mutableStateOf<TitleDetails?>(null) }
+    LaunchedEffect(focused, t.key) {
+        if (focused && details == null) { delay(350); details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
+    }
     Row(verticalAlignment = Alignment.Top) {
         if (rank != null) {
             Text(
                 rank.toString(),
                 style = TextStyle(
-                    fontSize = 78.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-3).sp,
-                    color = Color.White.copy(alpha = 0.55f), drawStyle = Stroke(width = 3f),
+                    fontSize = 120.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-5).sp,
+                    color = Color.White.copy(alpha = 0.55f), drawStyle = Stroke(width = 4f),
                 ),
-                modifier = Modifier.padding(top = (CARD_H - 82).dp).offset(x = 6.dp),
+                modifier = Modifier.padding(top = (CARD_H - 112).dp).offset(x = 10.dp),
             )
         }
         Column(Modifier.width(w).onFocusChanged { focused = it.hasFocus }) {
             TvCard(
                 app, screen, focusKey = t.key, width = w, height = CARD_H.dp,
-                shape = RoundedCornerShape(9.dp), scaleOnFocus = false,
+                shape = RoundedCornerShape(12.dp), scaleOnFocus = false,
                 onFocus = onFocus, onClick = { app.openDetails(t) },
             ) { f ->
-                if (f && t.backdrop != null) {
-                    AsyncImage(Tmdb.img(t.backdrop, "w1280"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
-                    Text(
-                        t.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 11.dp, vertical = 9.dp),
-                    )
+                if (f) {
+                    AsyncImage(Tmdb.img(t.backdrop ?: t.poster, "w1280"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    if (Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 1200)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
+                    val logo = details?.logo
+                    if (logo != null) {
+                        AsyncImage(
+                            Tmdb.img(logo, "w780"), t.name, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(14.dp).width(190.dp).heightIn(max = 56.dp),
+                        )
+                    } else {
+                        Text(
+                            t.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
+                        )
+                    }
                 } else {
                     AsyncImage(Tmdb.img(t.poster, "w500"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     if (t.rating > 0) Text(
-                        String.format(java.util.Locale.UK, "%.1f", t.rating), color = Color.White, fontSize = 6.5.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).clip(RoundedCornerShape(5.dp))
-                            .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp, vertical = 1.dp),
+                        String.format(java.util.Locale.UK, "%.1f", t.rating), color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 5.dp, vertical = 2.dp),
                     )
                 }
             }
-            // Details under the card you're on (fixed height so the row never jumps).
-            Box(Modifier.height(40.dp).padding(top = 6.dp)) {
+            // Details under the card you're on (fixed height so the page never jumps).
+            Box(Modifier.height(66.dp).padding(top = 8.dp)) {
                 if (focused) Column {
-                    MetaLine(t, null, fontSize = 7.5.sp)
-                    Text(t.overview, color = TextSecondary, fontSize = 7.sp, lineHeight = 9.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    MetaLine(t, details, fontSize = 10.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(t.overview, color = TextSecondary, fontSize = 9.sp, lineHeight = 12.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -357,12 +384,12 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, onF
 @Composable
 private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, onFocus: () -> Unit, onClick: () -> Unit) {
     val now = Epg.now(ch, clock)
-    Column(Modifier.width(200.dp)) {
-        TvCard(app, screen, "ch:" + ch.key, width = 200.dp, height = 112.dp, shape = RoundedCornerShape(10.dp), onFocus = onFocus, onClick = onClick) {
+    Column(Modifier.width(224.dp)) {
+        TvCard(app, screen, "ch:" + ch.key, width = 224.dp, height = 126.dp, shape = RoundedCornerShape(11.dp), scaleOnFocus = false, onFocus = onFocus, onClick = onClick) {
             Box(Modifier.fillMaxSize().background(Color(0xFFF1F2F5)))
-            SharpChannelLogo(ch, Modifier.fillMaxSize().padding(horizontal = 26.dp, vertical = 22.dp))
+            SharpChannelLogo(ch, Modifier.fillMaxSize().padding(horizontal = 30.dp, vertical = 26.dp))
             Text(
-                "LIVE", color = Color.White, fontSize = 6.sp, fontWeight = FontWeight.Bold,
+                "LIVE", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFE50914))
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             )
@@ -370,9 +397,10 @@ private fun HomeChannelTile(app: AppState, screen: String, ch: Channel, clock: L
                 Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 7.dp)) { ProgressLine(now.progress(clock), dark = true) }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(now?.title ?: ch.name, color = TextPrimary, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(ch.name, color = TextSecondary, fontSize = 7.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(5.dp))
+        Text(now?.title ?: ch.name, color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(1.dp))
+        Text(ch.name, color = TextSecondary, fontSize = 8.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -452,7 +480,7 @@ private fun HeroLive(app: AppState, ch: Channel, clock: Long, epgVersion: Int, f
 /** Title logo, details and the View Details button. While a trailer plays, only the logo and button stay. */
 @Composable
 private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Modifier, button: @Composable () -> Unit) {
-    Column(modifier.width(360.dp)) {
+    Column(modifier.width(400.dp)) {
         if (t != null) {
             val logo = d?.takeIf { it.title.key == t.key }?.logo
             Crossfade(targetState = t.key to logo, label = "heroTitle") { (_, l) ->
@@ -460,7 +488,7 @@ private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Mo
                     AsyncImage(
                         model = Tmdb.img(l, "w780"),
                         contentDescription = t.name,
-                        modifier = Modifier.heightIn(max = if (compact) 40.dp else 50.dp).width(if (compact) 190.dp else 230.dp),
+                        modifier = Modifier.heightIn(max = if (compact) 46.dp else 62.dp).width(if (compact) 210.dp else 270.dp),
                         alignment = Alignment.CenterStart,
                         contentScale = ContentScale.Fit,
                     )
@@ -471,9 +499,9 @@ private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Mo
             androidx.compose.animation.AnimatedVisibility(visible = !compact) {
                 Column {
                     Spacer(Modifier.height(9.dp))
-                    MetaLine(t, d?.takeIf { it.title.key == t.key }, fontSize = 8.5.sp)
+                    MetaLine(t, d?.takeIf { it.title.key == t.key }, fontSize = 9.5.sp)
                     Spacer(Modifier.height(6.dp))
-                    Text(t.overview, color = TextSecondary, fontSize = 8.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(t.overview, color = TextSecondary, fontSize = 9.sp, lineHeight = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.height(11.dp))

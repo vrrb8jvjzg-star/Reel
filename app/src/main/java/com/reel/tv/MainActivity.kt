@@ -1,5 +1,10 @@
 package com.reel.tv
 
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.height
 import com.reel.tv.ui.glass
 import android.app.Application
@@ -153,7 +158,7 @@ private fun App() {
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.fillMaxSize()) {
-            if (top.isRoot) TopNav(app, top)
+            if (top.isRoot && top != Screen.Home) TopNav(app, top)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 holder.SaveableStateProvider(top.stateKey) {
                     when (top) {
@@ -171,6 +176,11 @@ private fun App() {
                     }
                 }
             }
+        }
+        if (top == Screen.Home) {
+            // Home: the bar floats over the page (like DebridStream) so the hero and rows get the full height.
+            Box(Modifier.fillMaxWidth().height(46.dp).background(Brush.verticalGradient(listOf(Bg, Bg.copy(alpha = 0.85f), Color.Transparent))))
+            TopNav(app, top)
         }
         app.loading?.let { LoadingOverlay(it) }
         app.toast?.let { msg ->
@@ -226,80 +236,82 @@ private fun StartupSplash() {
 
 /** Pill navigation across the top: Home · Live TV · TV Shows · Movies · Watchlist, with Search and Settings. */
 @Composable
-private fun TopNav(app: AppState, current: Screen) {
-    // Small, glossy glass pill like DebridStream's (sizes are half what they were).
+private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 8.dp),
+        modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 10.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.foundation.Image(
             painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
             contentDescription = null,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(16.dp),
         )
-        Spacer(Modifier.width(5.dp))
-        Text("Reel", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(Modifier.width(6.dp))
+        Text("Reel", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.weight(1f))
-        Row(
-            Modifier.glass(RoundedCornerShape(50)).padding(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            NavIcon(Icons.Default.Search, "Search", current == Screen.Search) { app.setRoot(Screen.Search) }
-            NavTab("Home", current == Screen.Home) { app.setRoot(Screen.Home) }
-            NavTab("Live TV", current == Screen.Live) { app.setRoot(Screen.Live) }
-            NavTab("TV Shows", current == Screen.Shows) { app.setRoot(Screen.Shows) }
-            NavTab("Movies", current == Screen.Movies) { app.setRoot(Screen.Movies) }
-            NavTab("Watchlist", current == Screen.Watchlist) { app.setRoot(Screen.Watchlist) }
-        }
-        Spacer(Modifier.width(5.dp))
-        Box(Modifier.glass(RoundedCornerShape(50)).padding(2.dp)) {
-            NavIcon(Icons.Default.Settings, "Settings", current == Screen.Settings) { app.setRoot(Screen.Settings) }
-        }
-    }
-}
-
-@Composable
-private fun NavTab(label: String, selected: Boolean, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        Modifier
-            .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(50))
-            .background(
-                when {
-                    focused -> Color.White
-                    selected -> Color.White.copy(alpha = 0.9f)
-                    else -> Color.Transparent
-                }
-            )
-            .dpadClickable(onClick)
-            .height(18.dp)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = if (focused || selected) Color(0xFF111111) else TextPrimary.copy(alpha = 0.85f),
-            fontSize = 7.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+        val tabs = listOf(
+            NavItem(null, Icons.Default.Search, Screen.Search),
+            NavItem("Home", null, Screen.Home),
+            NavItem("Live TV", null, Screen.Live),
+            NavItem("TV Shows", null, Screen.Shows),
+            NavItem("Movies", null, Screen.Movies),
+            NavItem("Watchlist", null, Screen.Watchlist),
         )
+        NavPill(tabs, selected = tabs.indexOfFirst { it.screen == current }) { app.setRoot(it.screen) }
+        Spacer(Modifier.width(6.dp))
+        NavPill(listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1) {
+            app.setRoot(Screen.Settings)
+        }
     }
 }
 
+private data class NavItem(val label: String?, val icon: ImageVector?, val screen: Screen)
+
+/**
+ * Glass pill whose white highlight glides to whichever tab you're on, and back to the open page's tab
+ * when you leave the bar.
+ */
 @Composable
-private fun NavIcon(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        Modifier
-            .size(18.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(50))
-            .background(if (focused) Color.White else if (selected) Color.White.copy(alpha = 0.9f) else Color.Transparent)
-            .dpadClickable(onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = label, tint = if (focused || selected) Color(0xFF111111) else TextPrimary, modifier = Modifier.size(10.dp))
+private fun NavPill(items: List<NavItem>, selected: Int, onPick: (NavItem) -> Unit) {
+    var focusedIndex by remember { mutableIntStateOf(-1) }
+    val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val target = if (focusedIndex >= 0) focusedIndex else selected
+    val b = bounds[target]
+    val anim = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.86f, stiffness = 520f)
+    val x by androidx.compose.animation.core.animateFloatAsState(b?.first ?: 0f, anim, label = "navX")
+    val w by androidx.compose.animation.core.animateFloatAsState(b?.second ?: 0f, anim, label = "navW")
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(Modifier.glass(RoundedCornerShape(50)).padding(3.dp)) {
+        if (b != null && target >= 0) {
+            Box(
+                Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }
+                    .width(with(density) { w.toDp() })
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (focusedIndex >= 0) Color.White else Color.White.copy(alpha = 0.92f))
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            items.forEachIndexed { i, item ->
+                val lit = i == target
+                Box(
+                    Modifier
+                        .onGloballyPositioned { bounds[i] = it.positionInParent().x to it.size.width.toFloat() }
+                        .onFocusChanged {
+                            if (it.isFocused) focusedIndex = i else if (focusedIndex == i) focusedIndex = -1
+                        }
+                        .clip(RoundedCornerShape(50))
+                        .dpadClickable({ onPick(item) })
+                        .height(24.dp)
+                        .then(if (item.label == null) Modifier.width(24.dp) else Modifier.padding(horizontal = 11.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val fg = if (lit) Color(0xFF111111) else TextPrimary.copy(alpha = 0.88f)
+                    if (item.icon != null) Icon(item.icon, contentDescription = item.screen.toString(), tint = fg, modifier = Modifier.size(12.dp))
+                    if (item.label != null) Text(item.label, color = fg, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
     }
 }

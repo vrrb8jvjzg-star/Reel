@@ -55,6 +55,66 @@ fun ReelTheme(content: @Composable () -> Unit) {
             onBackground = TextPrimary,
             onSurface = TextPrimary,
         ),
-        content = content,
-    )
+        // Text sits exactly in the middle of pills and buttons (no extra font padding above/below).
+        typography = androidx.compose.material3.Typography(
+            bodyLarge = androidx.compose.ui.text.TextStyle(
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                    alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                    trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                ),
+            ),
+        ),
+    ) {
+        // Smooth, bounce-free scrolling when the remote moves focus: glide (no spring) and keep a margin.
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberMarginScrollSpec(),
+            content = content,
+        )
+    }
+}
+
+/** Scrolls just enough to keep the focused item [marginDp] from the edge, with an ease-out glide. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun rememberMarginScrollSpec(marginDp: Float = 40f): androidx.compose.foundation.gestures.BringIntoViewSpec {
+    val margin = with(androidx.compose.ui.platform.LocalDensity.current) { marginDp * density }
+    return androidx.compose.runtime.remember(margin) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            @Deprecated("kept for older Compose")
+            override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> =
+                androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val end = offset + size
+                return when {
+                    offset < margin -> offset - margin
+                    end > containerSize - margin -> minOf(end - (containerSize - margin), offset - margin)
+                    else -> 0f
+                }
+            }
+        }
+    }
+}
+
+/** Keeps the focused item at a fixed spot from the start (TV "pivot" rows, like UHF and DebridStream). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun rememberPivotScrollSpec(startDp: Float): androidx.compose.foundation.gestures.BringIntoViewSpec {
+    val start = with(androidx.compose.ui.platform.LocalDensity.current) { startDp * density }
+    return androidx.compose.runtime.remember(start) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            @Deprecated("kept for older Compose")
+            override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> =
+                androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - start
+        }
+    }
+}
+
+/** Never scrolls on focus; the screen scrolls itself (used for Home's page, which snaps row by row). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+val NoAutoScroll = object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
