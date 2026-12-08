@@ -52,7 +52,7 @@ fun ExitPrompt(selected: Int) {
                 .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp)).padding(horizontal = 22.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Exit Reel?", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("Exit DebridReel?", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Box(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ExitChoice("Exit", selected == 0)

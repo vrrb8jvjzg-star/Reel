@@ -423,8 +423,9 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyRow(
                 state = rowState,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(start = 14.dp, end = 700.dp, top = 8.dp, bottom = 8.dp),
+                // Rows you're not on are a tight poster wall: no numbers, no gaps.
+                horizontalArrangement = Arrangement.spacedBy(if (inside) 6.dp else 0.dp),
+                contentPadding = PaddingValues(start = if (inside) 14.dp else 24.dp, end = 700.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 itemsIndexed(titles.take(if (ranked) 10 else 20), key = { _, t -> name + t.key }) { i, t ->
                     FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, rowFocused = inside, focusRequester = if (i == 0) first else null, onFocus = {
@@ -481,10 +482,10 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
             val density = androidx.compose.ui.platform.LocalDensity.current
             val glyph = with(density) { glyphW.toDp() }
             val target = when {
+                !rowFocused -> 0.dp
                 glyphW == 0 -> 30.dp
                 focused -> glyph - 6.dp
-                rowFocused -> glyph * 0.62f
-                else -> 30.dp
+                else -> glyph * 0.62f
             }
             // Changes instantly: an animating number width kept moving cards after the row had lined up,
             // which pushed the number (or the whole first card) off the left edge.
@@ -494,7 +495,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
                     rank.toString(),
                     style = TextStyle(
                         fontSize = 118.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-4).sp,
-                        color = Color.White.copy(alpha = if (focused) 0.8f else 0.55f), drawStyle = Stroke(width = 4f),
+                        color = Color.White.copy(alpha = if (!rowFocused) 0f else if (focused) 0.8f else 0.55f), drawStyle = Stroke(width = 4f),
                     ),
                     maxLines = 1, softWrap = false,
                     modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset(y = 16.dp)
@@ -507,7 +508,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
             Box(Modifier.height(if (rowFocused) FOCUS_H.dp else CARD_H.dp), contentAlignment = Alignment.BottomStart) {
             TvCard(
                 app, screen, focusKey = t.key, width = w, height = h,
-                shape = RoundedCornerShape(12.dp), scaleOnFocus = false, focusRequester = focusRequester,
+                shape = RoundedCornerShape(if (rowFocused) 12.dp else 0.dp), scaleOnFocus = false, focusRequester = focusRequester,
                 onFocus = onFocus, onClick = { app.openDetails(t) },
             ) { fc ->
                 if (fc) {
@@ -520,11 +521,6 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
                     )
                 } else {
                     AsyncImage(Tmdb.img(t.poster, "w500"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    if (t.rating > 0) Text(
-                        String.format(java.util.Locale.UK, "%.1f", t.rating), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 5.dp, vertical = 2.dp),
-                    )
                 }
             }
             }
