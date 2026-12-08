@@ -228,7 +228,7 @@ fun HomeScreen(app: AppState) {
         // Leaving the page (e.g. up to the top bar) puts the hero back to the start of trending.
         modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) { hero = Hero.Rotate; scope.launch { listState.animateScrollToItem(0) } } },
         contentPadding = PaddingValues(top = 42.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(36.dp),
     ) {
         item("hero") {
             val shape = RoundedCornerShape(16.dp)
@@ -350,7 +350,7 @@ private fun ContinueTile(app: AppState, screen: String, item: com.reel.tv.data.C
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
             // Title and episode flag share the bottom line, so the title can never run into the flag.
             Row(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 10.dp, end = 8.dp, bottom = 11.dp),
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 10.dp, end = 8.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Text(
@@ -369,17 +369,6 @@ private fun ContinueTile(app: AppState, screen: String, item: com.reel.tv.data.C
                 }
             }
         }
-        Spacer(Modifier.height(5.dp))
-        Text(item.title.name, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(1.dp))
-        Text(
-            when {
-                item.upNext && ep != null -> "Up next · $ep"
-                ep != null -> ep + (item.episodeName?.let { " · $it" } ?: "")
-                else -> "Movie"
-            },
-            color = TextSecondary, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -429,7 +418,7 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyRow(
                 state = rowState,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(start = 14.dp, end = 700.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 itemsIndexed(titles.take(if (ranked) 10 else 20), key = { _, t -> name + t.key }) { i, t ->
@@ -486,7 +475,8 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, foc
         if (rank != null) {
             // The number tucks under its poster; on the card you're on it opens out so it's fully visible.
             val full = if (rank >= 10) 176f else 96f
-            val numW = (36f + (full - 36f) * f).dp
+            // Tucked numbers are narrow enough that five posters fit across a row you're not on.
+            val numW = (30f + (full - 30f) * f).dp
             Box(Modifier.width(numW).height(CARD_H.dp), contentAlignment = Alignment.BottomStart) {
                 Text(
                     rank.toString(),
