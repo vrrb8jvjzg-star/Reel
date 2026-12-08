@@ -1,5 +1,6 @@
 package com.reel.tv
 
+import kotlinx.coroutines.delay
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -247,7 +248,8 @@ private fun StartupSplash() {
 @Composable
 private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 10.dp, bottom = 6.dp),
+        modifier.fillMaxWidth().onFocusChanged { if (!it.hasFocus) app.browsingNav = false }
+            .padding(start = 40.dp, end = 40.dp, top = 10.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.foundation.Image(
@@ -267,9 +269,15 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
             NavItem("Watchlist", null, Screen.Watchlist),
         )
         val down = { app.contentEntry?.let { runCatching { it.requestFocus() }.isSuccess } ?: false }
-        NavPill(tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down, onRequesters = { app.navFocus = it }) { app.setRoot(it.screen) }
+        NavPill(
+            tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down, onRequesters = { app.navFocus = it },
+            onBrowse = { app.setRootFromNav(it.screen) },
+        ) { app.setRoot(it.screen) }
         Spacer(Modifier.width(6.dp))
-        NavPill(listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down) {
+        NavPill(
+            listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down,
+            onBrowse = { app.setRootFromNav(it.screen) },
+        ) {
             app.setRoot(Screen.Settings)
         }
     }
@@ -285,8 +293,22 @@ private data class NavItem(val label: String?, val icon: ImageVector?, val scree
  * when you leave the bar.
  */
 @Composable
-private fun NavPill(items: List<NavItem>, selected: Int, onDown: () -> Boolean, onRequesters: (FocusRequester?) -> Unit = {}, onPick: (NavItem) -> Unit) {
+private fun NavPill(
+    items: List<NavItem>,
+    selected: Int,
+    onDown: () -> Boolean,
+    onRequesters: (FocusRequester?) -> Unit = {},
+    onBrowse: (NavItem) -> Unit = {},
+    onPick: (NavItem) -> Unit,
+) {
     var focusedIndex by remember { mutableIntStateOf(-1) }
+    // Moving onto a tab opens its page (after a short pause, so sweeping across the bar stays quick).
+    LaunchedEffect(focusedIndex, selected) {
+        if (focusedIndex >= 0 && focusedIndex != selected) {
+            delay(280)
+            items.getOrNull(focusedIndex)?.let(onBrowse)
+        }
+    }
     val requesters = remember(items.size) { List(items.size) { FocusRequester() } }
     androidx.compose.runtime.SideEffect { onRequesters(requesters.getOrNull(selected)) }
     val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }

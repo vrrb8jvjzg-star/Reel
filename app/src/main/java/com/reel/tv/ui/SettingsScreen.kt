@@ -72,7 +72,7 @@ fun SettingsScreen(app: AppState) {
     var tmdbStatus by remember { mutableStateOf<String?>(null) }
     val url = remember { ConfigServer.url() }
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(120); runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { delay(120); if (!app.browsingNav) runCatching { first.requestFocus() } }
 
     Row(Modifier.fillMaxSize()) {
     Column(

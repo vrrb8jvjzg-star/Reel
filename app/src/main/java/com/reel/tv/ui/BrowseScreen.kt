@@ -126,7 +126,7 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
     Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 8.dp)) {
         if (kind == BrowseKind.SEARCH) {
             val fr = remember { FocusRequester() }
-            LaunchedEffect(Unit) { delay(120); runCatching { fr.requestFocus() } }
+            LaunchedEffect(Unit) { delay(120); if (!app.browsingNav) runCatching { fr.requestFocus() } }
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },

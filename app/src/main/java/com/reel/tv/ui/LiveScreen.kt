@@ -427,7 +427,7 @@ fun ChannelTile(app: AppState, screen: String, ch: Channel, clock: Long, onFocus
 private fun LiveSetupPrompt(app: AppState) {
     val url = remember { ConfigServer.url() }
     val fr = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(100); runCatching { fr.requestFocus() } }
+    LaunchedEffect(Unit) { delay(100); if (!app.browsingNav) runCatching { fr.requestFocus() } }
     Column(Modifier.fillMaxSize().padding(start = 120.dp, top = 80.dp, end = 80.dp)) {
         Text("Live TV", color = TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))

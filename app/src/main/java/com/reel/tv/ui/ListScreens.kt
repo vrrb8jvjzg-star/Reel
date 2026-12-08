@@ -140,7 +140,7 @@ fun SearchScreen(app: AppState) {
     var results by remember { mutableStateOf<List<Title>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     val fieldFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(100); runCatching { fieldFocus.requestFocus() } }
+    LaunchedEffect(Unit) { delay(100); if (!app.browsingNav) runCatching { fieldFocus.requestFocus() } }
     LaunchedEffect(query) {
         if (query.trim().length < 2) { results = emptyList(); return@LaunchedEffect }
         delay(450)

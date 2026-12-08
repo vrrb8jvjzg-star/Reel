@@ -84,9 +84,21 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     }
 
     fun setRoot(s: Screen) {
+        browsingNav = false
         if (stack.size == 1 && top == s) return
         stack.clear()
         pendingRestore += s.stateKey
+        stack.add(s)
+    }
+
+    /** True while you're moving along the top bar: pages open as you pass them but don't take focus. */
+    var browsingNav by mutableStateOf(false)
+
+    /** Opens a page from the top bar as you move onto its tab (no press needed), leaving focus on the bar. */
+    fun setRootFromNav(s: Screen) {
+        browsingNav = true
+        if (stack.size == 1 && top == s) return
+        stack.clear()
         stack.add(s)
     }
 

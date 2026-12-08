@@ -410,7 +410,9 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
     val rowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var inside by remember { mutableStateOf(false) }
+    var entering by remember { mutableStateOf(false) }
     var current by remember { mutableIntStateOf(0) }
+    var glide by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val first = entry
     Column(
         Modifier.onFocusChanged {
@@ -420,13 +422,16 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
                 // Leaving the row resets it, so coming back always starts at number 1.
                 scope.launch { rowState.scrollToItem(0) }
             } else if (!was) {
-                // Just arrived from the row above/below: whichever card the remote landed on, go to number 1.
+                // Just arrived from the row above/below: whichever card the remote landed on, go to number 1,
+                // with the row at its start so number 1 is fully on screen.
+                entering = true
                 scope.launch {
                     withFrameNanos { }
-                    if (current != 0) {
-                        rowState.scrollToItem(0)
-                        runCatching { first.requestFocus() }
-                    }
+                    glide?.cancel()
+                    rowState.scrollToItem(0)
+                    if (current != 0) runCatching { first.requestFocus() }
+                    withFrameNanos { }
+                    entering = false
                 }
             }
         }
@@ -443,9 +448,10 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
                 itemsIndexed(titles.take(if (ranked) 10 else 20), key = { _, t -> name + t.key }) { i, t ->
                     FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, rowFocused = inside, focusRequester = if (i == 0) first else null, onFocus = {
                         current = i
-                        if (!inside && i != 0) return@FeatureCard // the row sends you to number 1 (above)
                         onFocus(t)
-                        scope.launch {
+                        if (!inside || entering) return@FeatureCard // the row sends you to number 1 at the start (above)
+                        glide?.cancel()
+                        glide = scope.launch {
                             // Wait for the previous card to shrink, then glide this one to the left edge.
                             withFrameNanos { }
                             withFrameNanos { }
@@ -503,7 +509,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
                 else -> 30.dp
             }
             val numW by animateDpAsState(target, tween(220), label = "numW")
-            Box(Modifier.width(numW).height(FOCUS_H.dp), contentAlignment = Alignment.BottomStart) {
+            Box(Modifier.width(numW).height(if (rowFocused) FOCUS_H.dp else CARD_H.dp), contentAlignment = Alignment.BottomStart) {
                 Text(
                     rank.toString(),
                     style = TextStyle(
@@ -518,7 +524,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
         }
         Column(Modifier.width(w).onFocusChanged { focused = it.hasFocus }) {
             // Every card sits on the same bottom line; the one you're on grows upwards and sideways.
-            Box(Modifier.height(FOCUS_H.dp), contentAlignment = Alignment.BottomStart) {
+            Box(Modifier.height(if (rowFocused) FOCUS_H.dp else CARD_H.dp), contentAlignment = Alignment.BottomStart) {
             TvCard(
                 app, screen, focusKey = t.key, width = w, height = h,
                 shape = RoundedCornerShape(12.dp), scaleOnFocus = false, focusRequester = focusRequester,
@@ -551,7 +557,8 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
             }
             }
             // Details under the card you're on (fixed height so the page never jumps).
-            Box(Modifier.height(78.dp).padding(top = 8.dp)) {
+            // Only the row you're on keeps room for details, so the gap to the next row stays even.
+            Box(Modifier.height(if (rowFocused) 78.dp else 0.dp).padding(top = if (rowFocused) 8.dp else 0.dp)) {
                 if (focused) Column {
                     MetaLine(t, details, fontSize = 11.5.sp)
                     Spacer(Modifier.height(4.dp))
@@ -879,7 +886,7 @@ private fun SetupPrompt(app: AppState) {
             Spacer(Modifier.height(24.dp))
         }
         val fr = remember { FocusRequester() }
-        LaunchedEffect(Unit) { delay(100); runCatching { fr.requestFocus() } }
+        LaunchedEffect(Unit) { delay(100); if (!app.browsingNav) runCatching { fr.requestFocus() } }
         Row {
             TvButton("Open Settings", icon = Icons.Default.Settings, focusRequester = fr) { app.setRoot(Screen.Settings) }
         }
