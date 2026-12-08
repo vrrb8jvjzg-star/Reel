@@ -266,7 +266,6 @@ private fun StartupSplash() {
 @Composable
 private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier) {
     // 42dp tall = the gap above the hero, so the bar sits exactly halfway between the screen top and the hero.
-    // Tabs are centred on screen; logo and Settings line up with the hero's left and right edges.
     Box(
         modifier.fillMaxWidth().height(42.dp).onFocusChanged { if (!it.hasFocus) app.browsingNav = false }
             .padding(horizontal = 40.dp),
@@ -289,13 +288,13 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
             NavItem("Watchlist", null, Screen.Watchlist),
         )
         val down = { app.contentEntry?.let { runCatching { it.requestFocus() }.isSuccess } ?: false }
-        Box(Modifier.align(Alignment.Center)) {
+        // Tabs and Settings sit together on the right, in line with the hero's right edge.
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
             NavPill(
                 tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down, onRequesters = { app.navFocus = it },
                 onBrowse = { app.setRootFromNav(it.screen) },
             ) { app.setRoot(it.screen) }
-        }
-        Box(Modifier.align(Alignment.CenterEnd)) {
+            Spacer(Modifier.width(6.dp))
             NavPill(
                 listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down,
                 onBrowse = { app.setRootFromNav(it.screen) },

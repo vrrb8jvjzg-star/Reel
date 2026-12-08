@@ -317,6 +317,10 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     }
     var showing by remember { mutableStateOf(false) }
     var ratio by remember { mutableFloatStateOf(16f / 9f) }
+    // Black bars baked into the trailer itself (most films are wider than 16:9), as a fraction of the height.
+    var barTop by remember { mutableFloatStateOf(0f) }
+    var barBottom by remember { mutableFloatStateOf(0f) }
+    var texture by remember { mutableStateOf<TextureView?>(null) }
     LaunchedEffect(showing) { onShowing(showing) }
     val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(700), label = "trailerAlpha")
 
@@ -344,6 +348,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
 
     LaunchedEffect(youtubeKey) {
         showing = false
+        barTop = 0f; barBottom = 0f
         player.stop()
         player.clearMediaItems()
         if (youtubeKey == null) return@LaunchedEffect
@@ -356,24 +361,71 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         player.playWhenReady = true
     }
 
+    // Look for letterbox bars while it plays (only trusting bright frames) and zoom past them.
+    LaunchedEffect(showing, youtubeKey) {
+        if (!showing) return@LaunchedEffect
+        var n = 0
+        var minTop = 1f; var minBottom = 1f
+        while (true) {
+            delay(if (n < 20) 300L else 2_500L); n++
+            val bmp = runCatching { texture?.getBitmap(96, 54) }.getOrNull() ?: continue
+            val bars = letterbox(bmp); bmp.recycle()
+            if (bars != null) {
+                minTop = minOf(minTop, bars.first); minBottom = minOf(minBottom, bars.second)
+                barTop = minTop; barBottom = minBottom
+            }
+        }
+    }
+    val top by animateFloatAsState(barTop, tween(450), label = "barTop")
+    val bottom by animateFloatAsState(barBottom, tween(450), label = "barBottom")
+
     // Fill the box like the artwork does (trim the edges), never stretch the picture.
     Box(Modifier.fillMaxSize().clipToBounds()) {
         AndroidView(
-            factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
-            modifier = Modifier.coverFill(ratio).alpha(alpha),
+            factory = { c -> TextureView(c).also { player.setVideoTextureView(it); texture = it } },
+            modifier = Modifier.coverFill(ratio, top, bottom).alpha(alpha),
         )
     }
 }
 
-/** Sizes a video view to cover its box at the video's own shape (centre-cropped), like ContentScale.Crop for images. */
-fun Modifier.coverFill(ratio: Float): Modifier = layout { measurable, c ->
+/**
+ * Sizes a video view to cover its box at the video's own shape (centre-cropped), like ContentScale.Crop for images.
+ * [barTop]/[barBottom] are black bars baked into the video (fractions of its height): the picture inside them is
+ * what gets fitted, so the bars are pushed off the edges.
+ */
+fun Modifier.coverFill(ratio: Float, barTop: Float = 0f, barBottom: Float = 0f): Modifier = layout { measurable, c ->
     val w0 = c.maxWidth
     val h0 = c.maxHeight
-    var w = w0
-    var h = (w0 / ratio).toInt()
-    if (h < h0) { h = h0; w = (h0 * ratio).toInt() }
-    val p = measurable.measure(Constraints.fixed(w, h))
-    layout(w0, h0) { p.place((w0 - w) / 2, (h0 - h) / 2) }
+    val keep = (1f - barTop - barBottom).coerceIn(0.5f, 1f)
+    val inner = ratio / keep // shape of the actual picture
+    var w = w0.toFloat()
+    var ph = w / inner
+    if (ph < h0) { ph = h0.toFloat(); w = ph * inner }
+    val h = ph / keep
+    val p = measurable.measure(Constraints.fixed(w.toInt(), h.toInt()))
+    layout(w0, h0) { p.place(((w0 - w) / 2).toInt(), ((h0 - ph) / 2 - barTop * h).toInt()) }
+}
+
+/**
+ * Black bars at the top and bottom of a small frame grab, as fractions of its height, or null if the frame is too
+ * dark to tell (fades, night scenes).
+ */
+fun letterbox(b: android.graphics.Bitmap): Pair<Float, Float>? {
+    val w = b.width; val hgt = b.height
+    val px = IntArray(w * hgt); b.getPixels(px, 0, w, 0, 0, w, hgt)
+    fun rowMax(y: Int): Int {
+        var m = 0
+        for (x in 0 until w) { val c = px[y * w + x]; val l = (((c shr 16) and 255) * 3 + ((c shr 8) and 255) * 6 + (c and 255)) / 10; if (l > m) m = l }
+        return m
+    }
+    val mid = rowMax(hgt / 2)
+    if (mid < 60) return null
+    val limit = (hgt * 0.2f).toInt()
+    var t = 0; while (t < limit && rowMax(t) < 28) t++
+    var bt = 0; while (bt < limit && rowMax(hgt - 1 - bt) < 28) bt++
+    // Bars always come in pairs; a lone dark edge is part of the picture.
+    if (t == 0 || bt == 0) return 0f to 0f
+    return t.toFloat() / hgt to bt.toFloat() / hgt
 }
 
 /** Frosted "liquid glass" panel: soft white gradient, hairline border, top highlight. */
