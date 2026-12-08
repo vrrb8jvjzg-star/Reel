@@ -226,7 +226,6 @@ fun HomeScreen(app: AppState) {
             }.forEach { it.join() }
         }
     }
-    }
 
     val rows = buildList {
         if (cw.isNotEmpty()) add("cw")
