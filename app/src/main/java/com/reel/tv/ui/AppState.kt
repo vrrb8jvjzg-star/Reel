@@ -62,6 +62,8 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
 
     /** 0 = top bar shown, 1 = hidden (Home's full-screen Live TV preview). */
     var navHidden by mutableStateOf(0f)
+    /** Set once Home's first hero picture and logo are ready, so the splash can hand over without anything popping in. */
+    var homeReady by mutableStateOf(false)
 
     var loading by mutableStateOf<String?>(null)
         private set

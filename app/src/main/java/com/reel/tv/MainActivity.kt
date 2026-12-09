@@ -46,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -233,7 +234,7 @@ private fun App() {
         update?.let { UpdateDialog(it) }
         exitSel?.let { com.reel.tv.ui.ExitPrompt(it) }
         CrashNotice()
-        StartupSplash()
+        StartupSplash(app, top)
     }
 }
 
@@ -242,11 +243,13 @@ private fun App() {
  * the system shows the instant the app opens, so there's no jump between the two, then it fades quickly into Home.
  */
 @Composable
-private fun StartupSplash() {
+private fun StartupSplash(app: AppState, top: Screen) {
     var show by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         if (!show) return@LaunchedEffect
         kotlinx.coroutines.delay(700)
+        // Hold until Home's first picture is ready (it signals within 2.5s at most), so nothing pops in after.
+        androidx.compose.runtime.snapshotFlow { app.homeReady || top != Screen.Home }.first { it }
         show = false
     }
     androidx.compose.animation.AnimatedVisibility(

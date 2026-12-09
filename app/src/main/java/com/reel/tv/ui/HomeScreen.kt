@@ -55,6 +55,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -226,14 +227,15 @@ fun HomeScreen(app: AppState) {
     val slotPos = remember { androidx.compose.animation.core.Animatable(HomeMemory.slot.toFloat()) }
     LaunchedEffect(slot) {
         HomeMemory.slot = slot
-        slotPos.animateTo(slot.toFloat(), tween(340, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        slotPos.animateTo(slot.toFloat(), tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing))
     }
     // Selected card in each visible row (by slot). Rows that leave the screen are put back to their first card.
     val targets = HomeMemory.targets
     var pageFocused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val heroVisible by remember { derivedStateOf { slotPos.value < -0.5f } }
+    // The trailer keeps playing until the hero has completely slid away, so nothing on it changes mid-move.
+    val heroVisible by remember { derivedStateOf { slot == -1 || slotPos.value < -0.02f } }
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = false)
     // Opening Reel starts on the top bar (Home tab): trailers play, View Details stays hidden.
     LaunchedEffect(Unit) {
@@ -254,6 +256,19 @@ fun HomeScreen(app: AppState) {
         onDispose { if (app.contentEntry === heroFocus) app.contentEntry = null }
     }
 
+    LaunchedEffect(Unit) { LogoCache.load(ctx) }
+    // The first hero's picture and logo go into memory while the splash is up, so Home opens with them already there.
+    LaunchedEffect(rotation.firstOrNull()?.key) {
+        val t = rotation.firstOrNull() ?: return@LaunchedEffect
+        val loader = coil.Coil.imageLoader(ctx)
+        val jobs = listOfNotNull(
+            Tmdb.img(t.backdrop, "w1280"),
+            LogoCache.get(t.key)?.let { Tmdb.img(it, "w500") },
+        ).map { url -> scope.launch { runCatching { loader.execute(coil.request.ImageRequest.Builder(ctx).data(url).size(coil.size.Size.ORIGINAL).build()) } } }
+        kotlinx.coroutines.withTimeoutOrNull(2_000) { jobs.forEach { it.join() } }
+        app.homeReady = true
+    }
+    LaunchedEffect(Unit) { delay(2_500); app.homeReady = true }
     // Warm the image cache so artwork and logos are ready before you reach them.
     LaunchedEffect(trendingMovies, trendingShows, cw) {
         val loader = coil.Coil.imageLoader(ctx)
@@ -324,6 +339,41 @@ fun HomeScreen(app: AppState) {
             "ts" -> trendingShows.getOrNull(i)?.let { app.openDetails(it) }
         }
     }
+    // Backlight: a soft glow in the hero picture's own colour, behind the hero while it's selected.
+    var glowColor by remember { mutableStateOf(Color(0xFF6A5ACD)) }
+    LaunchedEffect(heroTitle?.backdrop) {
+        val path = heroTitle?.backdrop ?: return@LaunchedEffect
+        val bmp = runCatching {
+            val r = coil.Coil.imageLoader(ctx).execute(
+                coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(path, "w300")).size(24, 14).allowHardware(false).build()
+            )
+            (r.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        }.getOrNull() ?: return@LaunchedEffect
+        glowColor = vividAverage(bmp)
+    }
+    val glowAlpha by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(350), label = "heroGlow")
+    val glowColorAnim by androidx.compose.animation.animateColorAsState(glowColor, tween(500), label = "heroGlowColor")
+    if (glowAlpha > 0.01f) {
+        val heroY = PAGE_TOP - (if (slotPos.value <= 0f) (slotPos.value + 1f) * HERO_SLOT else HERO_SLOT + slotPos.value * ROW_SLOT)
+        Box(
+            Modifier.offset(y = heroY.dp).padding(horizontal = 40.dp).fillMaxWidth().height(HERO_H.dp)
+                .graphicsLayer { alpha = glowAlpha }
+                .drawBehind {
+                    // A cheap "blur": stacked rounded rects, each a little bigger and fainter.
+                    val steps = 14
+                    val spread = 34.dp.toPx()
+                    for (k in steps downTo 1) {
+                        val g = spread * k / steps
+                        drawRoundRect(
+                            color = glowColorAnim.copy(alpha = 0.075f),
+                            topLeft = androidx.compose.ui.geometry.Offset(-g, -g),
+                            size = androidx.compose.ui.geometry.Size(size.width + g * 2, size.height + g * 2),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx() + g, 16.dp.toPx() + g),
+                        )
+                    }
+                }
+        )
+    }
     Box(
         Modifier.fillMaxSize()
             // Everything disappears as it slides up under the top bar.
@@ -385,7 +435,7 @@ fun HomeScreen(app: AppState) {
             Box(
                 Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(HERO_H.dp)
                     .clip(shape).background(Surface2)
-                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), shape)
+                    .border(if (heroHasFocus) 1.25.dp else 0.5.dp, Color.White.copy(alpha = if (heroHasFocus) 0.9f else 0.08f), shape)
             ) {
                 HeroBackground(
                     heroTitle, heroDetails, trailerDelayMs = 600,
@@ -399,14 +449,12 @@ fun HomeScreen(app: AppState) {
                     // Only shows once you move down onto the hero.
                     val a by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(200), label = "viewDetails")
                     // Not focusable itself: the page owns focus and OK opens the title.
-                    Row(
-                        Modifier.graphicsLayer { alpha = a; scaleX = 1.06f; scaleY = 1.06f }
-                            .clip(RoundedCornerShape(50)).background(Color.White).height(28.dp).padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    Box(
+                        Modifier.graphicsLayer { alpha = a }
+                            .clip(RoundedCornerShape(50)).background(Color.White).height(30.dp).padding(horizontal = 22.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF111111), modifier = Modifier.size(12.dp))
-                        Text("View Details", color = Color(0xFF111111), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("View Details", color = Color(0xFF111111), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                     }
                 }
                 if (rotation.size > 1) {
@@ -952,15 +1000,19 @@ fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.Text
         if (t.type == MediaType.MOVIE) d?.runtime?.let { add("${it / 60}h ${it % 60}m") }
         else d?.seasons?.size?.takeIf { it > 0 }?.let { add(if (it == 1) "1 Season" else "$it Seasons") }
     }
-    val text = buildAnnotatedString {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         if (t.rating > 0) {
             val pct = (t.rating * 10).toInt()
-            withStyle(SpanStyle(color = if (pct >= 60) Color(0xFF3DDC84) else Color(0xFFF5A623), fontWeight = FontWeight.Bold)) { append("▲ $pct%") }
-            append("   ")
+            // Thumb: red up to 40%, orange 41-59%, green 60% and over.
+            val c = when { pct <= 40 -> Color(0xFFE5484D); pct < 60 -> Color(0xFFF5A623); else -> Color(0xFF3DDC84) }
+            val iconSize = with(androidx.compose.ui.platform.LocalDensity.current) { (fontSize.toPx() * 1.05f).toDp() }
+            Icon(Icons.Default.ThumbUp, contentDescription = null, tint = c, modifier = Modifier.size(iconSize))
+            Spacer(Modifier.width(4.dp))
+            Text("$pct%", color = c, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.width(10.dp))
         }
-        append(parts.joinToString("  ·  "))
+        Text(parts.joinToString("  ·  "), color = TextPrimary, fontSize = fontSize, maxLines = 1)
     }
-    Text(text, color = TextPrimary, fontSize = fontSize, maxLines = 1)
 }
 
 @Composable
@@ -1003,17 +1055,20 @@ private fun TitleArt(
     var waitedOut by remember(t.key) { mutableStateOf(false) }
     var logoFailed by remember(t.key) { mutableStateOf(false) }
     var logoReady by remember(t.key) { mutableStateOf(false) }
+    var instant by remember(t.key) { mutableStateOf(false) }
     LaunchedEffect(t.key) { delay(1_500); waitedOut = true }
-    val logo = d?.logo?.takeIf { !logoFailed }
+    d?.logo?.let { LogoCache.put(t.key, it) }
+    val logo = (d?.logo ?: LogoCache.get(t.key))?.takeIf { !logoFailed }
     Box(modifier.heightIn(min = minHeight), contentAlignment = Alignment.BottomStart) {
         when {
             logo != null -> {
-                val a by animateFloatAsState(if (logoReady) 1f else 0f, tween(180), label = "logo")
+                val fade by animateFloatAsState(if (logoReady) 1f else 0f, tween(180), label = "logo")
                 AsyncImage(
                     model = fullImage(Tmdb.img(logo, "w500")), contentDescription = t.name,
-                    modifier = logoModifier.graphicsLayer { alpha = a },
+                    modifier = logoModifier.graphicsLayer { alpha = if (instant) 1f else fade },
                     alignment = Alignment.BottomStart, contentScale = ContentScale.Fit,
-                    onSuccess = { logoReady = true }, onError = { logoFailed = true },
+                    onSuccess = { r -> instant = r.result.dataSource == coil.decode.DataSource.MEMORY_CACHE; logoReady = true },
+                    onError = { logoFailed = true },
                 )
             }
             d != null || waitedOut || logoFailed -> Text(
@@ -1191,4 +1246,36 @@ private suspend fun focusWhenReady(fr: FocusRequester) {
         withFrameNanos { }
         if (runCatching { fr.requestFocus() }.isSuccess) return
     }
+}
+
+
+/** Title-logo paths remembered between launches, so the hero's logo can show the moment Home opens. */
+object LogoCache {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private var sp: android.content.SharedPreferences? = null
+    fun load(ctx: android.content.Context) {
+        if (sp != null) return
+        val p = ctx.getSharedPreferences("logo_cache", android.content.Context.MODE_PRIVATE)
+        sp = p
+        p.all.forEach { (k, v) -> (v as? String)?.let { map[k] = it } }
+    }
+    fun get(key: String): String? = map[key]
+    fun put(key: String, path: String) {
+        if (map.put(key, path) != path) sp?.edit()?.putString(key, path)?.apply()
+    }
+}
+
+/** Average colour of a small bitmap, pushed brighter and more saturated so it reads as a glow. */
+private fun vividAverage(b: android.graphics.Bitmap): Color {
+    var r = 0L; var g = 0L; var bl = 0L; var n = 0L
+    for (y in 0 until b.height) for (x in 0 until b.width) {
+        val c = b.getPixel(x, y)
+        r += (c shr 16) and 255; g += (c shr 8) and 255; bl += c and 255; n++
+    }
+    if (n == 0L) return Color(0xFF6A5ACD)
+    val hsv = FloatArray(3)
+    android.graphics.Color.RGBToHSV((r / n).toInt(), (g / n).toInt(), (bl / n).toInt(), hsv)
+    hsv[1] = (hsv[1] * 1.6f).coerceIn(0.35f, 0.9f)
+    hsv[2] = hsv[2].coerceIn(0.65f, 1f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
 }
