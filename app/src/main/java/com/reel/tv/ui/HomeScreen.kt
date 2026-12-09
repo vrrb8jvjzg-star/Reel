@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
@@ -228,7 +229,7 @@ fun HomeScreen(app: AppState) {
     LaunchedEffect(slot) {
         HomeMemory.slot = slot
         // Even ease in and out: no fast jump followed by a slow creep at the end.
-        slotPos.animateTo(slot.toFloat(), tween(340, easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0f, 0.58f, 1f)))
+        slotPos.animateTo(slot.toFloat(), tween(300, easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0f, 0.58f, 1f)))
     }
     // Selected card in each visible row (by slot). Rows that leave the screen are put back to their first card.
     val targets = HomeMemory.targets
@@ -389,8 +390,6 @@ fun HomeScreen(app: AppState) {
     }
     Box(
         Modifier.fillMaxSize()
-            // Everything disappears as it slides up under the top bar.
-            .drawWithContent { clipRect(top = PAGE_TOP.dp.toPx()) { this@drawWithContent.drawContent() } }
             // The whole page is one focus target that moves the hero/rows itself, so focus can never get lost
             // between rows. Up from the hero goes to the top bar.
             .focusRequester(heroFocus)
@@ -436,6 +435,9 @@ fun HomeScreen(app: AppState) {
         // Only the set of slots is decided here (changes once per row); the sliding itself is applied while laying out,
         // so the page isn't rebuilt on every animation frame (that's what made moves jump then creep on the Fire TV).
         val baseSlot by remember { derivedStateOf { kotlin.math.floor(slotPos.value).toInt() } }
+        // Everything disappears as it slides up under the top bar. Slots move as GPU layers, so sliding doesn't
+        // redraw their pictures every frame (the Fire TV was dropping frames, which looked like a jump then a creep).
+        Box(Modifier.fillMaxSize().padding(top = PAGE_TOP.dp).clipToBounds()) {
         val firstSlot = baseSlot - 1
         for (j in firstSlot..firstSlot + 3) {
             if (j < -1 || (j >= 0 && n == 0)) continue
@@ -443,7 +445,7 @@ fun HomeScreen(app: AppState) {
             fun yNow(): Float = PAGE_TOP + slotY(j.toFloat()) - slotY(slotPos.value)
             val onScreen by remember(j) { derivedStateOf { val y = yNow(); y + h > PAGE_TOP + 1 && y < 540f } }
             key(j) {
-                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(0, yNow().dp.roundToPx()) }.fillMaxWidth().height(h.dp)) {
+                Box(Modifier.graphicsLayer { translationY = (yNow() - PAGE_TOP).dp.toPx() }.fillMaxWidth().height(h.dp)) {
                     if (j < 0) {
             val shape = RoundedCornerShape(16.dp)
             Box(
@@ -503,6 +505,7 @@ fun HomeScreen(app: AppState) {
                     }
                 }
             }
+        }
         }
         if (error != null && trendingMovies.isEmpty()) {
             Text("Couldn't load trending: $error", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomStart).padding(start = 40.dp, bottom = 12.dp))
@@ -713,7 +716,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
             ) { fc ->
                 if (fc) {
                     AsyncImage(Tmdb.img(t.backdrop ?: t.poster, "w1280"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    if (armed && Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 150)
+                    if (armed && Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 0)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
                     TitleArt(
                         t, details, Modifier.align(Alignment.BottomStart).padding(14.dp),
@@ -1238,7 +1241,11 @@ private fun BoxScope.TrendingShelfCard(t: Title, wideness: () -> Float, near: Bo
         var armed by remember(t.key) { mutableStateOf(false) }
         LaunchedEffect(t.key, selected && settled) {
             armed = false
-            if (selected && settled) { delay(800); armed = true }
+            if (selected && settled) { delay(450); armed = true }
+        }
+        // Look the trailer up in advance for the cards either side too, so it's ready to start when you land.
+        LaunchedEffect(details?.trailerKeys?.firstOrNull()) {
+            details?.trailerKeys?.firstOrNull()?.let { runCatching { com.reel.tv.data.Trailers.resolve(it) } }
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = wideness() }) {
             AsyncImage(fullImage(Tmdb.img(t.backdrop ?: t.poster, "w1280")), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

@@ -338,6 +338,13 @@ private fun TitlePage(
     onPlay: (Boolean) -> Unit, onMoreEpisodes: (() -> Unit)? = null,
 ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // The w1280 picture is usually already in memory from Home, so it shows instantly; full size fades over it.
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        AsyncImage(
+            model = coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(title.backdrop ?: title.poster, "w1280"))
+                .size(coil.size.Size.ORIGINAL).build(),
+            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+        )
         AsyncImage(
             model = Tmdb.img(title.backdrop ?: title.poster, "original"), contentDescription = null,
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),

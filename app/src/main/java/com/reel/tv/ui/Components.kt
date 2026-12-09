@@ -308,7 +308,10 @@ fun HeroBackground(
 fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     val player = remember {
-        ExoPlayer.Builder(ctx).build().apply {
+        // Start as soon as half a second is buffered (ExoPlayer's default waits for 2.5s).
+        ExoPlayer.Builder(ctx).setLoadControl(
+            androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 30_000, 500, 1_500).build()
+        ).build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
             // Never show subtitles on trailers.
             trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
