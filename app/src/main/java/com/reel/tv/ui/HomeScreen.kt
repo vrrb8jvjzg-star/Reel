@@ -1006,7 +1006,7 @@ private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Mo
 }
 
 @Composable
-fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.TextUnit = 13.sp) {
+fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.TextUnit = 13.sp, full: Boolean = true) {
     // Rating · Year · Genres · age badge · Runtime (or seasons)
     val genres = d?.genres?.take(3)?.joinToString(" · ")?.takeIf { it.isNotBlank() }
     val length = if (t.type == MediaType.MOVIE) d?.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" }
@@ -1027,8 +1027,10 @@ fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.Text
             Text(it, color = TextPrimary, fontSize = fontSize, maxLines = 1)
             Spacer(Modifier.width(gap))
         }
-        d?.certification?.let { AgeBadge(it, fontSize); Spacer(Modifier.width(gap)) }
-        length?.let { Text(it, color = TextPrimary, fontSize = fontSize, maxLines = 1) }
+        if (full) {
+            d?.certification?.let { AgeBadge(it, fontSize); Spacer(Modifier.width(gap)) }
+            length?.let { Text(it, color = TextPrimary, fontSize = fontSize, maxLines = 1) }
+        }
     }
 }
 

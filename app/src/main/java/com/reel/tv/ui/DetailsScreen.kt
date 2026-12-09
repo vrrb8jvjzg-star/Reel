@@ -1,5 +1,6 @@
 package com.reel.tv.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -142,9 +143,33 @@ fun DetailsScreen(app: AppState, title: Title) {
     LaunchedEffect(Unit) { delay(120); runCatching { playFocus.requestFocus() } }
 
     if (!isTv) {
-        MovieDetails(app, title, details, inList, cw, playFocus, onPlay = { play(it) })
+        val frac = Library.resumeFraction(title, null, null).takeIf { it > 0f }
+            ?: cw?.fraction?.takeIf { it > 0.01f && !cw.upNext }
+        val minsLeft = frac?.let { f -> details?.runtime?.let { r -> ((1f - f) * r).toInt().coerceAtLeast(1) } }
+        TitlePage(
+            app, title, details, inList, playFocus, playLabel = if (frac != null) "Resume" else "Play",
+            extra = minsLeft?.let { "${it}m left" }, progress = frac, onPlay = { play(it) },
+        )
         return
     }
+    // Shows: the same page first; "More Episodes" opens the season/episode view.
+    var showEpisodes by rememberSaveable(title.key) { mutableStateOf(false) }
+    if (!showEpisodes) {
+        val r = resumeTarget
+        val hasHistory = cw != null || traktNext != null || traktWatched[title.key]?.isNotEmpty() == true
+        val inProgress = cw != null && !cw.upNext && cw.durationMs > 0 && cw.positionMs > 0 &&
+            r != null && cw.season == r.season && cw.episode == r.episode
+        val label = if (hasHistory && r != null) "Resume S${r.season}E${r.episode}" else "Play S${r?.season ?: 1}E${r?.episode ?: 1}"
+        val left = if (inProgress) ((cw!!.durationMs - cw.positionMs) / 60_000L).toInt().coerceAtLeast(1) else null
+        TitlePage(
+            app, title, details, inList, playFocus, playLabel = label,
+            extra = left?.let { "${it}m left" }, progress = if (inProgress) cw!!.fraction else null,
+            onPlay = { hovered = null; play(it) },
+            onMoreEpisodes = { showEpisodes = true },
+        )
+        return
+    }
+    BackHandler { showEpisodes = false }
     Box(Modifier.fillMaxSize()) {
         HeroBackground(title, details, trailerDelayMs = 2500)
         Column(
@@ -307,13 +332,11 @@ private fun PersonCard(app: AppState, screen: String, p: Person, key: String, on
  * selected one is lit.
  */
 @Composable
-private fun MovieDetails(
+private fun TitlePage(
     app: AppState, title: Title, details: TitleDetails?, inList: Boolean,
-    cw: com.reel.tv.data.ContinueItem?, playFocus: androidx.compose.ui.focus.FocusRequester, onPlay: (Boolean) -> Unit,
+    playFocus: androidx.compose.ui.focus.FocusRequester, playLabel: String, extra: String?, progress: Float?,
+    onPlay: (Boolean) -> Unit, onMoreEpisodes: (() -> Unit)? = null,
 ) {
-    val frac = Library.resumeFraction(title, null, null).takeIf { it > 0f }
-        ?: cw?.fraction?.takeIf { it > 0.01f && !cw.upNext }
-    val minsLeft = frac?.let { f -> details?.runtime?.let { r -> ((1f - f) * r).toInt().coerceAtLeast(1) } }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AsyncImage(
             model = Tmdb.img(title.backdrop ?: title.poster, "original"), contentDescription = null,
@@ -336,7 +359,8 @@ private fun MovieDetails(
                 Text(title.name, color = TextPrimary, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, lineHeight = 40.sp)
             }
             Spacer(Modifier.height(18.dp))
-            MetaLine(title, details, fontSize = 15.sp)
+            // Shows: rating · year · genres only (no runtime or age badge).
+            MetaLine(title, details, fontSize = 15.sp, full = onMoreEpisodes == null)
             Spacer(Modifier.height(14.dp))
             Text(
                 (details?.title?.overview?.takeIf { it.isNotBlank() } ?: title.overview),
@@ -346,13 +370,14 @@ private fun MovieDetails(
             Spacer(Modifier.height(22.dp))
             Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 MovieAction(
-                    if (frac != null) "Resume" else "Play", Icons.Default.PlayArrow, focusRequester = playFocus,
-                    extra = minsLeft?.let { "${it}m left" }, progress = frac,
+                    playLabel, Icons.Default.PlayArrow, focusRequester = playFocus,
+                    extra = extra, progress = progress,
                     onLongClick = { onPlay(true) },
                 ) { onPlay(false) }
                 details?.trailerKeys?.firstOrNull()?.let { key ->
                     MovieAction("Trailer", TrailerIcon) { Launcher.playTrailer(app.ctx, key, title.name) }
                 }
+                if (onMoreEpisodes != null) MovieAction("More Episodes", EpisodesIcon) { onMoreEpisodes() }
                 MovieAction(if (inList) "In Watchlist" else "Add to Watchlist", if (inList) BookmarkIcon else BookmarkBorderIcon) {
                     Library.toggleWatchlist(title)
                     app.showToast(if (inList) "Removed from your watchlist" else "Added to your watchlist")
@@ -396,4 +421,16 @@ private fun MovieAction(
             }
         }
     }
+}
+
+
+private val EpisodesIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder("episodes", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+                "M4 6h16v2H4zM4 11h16v2H4zM4 16h10v2H4z"
+            ).toNodes(),
+            fill = androidx.compose.ui.graphics.SolidColor(Color.White),
+        )
+    }.build()
 }
