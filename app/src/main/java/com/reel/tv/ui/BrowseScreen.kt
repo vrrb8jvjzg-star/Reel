@@ -127,16 +127,12 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
         if (kind == BrowseKind.SEARCH) {
             val fr = remember { FocusRequester() }
             LaunchedEffect(Unit) { delay(120); if (!app.browsingNav) runCatching { fr.requestFocus() } }
-            OutlinedTextField(
+            TvTextField(
                 value = query,
                 onValueChange = { query = it },
-                singleLine = true,
-                placeholder = { Text("Search films and shows") },
+                placeholder = "Search films and shows",
                 shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-                    focusedBorderColor = Color.White, unfocusedBorderColor = TextSecondary, cursorColor = Accent,
-                ),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 modifier = Modifier.fillMaxWidth().focusRequester(fr),
             )
             Spacer(Modifier.height(12.dp))

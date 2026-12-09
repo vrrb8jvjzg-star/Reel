@@ -254,17 +254,12 @@ private fun KeyField(
     onSave: (String) -> Unit,
 ) {
     var text by remember(version) { mutableStateOf(value) }
-    OutlinedTextField(
+    TvTextField(
         value = text,
         onValueChange = { text = it; onSave(it) },
-        label = { Text(label) },
+        label = label,
         singleLine = singleLine,
         minLines = if (singleLine) 1 else 3,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-            focusedBorderColor = Color.White, unfocusedBorderColor = TextSecondary,
-            focusedLabelColor = Color.White, unfocusedLabelColor = TextSecondary, cursorColor = Accent,
-        ),
         modifier = modifier.fillMaxWidth(),
     )
 }
@@ -373,16 +368,10 @@ private fun LivePlaylistsSection(app: AppState, version: Int) {
 
 @Composable
 private fun PlainField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
+    TvTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-            focusedBorderColor = Color.White, unfocusedBorderColor = TextSecondary,
-            focusedLabelColor = Color.White, unfocusedLabelColor = TextSecondary, cursorColor = Accent,
-        ),
+        label = label,
         modifier = Modifier.fillMaxWidth(),
     )
 }

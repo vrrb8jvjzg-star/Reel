@@ -227,7 +227,7 @@ fun HomeScreen(app: AppState) {
     val slotPos = remember { androidx.compose.animation.core.Animatable(HomeMemory.slot.toFloat()) }
     LaunchedEffect(slot) {
         HomeMemory.slot = slot
-        slotPos.animateTo(slot.toFloat(), tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        slotPos.animateTo(slot.toFloat(), tween(360, easing = androidx.compose.animation.core.CubicBezierEasing(0.33f, 0f, 0.2f, 1f)))
     }
     // Selected card in each visible row (by slot). Rows that leave the screen are put back to their first card.
     val targets = HomeMemory.targets
@@ -239,8 +239,17 @@ fun HomeScreen(app: AppState) {
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = false)
     // Opening Reel starts on the top bar (Home tab): trailers play, View Details stays hidden.
     LaunchedEffect(Unit) {
-        delay(120)
-        if (app.takeFreshStart(screen)) runCatching { app.navFocus?.requestFocus() }
+        if (!app.takeFreshStart(screen)) return@LaunchedEffect
+        // Keep the Home tab selected through start-up (the system can hand focus to the page as the window opens),
+        // until the splash has gone and you can see it.
+        var tries = 0
+        while (tries < 40 && (!app.homeReady || tries < 4)) {
+            delay(100); tries++
+            if (!pageFocused && app.navFocus != null && tries > 1 && app.homeReady) break
+            runCatching { app.navFocus?.requestFocus() }
+        }
+        delay(150)
+        if (pageFocused && slot == -1) runCatching { app.navFocus?.requestFocus() }
     }
     val heroHasFocus = pageFocused && slot == -1
     // Live TV preview (option C): opened by pressing a tile once.
@@ -351,7 +360,7 @@ fun HomeScreen(app: AppState) {
         }.getOrNull() ?: return@LaunchedEffect
         glowColor = vividAverage(bmp)
     }
-    val glowAlpha by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(350), label = "heroGlow")
+    val glowAlpha by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(if (heroHasFocus) 350 else 90), label = "heroGlow")
     val glowColorAnim by androidx.compose.animation.animateColorAsState(glowColor, tween(500), label = "heroGlowColor")
     if (glowAlpha > 0.01f) {
         val heroY = PAGE_TOP - (if (slotPos.value <= 0f) (slotPos.value + 1f) * HERO_SLOT else HERO_SLOT + slotPos.value * ROW_SLOT)

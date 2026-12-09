@@ -123,19 +123,15 @@ private fun PanelButton(
 
 @Composable
 private fun PanelField(value: String, onChange: (String) -> Unit, placeholder: String, focusRequester: FocusRequester? = null, onDone: (() -> Unit)? = null) {
-    OutlinedTextField(
+    TvTextField(
         value = value,
         onValueChange = onChange,
-        singleLine = true,
-        placeholder = { Text(placeholder, color = TextSecondary) },
+        placeholder = placeholder,
         shape = RoundedCornerShape(22.dp),
-        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone?.invoke() }, onSearch = { onDone?.invoke() }),
+        idleBorder = Color.White.copy(alpha = 0.2f),
+        onAction = onDone,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
             imeAction = if (onDone != null) androidx.compose.ui.text.input.ImeAction.Search else androidx.compose.ui.text.input.ImeAction.Done,
-        ),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-            focusedBorderColor = Color.White, unfocusedBorderColor = Color.White.copy(alpha = 0.2f), cursorColor = Accent,
         ),
         modifier = Modifier.fillMaxWidth().then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
     )

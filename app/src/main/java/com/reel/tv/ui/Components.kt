@@ -553,3 +553,65 @@ val AspectIcon: ImageVector by lazy {
 val HistoryIcon: ImageVector by lazy {
     vectorIcon("Previous channel", "M13,3c-4.97,0 -9,4.03 -9,9H1l3.89,3.89 0.07,0.14L9,12H6c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08V8H12z")
 }
+
+/**
+ * Text box for the TV: selecting it doesn't bring the keyboard up. Pressing OK on it starts typing (keyboard opens);
+ * moving away or pressing Done/Search on the keyboard goes back to the resting box.
+ */
+@Composable
+fun TvTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    label: String? = null,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp),
+    idleBorder: Color = TextSecondary,
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+    onAction: (() -> Unit)? = null,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var restFocused by remember { mutableStateOf(false) }
+    val typing = remember { FocusRequester() }
+    val colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+        focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary, disabledTextColor = TextPrimary,
+        focusedBorderColor = Color.White, unfocusedBorderColor = idleBorder,
+        disabledBorderColor = if (restFocused) Color.White else idleBorder,
+        focusedLabelColor = Color.White, unfocusedLabelColor = TextSecondary,
+        disabledLabelColor = if (restFocused) Color.White else TextSecondary,
+        focusedPlaceholderColor = TextSecondary, unfocusedPlaceholderColor = TextSecondary, disabledPlaceholderColor = TextSecondary,
+        cursorColor = Accent,
+    )
+    val ph: (@Composable () -> Unit)? = placeholder?.let { p -> { Text(p) } }
+    val lb: (@Composable () -> Unit)? = label?.let { l -> { Text(l) } }
+    if (!editing) {
+        Box(
+            modifier
+                .onFocusChanged { restFocused = it.isFocused }
+                .dpadClickable({ editing = true })
+        ) {
+            androidx.compose.material3.OutlinedTextField(
+                value = value, onValueChange = {}, enabled = false, singleLine = singleLine, minLines = minLines,
+                placeholder = ph, label = lb, shape = shape, colors = colors, modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } else {
+        var had by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { runCatching { typing.requestFocus() } }
+        androidx.compose.material3.OutlinedTextField(
+            value = value, onValueChange = onValueChange, singleLine = singleLine, minLines = minLines,
+            placeholder = ph, label = lb, shape = shape, colors = colors,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                onDone = { editing = false; onAction?.invoke() },
+                onSearch = { editing = false; onAction?.invoke() },
+                onGo = { editing = false; onAction?.invoke() },
+            ),
+            modifier = modifier.focusRequester(typing).onFocusChanged {
+                if (it.isFocused) had = true else if (had) editing = false
+            },
+        )
+    }
+}

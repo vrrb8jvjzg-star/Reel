@@ -149,15 +149,11 @@ fun SearchScreen(app: AppState) {
         searching = false
     }
     Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 12.dp, end = 40.dp)) {
-        OutlinedTextField(
+        TvTextField(
             value = query,
             onValueChange = { query = it },
-            singleLine = true,
-            placeholder = { Text("Search movies and shows") },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-                focusedBorderColor = Color.White, unfocusedBorderColor = TextSecondary, cursorColor = Accent,
-            ),
+            placeholder = "Search movies and shows",
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
             modifier = Modifier.fillMaxWidth(0.6f).focusRequester(fieldFocus),
         )
         Spacer(Modifier.height(20.dp))

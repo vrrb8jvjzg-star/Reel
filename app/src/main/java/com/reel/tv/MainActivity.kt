@@ -342,11 +342,21 @@ private fun NavPill(
     val target = if (focusedIndex >= 0) focusedIndex else selected
     val b = bounds[target]
     val anim = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.86f, stiffness = 520f)
-    val x by androidx.compose.animation.core.animateFloatAsState(b?.first ?: 0f, anim, label = "navX")
-    val w by androidx.compose.animation.core.animateFloatAsState(b?.second ?: 0f, anim, label = "navW")
+    // Glides between neighbouring tabs; when the highlight (re)appears, e.g. coming across from Settings, it starts
+    // where it should be instead of sweeping in from an old spot.
+    val ax = remember { androidx.compose.animation.core.Animatable(0f) }
+    val aw = remember { androidx.compose.animation.core.Animatable(0f) }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(target, b) {
+        if (b == null || target < 0) { shown = false; return@LaunchedEffect }
+        if (!shown) { ax.snapTo(b.first); aw.snapTo(b.second); shown = true }
+        else { launch { ax.animateTo(b.first, anim) }; aw.animateTo(b.second, anim) }
+    }
+    val x = ax.value
+    val w = aw.value
     val density = androidx.compose.ui.platform.LocalDensity.current
     Box(Modifier.glass(RoundedCornerShape(50)).padding(3.dp)) {
-        if (b != null && target >= 0) {
+        if (b != null && target >= 0 && shown) {
             Box(
                 Modifier
                     .offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }
