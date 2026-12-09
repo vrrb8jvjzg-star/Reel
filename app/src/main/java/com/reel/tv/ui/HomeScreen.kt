@@ -136,6 +136,8 @@ fun HomeScreen(app: AppState) {
     LaunchedEffect(prefsVersion, traktSynced) {
         if (!Prefs.hasCatalogue) return@LaunchedEffect
         error = null
+        // With last session's lists already on screen, let the hero load first before refreshing them.
+        if (trendingMovies.isNotEmpty()) delay(12_000)
         kotlinx.coroutines.coroutineScope {
             val m = async {
                 runCatching {
@@ -190,7 +192,7 @@ fun HomeScreen(app: AppState) {
         if (hero != Hero.Rotate || rotation.isEmpty()) return@LaunchedEffect
         delay(4_000)
         var waited = 0L
-        while (!trailerShowing && waited < 6_000) { delay(250); waited += 250 }
+        while (!trailerShowing && waited < 10_000) { delay(250); waited += 250 }
         if (trailerShowing) {
             var played = 0L
             while (trailerShowing && played < 150_000) { delay(500); played += 500 }
@@ -266,8 +268,8 @@ fun HomeScreen(app: AppState) {
         }
         // ...and the rest just downloaded to storage, so they open instantly without using up memory.
         // Held back a few seconds so they never compete with the hero's first picture and trailer.
-        delay(6_000)
-        val later = (trendingMovies.drop(5).take(15) + trendingShows.drop(5).take(15)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
+        delay(15_000)
+        val later = (trendingMovies.drop(5).take(5) + trendingShows.drop(5).take(5)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
             rotation.drop(4).mapNotNull { Tmdb.img(it.backdrop, "original") }
         later.filterNotNull().distinct().forEach {
             loader.enqueue(
@@ -281,8 +283,9 @@ fun HomeScreen(app: AppState) {
     // instead of the plain title swapping to the logo a moment later.
     LaunchedEffect(trendingMovies, trendingShows) {
         val loader = coil.Coil.imageLoader(ctx)
-        val titles = (rotation.take(2) + trendingMovies.take(5) + trendingShows.take(5) + rotation + trendingMovies.take(20) + trendingShows.take(20)).distinctBy { it.key }
-        titles.chunked(4).forEach { batch ->
+        delay(4_000)
+        val titles = (rotation.take(2) + trendingMovies.take(4) + trendingShows.take(4) + rotation + trendingMovies.take(8) + trendingShows.take(8)).distinctBy { it.key }
+        titles.chunked(2).forEach { batch ->
             batch.map { t ->
                 scope.launch {
                     val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() ?: return@launch
@@ -327,7 +330,7 @@ fun HomeScreen(app: AppState) {
                         if (ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
                             if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && rows.isNotEmpty()) {
                                 slot = 0
-                                scope.launch { withFrameNanos { }; runCatching { slotFr(0).requestFocus() } }
+                                scope.launch { focusWhenReady(slotFr(0)) }
                             }
                             return@onPreviewKeyEvent rows.isNotEmpty()
                         }
@@ -386,12 +389,12 @@ fun HomeScreen(app: AppState) {
                                 }
                             } else {
                                 slot = j - 1
-                                scope.launch { withFrameNanos { }; runCatching { slotFr(j - 1).requestFocus() } }
+                                scope.launch { focusWhenReady(slotFr(j - 1)) }
                             }
                         }
                         val onDown: () -> Unit = {
                             slot = j + 1
-                            scope.launch { withFrameNanos { }; runCatching { slotFr(j + 1).requestFocus() } }
+                            scope.launch { focusWhenReady(slotFr(j + 1)) }
                         }
                         when (kind) {
                             "cw" -> ShelfRow(
@@ -1190,3 +1193,12 @@ private fun BoxScope.ContinueShelfCard(item: com.reel.tv.data.ContinueItem) {
 @Composable
 private fun fullImage(url: String?): coil.request.ImageRequest =
     coil.request.ImageRequest.Builder(LocalContext.current).data(url).size(coil.size.Size.ORIGINAL).crossfade(false).build()
+
+
+/** Moves focus to a row once it's on screen, retrying for a few frames while it's being laid out. */
+private suspend fun focusWhenReady(fr: FocusRequester) {
+    repeat(10) {
+        withFrameNanos { }
+        if (runCatching { fr.requestFocus() }.isSuccess) return
+    }
+}

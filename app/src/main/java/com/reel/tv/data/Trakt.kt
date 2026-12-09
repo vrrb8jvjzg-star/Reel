@@ -132,8 +132,10 @@ object Trakt {
         val r = Http.send("GET", API + path, null, headers(false))
         if (r.code !in 200..299) throw IllegalStateException("Trakt trending HTTP ${r.code}")
         val key = if (type == MediaType.MOVIE) "movie" else "show"
-        val ids = JSONArray(r.body).objects().mapNotNull {
-            it.optJSONObject(key)?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { id -> id > 0 }
+        val ids = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            JSONArray(r.body).objects().mapNotNull {
+                it.optJSONObject(key)?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { id -> id > 0 }
+            }
         }
         return titlesFromTmdbIds(ids, type)
     }

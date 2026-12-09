@@ -80,8 +80,11 @@ object Http {
             }
         }
 
-    suspend fun getJson(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0) =
-        JSONObject(get(url, headers, timeoutMs))
+    /** Fetches and parses off the main thread (TMDB details can be hundreds of KB). */
+    suspend fun getJson(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0): JSONObject {
+        val body = get(url, headers, timeoutMs)
+        return withContext(Dispatchers.Default) { JSONObject(body) }
+    }
 }
 
 /** JSON helpers: org.json returns the string "null" for JSON nulls, which we never want. */

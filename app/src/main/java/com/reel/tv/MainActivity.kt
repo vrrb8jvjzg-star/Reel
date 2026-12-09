@@ -96,6 +96,12 @@ import com.reel.tv.ui.WatchlistScreen
 class ReelApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Keep the last crash so it can be shown (and sent to Claude) next time the app opens.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { java.io.File(filesDir, "last_crash.txt").writeText("${java.util.Date()}\n${android.util.Log.getStackTraceString(e)}") }
+            previous?.uncaughtException(t, e)
+        }
         Prefs.init(this)
         Schemes.load()
         Library.init(this)
@@ -226,6 +232,7 @@ private fun App() {
         }
         update?.let { UpdateDialog(it) }
         exitSel?.let { com.reel.tv.ui.ExitPrompt(it) }
+        CrashNotice()
         StartupSplash()
     }
 }
@@ -385,6 +392,39 @@ private fun NavPill(
                     if (item.label != null) Text(item.label, color = fg, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
+        }
+    }
+}
+
+
+/** If DebridReel crashed last time, shows the error once so it can be photographed and shared. OK/Back closes it. */
+@Composable
+private fun CrashNotice() {
+    val ctx = LocalContext.current
+    var text by remember {
+        mutableStateOf(runCatching {
+            val f = java.io.File(ctx.filesDir, "last_crash.txt")
+            if (f.exists()) f.readText().also { f.delete() } else null
+        }.getOrNull())
+    }
+    val t = text ?: return
+    val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(1_200); runCatching { fr.requestFocus() } }
+    BackHandler { text = null }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.width(720.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(Color(0xFF1C1C22)).padding(22.dp)
+        ) {
+            Text("DebridReel closed unexpectedly last time", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("Take a photo of this and send it to Claude.", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+            Spacer(Modifier.height(10.dp))
+            Text(t.lines().take(18).joinToString("\n"), color = Color.White.copy(alpha = 0.85f), fontSize = 8.sp, lineHeight = 10.sp)
+            Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier.focusRequester(fr).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(Color.White)
+                    .clickable { text = null }.padding(horizontal = 26.dp, vertical = 8.dp)
+            ) { Text("OK", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }
