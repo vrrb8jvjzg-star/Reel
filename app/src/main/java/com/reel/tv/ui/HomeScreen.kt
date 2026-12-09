@@ -67,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -277,7 +278,13 @@ fun HomeScreen(app: AppState) {
         item("hero") {
             val shape = RoundedCornerShape(16.dp)
             Box(
-                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(372.dp)
+                // The row gap is 36dp, but under the hero it should match the 10dp between the top bar and the hero,
+                // so the hero tells the list it's 26dp shorter than it draws.
+                Modifier.layout { m, c ->
+                    val p = m.measure(c)
+                    val pull = 26.dp.roundToPx()
+                    layout(p.width, (p.height - pull).coerceAtLeast(0)) { p.place(0, 0) }
+                }.padding(horizontal = 40.dp).fillMaxWidth().height(430.dp)
                     .onFocusChanged { heroHasFocus = it.hasFocus }
                     // ◀ ▶ on the focused hero flicks between the trending trailers.
                     .onPreviewKeyEvent { ev ->
@@ -457,7 +464,8 @@ private fun FeatureRow(app: AppState, screen: String, name: String, titles: List
                 state = rowState,
                 // Rows you're not on are a tight poster wall: no numbers, no gaps.
                 horizontalArrangement = Arrangement.spacedBy(if (inside) 6.dp else 0.dp),
-                contentPadding = PaddingValues(start = if (inside) 14.dp else 24.dp, end = 700.dp, top = 8.dp, bottom = 8.dp),
+                // Unfocused posters sit where the focused card's white ring sits, so the gap under the heading never changes.
+                contentPadding = PaddingValues(start = if (inside) 14.dp else 24.dp, end = 700.dp, top = if (inside) 8.dp else 4.5.dp, bottom = 8.dp),
             ) {
                 itemsIndexed(titles.take(if (ranked) 10 else 20), key = { _, t -> name + t.key }) { i, t ->
                     FeatureCard(app, screen, t, rank = if (ranked) i + 1 else null, rowFocused = inside, focusRequester = if (i == 0) first else null, onFocus = {
