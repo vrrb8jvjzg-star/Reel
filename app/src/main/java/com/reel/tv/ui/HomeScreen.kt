@@ -364,9 +364,12 @@ fun HomeScreen(app: AppState) {
     val glowAlpha by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(if (heroHasFocus) 350 else 90), label = "heroGlow")
     val glowColorAnim by androidx.compose.animation.animateColorAsState(glowColor, tween(500), label = "heroGlowColor")
     if (glowAlpha > 0.01f) {
-        val heroY = PAGE_TOP - (if (slotPos.value <= 0f) (slotPos.value + 1f) * HERO_SLOT else HERO_SLOT + slotPos.value * ROW_SLOT)
         Box(
-            Modifier.offset(y = heroY.dp).padding(horizontal = 40.dp).fillMaxWidth().height(HERO_H.dp)
+            Modifier.offset {
+                val v = slotPos.value
+                val heroY = PAGE_TOP - (if (v <= 0f) (v + 1f) * HERO_SLOT else HERO_SLOT + v * ROW_SLOT)
+                androidx.compose.ui.unit.IntOffset(0, heroY.dp.roundToPx())
+            }.padding(horizontal = 40.dp).fillMaxWidth().height(HERO_H.dp)
                 .graphicsLayer { alpha = glowAlpha }
                 .drawBehind {
                     // A cheap "blur": stacked rounded rects, each a little bigger and fainter.
@@ -430,16 +433,17 @@ fun HomeScreen(app: AppState) {
             .dpadClickable({ pressOk(false) }, { pressOk(true) })
     ) {
         fun slotY(j: Float): Float = if (j <= 0f) (j + 1f) * HERO_SLOT else HERO_SLOT + j * ROW_SLOT
-        val p = slotPos.value
-        val topY = slotY(p)
-        val firstSlot = kotlin.math.floor(p).toInt() - 1
+        // Only the set of slots is decided here (changes once per row); the sliding itself is applied while laying out,
+        // so the page isn't rebuilt on every animation frame (that's what made moves jump then creep on the Fire TV).
+        val baseSlot by remember { derivedStateOf { kotlin.math.floor(slotPos.value).toInt() } }
+        val firstSlot = baseSlot - 1
         for (j in firstSlot..firstSlot + 3) {
             if (j < -1 || (j >= 0 && n == 0)) continue
-            val y = PAGE_TOP + slotY(j.toFloat()) - topY
             val h = if (j < 0) HERO_SLOT else ROW_SLOT
-            val onScreen = y + h > PAGE_TOP + 1 && y < 540f
+            fun yNow(): Float = PAGE_TOP + slotY(j.toFloat()) - slotY(slotPos.value)
+            val onScreen by remember(j) { derivedStateOf { val y = yNow(); y + h > PAGE_TOP + 1 && y < 540f } }
             key(j) {
-                Box(Modifier.offset(y = y.dp).fillMaxWidth().height(h.dp)) {
+                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(0, yNow().dp.roundToPx()) }.fillMaxWidth().height(h.dp)) {
                     if (j < 0) {
             val shape = RoundedCornerShape(16.dp)
             Box(
@@ -1109,7 +1113,7 @@ private fun ShelfRow(
     active: Boolean,
     visible: Boolean,
     info: (@Composable (Int) -> Unit)? = null,
-    card: @Composable BoxScope.(i: Int, wideness: Float, near: Boolean, settled: Boolean) -> Unit,
+    card: @Composable BoxScope.(i: Int, wideness: () -> Float, near: Boolean, settled: Boolean) -> Unit,
 ) {
     if (count == 0) return
     val pos = remember { androidx.compose.animation.core.Animatable(target.toFloat()) }
@@ -1131,25 +1135,35 @@ private fun ShelfRow(
     Column {
         Text(name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp))
         Box(Modifier.fillMaxWidth().height((SHELF_H + 10).dp).padding(start = 24.dp, top = 5.dp, bottom = 5.dp)) {
-            val p = pos.value
-            val s0 = kotlin.math.floor(p).toInt().coerceIn(0, count - 1)
-            val s1 = (s0 + 1).coerceAtMost(count - 1)
-            val f = (p - s0).coerceIn(0f, 1f)
-            val settled = p == target.toFloat()
-            val first = (s0 - 1).coerceAtLeast(0)
-            val last = (s0 + if (allWide) 3 else 8).coerceAtMost(count - 1)
+            // Which cards exist changes once per step; their slide and widening happen while laying out/drawing.
+            val base by remember(count) { derivedStateOf { kotlin.math.floor(pos.value).toInt().coerceIn(0, count - 1) } }
+            val settled by remember(target) { derivedStateOf { pos.value == target.toFloat() } }
+            fun geo(i: Int): Pair<Float, Float> {
+                val p = pos.value
+                val s0 = kotlin.math.floor(p).toInt().coerceIn(0, count - 1)
+                val s1 = (s0 + 1).coerceAtMost(count - 1)
+                val f = (p - s0).coerceIn(0f, 1f)
+                return (xAt(i, s0) + (xAt(i, s1) - xAt(i, s0)) * f) to (wAt(i, s0) + (wAt(i, s1) - wAt(i, s0)) * f)
+            }
+            val first = (base - 1).coerceAtLeast(0)
+            val last = (base + if (allWide) 3 else 8).coerceAtMost(count - 1)
             for (i in first..last) {
                 key(i) {
-                    val x = xAt(i, s0) + (xAt(i, s1) - xAt(i, s0)) * f
-                    val w = wAt(i, s0) + (wAt(i, s1) - wAt(i, s0)) * f
-                    val wideness = if (allWide) 1f else ((w - SHELF_POSTER) / (SHELF_WIDE - SHELF_POSTER)).coerceIn(0f, 1f)
+                    val wideness: () -> Float = {
+                        if (allWide) 1f else ((geo(i).second - SHELF_POSTER) / (SHELF_WIDE - SHELF_POSTER)).coerceIn(0f, 1f)
+                    }
                     val selected = i == target
                     val shape = RoundedCornerShape(10.dp)
                     Box(
                         Modifier
-                            .offset(x = x.dp)
-                            .size(w.dp, SHELF_H.dp)
-                            .graphicsLayer { alpha = if (x < 0f) (1f + x / 70f).coerceIn(0f, 1f) else 1f }
+                            .layout { m, _ ->
+                                val (x, w) = geo(i)
+                                val wpx = w.dp.roundToPx()
+                                val hpx = SHELF_H.dp.roundToPx()
+                                val pl = m.measure(androidx.compose.ui.unit.Constraints.fixed(wpx, hpx))
+                                layout(wpx, hpx) { pl.place(x.dp.roundToPx(), 0) }
+                            }
+                            .graphicsLayer { val x = geo(i).first; alpha = if (x < 0f) (1f + x / 70f).coerceIn(0f, 1f) else 1f }
                             .drawBehind {
                                 val a = if (selected) ring else 0f
                                 if (a > 0f) {
@@ -1182,12 +1196,12 @@ private fun ShelfRow(
 
 /** A trending card: the poster, opening out into the backdrop, title logo and (once you settle) the trailer. */
 @Composable
-private fun BoxScope.TrendingShelfCard(t: Title, wideness: Float, near: Boolean, settled: Boolean) {
+private fun BoxScope.TrendingShelfCard(t: Title, wideness: () -> Float, near: Boolean, settled: Boolean) {
     val selected = settled
     AsyncImage(fullImage(Tmdb.img(t.poster, "w500")), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     // The wide picture (backdrop + logo) is built, invisibly, for the cards either side as well, so it's already
     // loaded when the card opens out: no fade-in or swap once you land on it.
-    if (wideness > 0.01f || near) {
+    if (near) {
         var details by remember(t.key) { mutableStateOf(Tmdb.cachedDetails(t.tmdbId, t.type)) }
         LaunchedEffect(t.key) { if (details == null) details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
         var armed by remember(t.key) { mutableStateOf(false) }
@@ -1195,7 +1209,7 @@ private fun BoxScope.TrendingShelfCard(t: Title, wideness: Float, near: Boolean,
             armed = false
             if (selected && settled) { delay(800); armed = true }
         }
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = wideness }) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = wideness() }) {
             AsyncImage(fullImage(Tmdb.img(t.backdrop ?: t.poster, "w1280")), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (armed && Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 150)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))

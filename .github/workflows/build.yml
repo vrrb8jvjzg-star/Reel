@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   workflow_dispatch:
 
 permissions:
@@ -30,11 +30,13 @@ jobs:
 
       # Every build becomes the "latest" release, so this link always gets the newest version:
       # https://github.com/<you>/<repo>/releases/latest/download/reel.apk
+      # The "next" branch only checks that batched changes build; releases come from main.
       - name: Publish release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Reel 1.0.${{ github.run_number }}
+          name: DebridReel 1.0.${{ github.run_number }}
           files: reel.apk
           make_latest: true
           generate_release_notes: true
