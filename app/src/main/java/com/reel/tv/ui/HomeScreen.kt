@@ -254,20 +254,39 @@ fun HomeScreen(app: AppState) {
     // Warm the image cache so artwork and logos are ready before you reach them.
     LaunchedEffect(trendingMovies, trendingShows, cw) {
         val loader = coil.Coil.imageLoader(ctx)
-        val urls = (trendingMovies.take(20) + trendingShows.take(20)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
-            cw.map { Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280") } + rotation.map { Tmdb.img(it.backdrop, "original") }
-        urls.filterNotNull().distinct().forEach { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).size(coil.size.Size.ORIGINAL).build()) }
+        // Hero backdrops at screen size (the "original" files can be 4K, far too big to hold in memory).
+        rotation.take(4).mapNotNull { Tmdb.img(it.backdrop, "original") }.forEach {
+            loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build())
+        }
+        // The first few cards of each row decoded and ready in memory (same size the cards ask for)...
+        val soon = (trendingMovies.take(5) + trendingShows.take(5)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
+            cw.take(4).map { Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280") }
+        soon.filterNotNull().distinct().forEach {
+            loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).size(coil.size.Size.ORIGINAL).build())
+        }
+        // ...and the rest just downloaded to storage, so they open instantly without using up memory.
+        // Held back a few seconds so they never compete with the hero's first picture and trailer.
+        delay(6_000)
+        val later = (trendingMovies.drop(5).take(15) + trendingShows.drop(5).take(15)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
+            rotation.drop(4).mapNotNull { Tmdb.img(it.backdrop, "original") }
+        later.filterNotNull().distinct().forEach {
+            loader.enqueue(
+                coil.request.ImageRequest.Builder(ctx).data(it)
+                    .memoryCachePolicy(coil.request.CachePolicy.DISABLED).size(coil.size.Size.ORIGINAL)
+                    .build()
+            )
+        }
     }
     // Fetch details (and title-logo images) up front so a card or the hero shows its logo straight away,
     // instead of the plain title swapping to the logo a moment later.
     LaunchedEffect(trendingMovies, trendingShows) {
         val loader = coil.Coil.imageLoader(ctx)
-        val titles = (rotation + trendingMovies.take(20) + trendingShows.take(20)).distinctBy { it.key }
+        val titles = (rotation.take(2) + trendingMovies.take(5) + trendingShows.take(5) + rotation + trendingMovies.take(20) + trendingShows.take(20)).distinctBy { it.key }
         titles.chunked(4).forEach { batch ->
             batch.map { t ->
                 scope.launch {
                     val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() ?: return@launch
-                    d.logo?.let { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(it, "w780")).size(coil.size.Size.ORIGINAL).build()) }
+                    d.logo?.let { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(it, "w500")).size(coil.size.Size.ORIGINAL).build()) }
                 }
             }.forEach { it.join() }
         }
@@ -962,7 +981,7 @@ private fun TitleArt(
             logo != null -> {
                 val a by animateFloatAsState(if (logoReady) 1f else 0f, tween(180), label = "logo")
                 AsyncImage(
-                    model = fullImage(Tmdb.img(logo, "w780")), contentDescription = t.name,
+                    model = fullImage(Tmdb.img(logo, "w500")), contentDescription = t.name,
                     modifier = logoModifier.graphicsLayer { alpha = a },
                     alignment = Alignment.BottomStart, contentScale = ContentScale.Fit,
                     onSuccess = { logoReady = true }, onError = { logoFailed = true },
