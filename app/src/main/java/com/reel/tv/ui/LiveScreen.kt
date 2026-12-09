@@ -110,6 +110,7 @@ fun rememberClock(periodMs: Long = 30_000): Long {
 
 @Composable
 fun LiveScreen(app: AppState) {
+    LaunchedEffect(Unit) { LiveStore.ensureLoaded() }
     val screen = Screen.Live.stateKey
     val playlists by LiveStore.playlists.collectAsState()
     val channels by LiveStore.channels.collectAsState()

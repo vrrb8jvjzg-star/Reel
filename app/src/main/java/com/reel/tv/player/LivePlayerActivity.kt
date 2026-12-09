@@ -131,6 +131,7 @@ class LivePlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.reel.tv.data.live.LiveStore.ensureLoaded()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         player = ExoPlayer.Builder(

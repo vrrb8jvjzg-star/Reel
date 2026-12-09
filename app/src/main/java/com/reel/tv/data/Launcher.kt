@@ -15,6 +15,7 @@ object Launcher {
 
     /** Debrid links first (ranked by your preferences), then IPTV VOD matches as "other sources". */
     suspend fun find(t: Title, s: Int?, e: Int?): Found = coroutineScope {
+        if (Prefs.vodOtherSources) com.reel.tv.data.live.LiveStore.ensureLoaded().join()
         val vodOn = Prefs.vodOtherSources && com.reel.tv.data.live.Vod.hasCatalogue()
         if (!Prefs.hasLinkSources && !vodOn) throw IllegalStateException("Turn on a link source in Settings")
         val imdb = imdbFor(t)

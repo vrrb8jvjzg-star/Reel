@@ -1,6 +1,7 @@
 package com.reel.tv.ui
 
 import android.view.KeyEvent
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -59,6 +60,7 @@ private const val SPAN = SPAN_MIN * 60_000L
  */
 @Composable
 fun GuideScreen(app: AppState, group: String) {
+    LaunchedEffect(Unit) { LiveStore.ensureLoaded() }
     val screen = "guide:$group"
     val channels by LiveStore.channels.collectAsState()
     val favs by LiveStore.favourites.collectAsState()

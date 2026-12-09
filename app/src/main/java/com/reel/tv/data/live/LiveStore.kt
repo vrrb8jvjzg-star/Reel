@@ -76,19 +76,31 @@ object LiveStore {
             o.optJSONObject("epg")?.let { e -> e.keys().forEach { epgUrls[it] = e.getString(it) } }
             o.optJSONObject("tz")?.let { e -> e.keys().forEach { serverTz[it] = e.getString(it) } }
         }
-        scope.launch {
-            Epg.init(ctx.filesDir)
-            Logos.init(ctx.filesDir)
-            Vod.init(ctx.filesDir)
-            runCatching {
-                val o = JSONObject(channelsFile.readText())
-                channelsUpdatedAt = o.optLong("at")
-                raw = o.getJSONArray("channels").objects().map { Channel.fromJson(it) }
-                publish()
-            }
-            refreshIfStale()
-        }
+        filesDir = ctx.filesDir
     }
+
+    private var filesDir: java.io.File? = null
+    private var loadJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Loads channels, the TV guide, logos and the IPTV film/series catalogue, and refreshes them if they're old.
+     * These can be very large, so it only happens when something actually needs Live TV (the Live TV tab, the guide,
+     * the channel player, or looking for IPTV copies of a film), never just from opening the app.
+     */
+    @Synchronized
+    fun ensureLoaded(): kotlinx.coroutines.Job = loadJob ?: scope.launch {
+        val dir = filesDir ?: return@launch
+        Epg.init(dir)
+        Logos.init(dir)
+        Vod.init(dir)
+        runCatching {
+            val o = JSONObject(channelsFile.readText())
+            channelsUpdatedAt = o.optLong("at")
+            raw = o.getJSONArray("channels").objects().map { Channel.fromJson(it) }
+            publish()
+        }
+        refreshIfStale()
+    }.also { loadJob = it }
 
     private fun saveMeta() {
         val o = JSONObject()
