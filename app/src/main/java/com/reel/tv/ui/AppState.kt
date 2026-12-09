@@ -93,6 +93,24 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         stack.add(s)
     }
 
+    /** True while focus is on the top bar. */
+    var navFocused by mutableStateOf(false)
+
+    /**
+     * Opens a tab from the top bar (OK pressed) and puts focus on its first thing: the hero on Home, the first
+     * row/card elsewhere (pages focus their own first item when opened this way).
+     */
+    fun openTab(s: Screen) {
+        val same = stack.size == 1 && top == s
+        setRoot(s)
+        if (s == Screen.Home || same) {
+            kotlinx.coroutines.MainScope().launch {
+                kotlinx.coroutines.delay(if (same) 30 else 180)
+                runCatching { contentEntry?.requestFocus() }
+            }
+        }
+    }
+
     /** True while you're moving along the top bar: pages open as you pass them but don't take focus. */
     var browsingNav by mutableStateOf(false)
 

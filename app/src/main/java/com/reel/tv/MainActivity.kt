@@ -181,6 +181,8 @@ private fun App() {
             app.loading != null -> app.cancelLoading()
             com.reel.tv.ui.ExitGate.recentPlayerBack() -> { com.reel.tv.ui.ExitGate.lastPlayerBack = 0L; exitSel = 0 }
             app.stack.size > 1 -> app.pop()
+            // Back on a tab's page goes up to the top bar first; Back on the bar asks to exit.
+            !app.navFocused && app.navFocus != null -> runCatching { app.navFocus?.requestFocus() }
             else -> exitSel = 0
         }
     }
@@ -285,7 +287,7 @@ private fun StartupSplash(app: AppState, top: Screen) {
 private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier) {
     // 50dp tall = the gap above the hero, so the bar sits exactly halfway between the screen top and the hero.
     Box(
-        modifier.fillMaxWidth().height(50.dp).onFocusChanged { if (!it.hasFocus) app.browsingNav = false }
+        modifier.fillMaxWidth().height(50.dp).onFocusChanged { app.navFocused = it.hasFocus; if (!it.hasFocus) app.browsingNav = false }
             .padding(horizontal = 40.dp),
     ) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
@@ -311,13 +313,13 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
             NavPill(
                 tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down, onRequesters = { app.navFocus = it },
                 onBrowse = { app.setRootFromNav(it.screen) },
-            ) { app.setRoot(it.screen) }
+            ) { app.openTab(it.screen) }
             Spacer(Modifier.width(6.dp))
             NavPill(
                 listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down,
                 onBrowse = { app.setRootFromNav(it.screen) },
             ) {
-                app.setRoot(Screen.Settings)
+                app.openTab(Screen.Settings)
             }
         }
     }
@@ -342,13 +344,7 @@ private fun NavPill(
     onPick: (NavItem) -> Unit,
 ) {
     var focusedIndex by remember { mutableIntStateOf(-1) }
-    // Moving onto a tab opens its page (after a short pause, so sweeping across the bar stays quick).
-    LaunchedEffect(focusedIndex, selected) {
-        if (focusedIndex >= 0 && focusedIndex != selected) {
-            delay(280)
-            items.getOrNull(focusedIndex)?.let(onBrowse)
-        }
-    }
+    // Moving along the bar only moves the highlight; a tab opens when you press OK on it.
     val requesters = remember(items.size) { List(items.size) { FocusRequester() } }
     androidx.compose.runtime.SideEffect { onRequesters(requesters.getOrNull(selected)) }
     val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }

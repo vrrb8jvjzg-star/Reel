@@ -244,7 +244,8 @@ fun HomeScreen(app: AppState) {
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = false)
     // Opening Reel starts on the top bar (Home tab): trailers play, View Details stays hidden.
     LaunchedEffect(Unit) {
-        if (!app.takeFreshStart(screen)) return@LaunchedEffect
+        if (!app.takeFreshStart(screen) || HomeMemory.started) return@LaunchedEffect
+        HomeMemory.started = true
         // Keep the Home tab selected through start-up (the system can hand focus to the page as the window opens),
         // until the splash has gone and you can see it.
         var tries = 0
@@ -542,6 +543,8 @@ private const val ROW_SLOT = 378f
 /** Where Home was (hero or which row), so coming back from a details page lands in the same place. */
 private object HomeMemory {
     var slot = -1
+    /** Set after the app's first Home open (only then does focus start on the top bar). */
+    var started = false
     val targets = androidx.compose.runtime.mutableStateMapOf<Int, Int>()
 }
 
