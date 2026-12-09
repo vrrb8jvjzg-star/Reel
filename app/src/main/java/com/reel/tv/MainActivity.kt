@@ -95,7 +95,18 @@ import com.reel.tv.ui.Surface2
 import com.reel.tv.ui.TextPrimary
 import com.reel.tv.ui.WatchlistScreen
 
-class ReelApp : Application() {
+class ReelApp : Application(), coil.ImageLoaderFactory {
+    /**
+     * One image loader for the whole app, sized for a TV's limited memory: pictures without transparency use the
+     * half-size colour format, and only a modest slice of memory is kept for pictures (the rest stay on disk).
+     */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .allowRgb565(true)
+        .crossfade(false)
+        .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.12).build() }
+        .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("image_cache")).maxSizeBytes(250L * 1024 * 1024).build() }
+        .build()
+
     override fun onCreate() {
         super.onCreate()
         // Keep the last crash so it can be shown (and sent to Claude) next time the app opens.
@@ -469,7 +480,10 @@ private fun PerfMeter(modifier: Modifier) {
                 last = t
                 if (windowStart == 0L) windowStart = t
                 if (t - windowStart >= 2_000_000_000L) {
-                    text = "${frames / 2} fps · ${slow} stutters · worst ${worst}ms"
+                    val rt = Runtime.getRuntime()
+                    val heap = (rt.totalMemory() - rt.freeMemory()) / 1_048_576
+                    val native = android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576
+                    text = "${frames / 2} fps · ${slow} stutters · worst ${worst}ms · mem ${heap}+${native}MB"
                     frames = 0; slow = 0; worst = 0; windowStart = t
                 }
             }

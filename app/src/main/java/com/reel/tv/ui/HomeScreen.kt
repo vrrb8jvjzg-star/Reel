@@ -304,7 +304,7 @@ fun HomeScreen(app: AppState) {
         later.filterNotNull().distinct().forEach {
             loader.enqueue(
                 coil.request.ImageRequest.Builder(ctx).data(it)
-                    .memoryCachePolicy(coil.request.CachePolicy.DISABLED).size(coil.size.Size.ORIGINAL)
+                    .memoryCachePolicy(coil.request.CachePolicy.DISABLED).size(64, 64) // only to save the file to storage; a tiny decode costs almost nothing
                     .build()
             )
         }
