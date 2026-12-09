@@ -1007,13 +1007,11 @@ private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Mo
 
 @Composable
 fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.TextUnit = 13.sp) {
-    val parts = buildList {
-        if (t.year.isNotBlank()) add(t.year)
-        d?.genres?.take(2)?.joinToString(", ")?.takeIf { it.isNotBlank() }?.let { add(it) }
-        d?.certification?.let { add(it) }
-        if (t.type == MediaType.MOVIE) d?.runtime?.let { add("${it / 60}h ${it % 60}m") }
-        else d?.seasons?.size?.takeIf { it > 0 }?.let { add(if (it == 1) "1 Season" else "$it Seasons") }
-    }
+    // Rating · Year · Genres · age badge · Runtime (or seasons)
+    val genres = d?.genres?.take(3)?.joinToString(" · ")?.takeIf { it.isNotBlank() }
+    val length = if (t.type == MediaType.MOVIE) d?.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" }
+        else d?.seasons?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 Season" else "$it Seasons" }
+    val gap = (fontSize.value * 0.75f).dp
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (t.rating > 0) {
             val pct = (t.rating * 10).toInt()
@@ -1023,9 +1021,40 @@ fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.Text
             Icon(Icons.Default.ThumbUp, contentDescription = null, tint = c, modifier = Modifier.size(iconSize))
             Spacer(Modifier.width(4.dp))
             Text("$pct%", color = c, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1)
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(gap))
         }
-        Text(parts.joinToString("  ·  "), color = TextPrimary, fontSize = fontSize, maxLines = 1)
+        listOfNotNull(t.year.takeIf { it.isNotBlank() }, genres).forEach {
+            Text(it, color = TextPrimary, fontSize = fontSize, maxLines = 1)
+            Spacer(Modifier.width(gap))
+        }
+        d?.certification?.let { AgeBadge(it, fontSize); Spacer(Modifier.width(gap)) }
+        length?.let { Text(it, color = TextPrimary, fontSize = fontSize, maxLines = 1) }
+    }
+}
+
+/** Age rating as its proper symbol: UK (BBFC) ratings as coloured discs, anything else (e.g. US) as an outlined tag. */
+@Composable
+fun AgeBadge(cert: String, fontSize: androidx.compose.ui.unit.TextUnit) {
+    val c = cert.trim().uppercase()
+    val bbfc = when (c) {
+        "U" -> Color(0xFF00A651); "PG" -> Color(0xFFF2B705); "12", "12A" -> Color(0xFFF58025)
+        "15" -> Color(0xFFE5007E); "18" -> Color(0xFFD6001C); "R18" -> Color(0xFF6A2C91)
+        else -> null
+    }
+    val d = with(androidx.compose.ui.platform.LocalDensity.current) { (fontSize.toPx() * 1.55f).toDp() }
+    if (bbfc != null) {
+        Box(
+            Modifier.size(d).clip(androidx.compose.foundation.shape.CircleShape).background(bbfc)
+                .border(1.5.dp, Color.White.copy(alpha = 0.9f), androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(c, color = Color.White, fontSize = fontSize * (if (c.length > 2) 0.5f else 0.68f), fontWeight = FontWeight.ExtraBold, maxLines = 1)
+        }
+    } else {
+        Box(
+            Modifier.border(1.5.dp, TextPrimary, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(c, color = TextPrimary, fontSize = fontSize * 0.8f, fontWeight = FontWeight.ExtraBold, maxLines = 1) }
     }
 }
 

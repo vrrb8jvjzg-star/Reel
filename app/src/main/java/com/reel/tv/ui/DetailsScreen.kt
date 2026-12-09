@@ -1,5 +1,14 @@
 package com.reel.tv.ui
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -132,6 +141,10 @@ fun DetailsScreen(app: AppState, title: Title) {
     val playFocus = remember { FocusRequesterHolder() }.requester
     LaunchedEffect(Unit) { delay(120); runCatching { playFocus.requestFocus() } }
 
+    if (!isTv) {
+        MovieDetails(app, title, details, inList, cw, playFocus, onPlay = { play(it) })
+        return
+    }
     Box(Modifier.fillMaxSize()) {
         HeroBackground(title, details, trailerDelayMs = 2500)
         Column(
@@ -284,5 +297,103 @@ private fun PersonCard(app: AppState, screen: String, p: Person, key: String, on
         Spacer(Modifier.height(8.dp))
         Text(p.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (p.role.isNotBlank()) Text(p.role, color = TextSecondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+
+/**
+ * Film page: full-screen fanart (darkened from the left and bottom so text always reads, no boxes), logo top left,
+ * rating · year · genres · age badge · runtime, the full description, then a clean list of actions where only the
+ * selected one is lit.
+ */
+@Composable
+private fun MovieDetails(
+    app: AppState, title: Title, details: TitleDetails?, inList: Boolean,
+    cw: com.reel.tv.data.ContinueItem?, playFocus: androidx.compose.ui.focus.FocusRequester, onPlay: (Boolean) -> Unit,
+) {
+    val frac = Library.resumeFraction(title, null, null).takeIf { it > 0f }
+        ?: cw?.fraction?.takeIf { it > 0.01f && !cw.upNext }
+    val minsLeft = frac?.let { f -> details?.runtime?.let { r -> ((1f - f) * r).toInt().coerceAtLeast(1) } }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AsyncImage(
+            model = Tmdb.img(title.backdrop ?: title.poster, "original"), contentDescription = null,
+            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+            0f to Color(0xEB060609), 0.28f to Color(0xC7060609), 0.5f to Color(0x59060609), 0.66f to Color.Transparent,
+        )))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.62f to Color.Transparent, 1f to Color(0xBF060609))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x73060609), 0.18f to Color.Transparent)))
+        Column(Modifier.padding(start = 60.dp, top = 56.dp).width(440.dp)) {
+            val logo = details?.logo ?: LogoCache.get(title.key)
+            if (logo != null) {
+                AsyncImage(
+                    model = Tmdb.img(logo, "w500"), contentDescription = title.name,
+                    modifier = Modifier.heightIn(max = 96.dp).width(320.dp),
+                    alignment = Alignment.CenterStart, contentScale = ContentScale.Fit,
+                )
+            } else {
+                Text(title.name, color = TextPrimary, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, lineHeight = 40.sp)
+            }
+            Spacer(Modifier.height(18.dp))
+            MetaLine(title, details, fontSize = 15.sp)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                details?.overview?.takeIf { it.isNotBlank() } ?: title.overview,
+                color = Color(0xFFD9D9DE), fontSize = 14.5.sp, lineHeight = 22.sp,
+                style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x8C000000), blurRadius = 12f)),
+            )
+            Spacer(Modifier.height(22.dp))
+            Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                MovieAction(
+                    if (frac != null) "Resume" else "Play", Icons.Default.PlayArrow, focusRequester = playFocus,
+                    extra = minsLeft?.let { "${it}m left" }, progress = frac,
+                    onLongClick = { onPlay(true) },
+                ) { onPlay(false) }
+                details?.trailerKeys?.firstOrNull()?.let { key ->
+                    MovieAction("Trailer", TrailerIcon) { Launcher.playTrailer(app.ctx, key, title.name) }
+                }
+                MovieAction(if (inList) "In Watchlist" else "Add to Watchlist", if (inList) BookmarkIcon else BookmarkBorderIcon) {
+                    Library.toggleWatchlist(title)
+                    app.showToast(if (inList) "Removed from your watchlist" else "Added to your watchlist")
+                }
+                MovieAction("More Like This", GridIcon) { app.push(Screen.Similar(title)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovieAction(
+    label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    extra: String? = null, progress: Float? = null,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val fg = if (focused) Color(0xFF0D0D10) else Color(0xFFF2F2F4)
+    Row(
+        Modifier.fillMaxWidth().height(33.dp)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (focused) Color.White else Color.Transparent)
+            .dpadClickable(onClick, onLongClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(11.dp))
+        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (extra != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(extra, color = if (focused) Color(0xFF555555) else TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        if (progress != null) {
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.width(75.dp).height(2.5.dp).clip(RoundedCornerShape(2.dp)).background(if (focused) Color(0x26000000) else Color(0x40FFFFFF))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Color(0xFFE5484D)))
+            }
+        }
     }
 }
