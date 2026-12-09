@@ -68,6 +68,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.drawWithContent
@@ -268,7 +270,7 @@ fun HomeScreen(app: AppState) {
         onDispose { if (app.contentEntry === heroFocus) app.contentEntry = null }
     }
 
-    LaunchedEffect(Unit) { LogoCache.load(ctx) }
+    LaunchedEffect(Unit) { LogoCache.load(ctx); TrailerPlayers.warm(ctx) }
     // The first hero's picture and logo go into memory while the splash is up, so Home opens with them already there.
     LaunchedEffect(rotation.firstOrNull()?.key) {
         val t = rotation.firstOrNull() ?: return@LaunchedEffect
@@ -364,6 +366,7 @@ fun HomeScreen(app: AppState) {
         glowColor = vividAverage(bmp)
     }
     val glowAlpha by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(if (heroHasFocus) 350 else 90), label = "heroGlow")
+    val glowBitmap = remember { GlowCache() }
     val glowColorAnim by androidx.compose.animation.animateColorAsState(glowColor, tween(500), label = "heroGlowColor")
     run {
         Box(
@@ -374,18 +377,35 @@ fun HomeScreen(app: AppState) {
             }.padding(horizontal = 40.dp).fillMaxWidth().height(HERO_H.dp)
                 .graphicsLayer { alpha = glowAlpha }
                 .drawBehind {
-                    // A cheap "blur": stacked rounded rects, each a little bigger and fainter.
-                    val steps = 4
-                    val spread = 30.dp.toPx()
-                    for (k in steps downTo 1) {
-                        val g = spread * k / steps
-                        drawRoundRect(
-                            color = glowColorAnim.copy(alpha = 0.2f),
-                            topLeft = androidx.compose.ui.geometry.Offset(-g, -g),
-                            size = androidx.compose.ui.geometry.Size(size.width + g * 2, size.height + g * 2),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx() + g, 16.dp.toPx() + g),
-                        )
+                    // The glow is painted once into a small picture and then just stretched into place, so it costs
+                    // a single image draw per frame (as smooth as the 14-layer version, without the heavy drawing).
+                    val pad = 34.dp.toPx()
+                    val key = Triple(glowColor.value, size.width.toInt(), size.height.toInt())
+                    val img = glowBitmap.value?.takeIf { glowBitmap.key == key } ?: run {
+                        val scale = 1f / 6f
+                        val bw = ((size.width + pad * 2) * scale).toInt().coerceAtLeast(8)
+                        val bh = ((size.height + pad * 2) * scale).toInt().coerceAtLeast(8)
+                        val bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888)
+                        val c = android.graphics.Canvas(bmp)
+                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = glowColor.copy(alpha = 0.075f).toArgb()
+                        }
+                        val steps = 14
+                        for (k in steps downTo 1) {
+                            val g = pad * k / steps
+                            val l = (pad - g) * scale; val t = (pad - g) * scale
+                            val r = (pad + size.width + g) * scale; val btm = (pad + size.height + g) * scale
+                            val rad = (16.dp.toPx() + g) * scale
+                            c.drawRoundRect(l, t, r, btm, rad, rad, paint)
+                        }
+                        bmp.asImageBitmap().also { glowBitmap.value = it; glowBitmap.key = key }
                     }
+                    drawImage(
+                        img,
+                        dstOffset = androidx.compose.ui.unit.IntOffset(-pad.toInt(), -pad.toInt()),
+                        dstSize = androidx.compose.ui.unit.IntSize((size.width + pad * 2).toInt(), (size.height + pad * 2).toInt()),
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+                    )
                 }
         )
     }
@@ -1343,3 +1363,6 @@ private fun vividAverage(b: android.graphics.Bitmap): Color {
     hsv[2] = hsv[2].coerceIn(0.65f, 1f)
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
+
+
+private class GlowCache { var value: androidx.compose.ui.graphics.ImageBitmap? = null; var key: Any? = null }

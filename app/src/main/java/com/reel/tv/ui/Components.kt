@@ -307,16 +307,9 @@ fun HeroBackground(
 @Composable
 fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
-    val player = remember {
-        // Start as soon as half a second is buffered (ExoPlayer's default waits for 2.5s).
-        ExoPlayer.Builder(ctx).setLoadControl(
-            androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 30_000, 500, 1_500).build()
-        ).build().apply {
-            repeatMode = Player.REPEAT_MODE_OFF
-            // Never show subtitles on trailers.
-            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
-        }
-    }
+    // Players are borrowed from a small pool and handed back, never released while browsing: releasing an
+    // ExoPlayer blocks the screen for a fraction of a second, which showed up as stutters when moving between cards.
+    val player = remember { TrailerPlayers.acquire(ctx) }
     var showing by remember { mutableStateOf(false) }
     var ratio by remember { mutableFloatStateOf(16f / 9f) }
     // Black bars baked into the trailer itself (most films are wider than 16:9), as a fraction of the height.
@@ -341,7 +334,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
             }
         }
         player.addListener(l)
-        onDispose { player.removeListener(l); player.release() }
+        onDispose { player.removeListener(l); TrailerPlayers.recycle(player) }
     }
 
     // Stop when another screen/activity (e.g. the player) covers us.
@@ -618,5 +611,36 @@ fun TvTextField(
                 if (it.isFocused) had = true else if (had) editing = false
             },
         )
+    }
+}
+
+
+/** A few reusable trailer players (creating and releasing ExoPlayers is slow and blocks the screen). */
+object TrailerPlayers {
+    private val free = ArrayDeque<ExoPlayer>()
+
+    private fun build(ctx: android.content.Context): ExoPlayer =
+        // Start as soon as half a second is buffered (ExoPlayer's default waits for 2.5s).
+        ExoPlayer.Builder(ctx.applicationContext).setLoadControl(
+            androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 30_000, 500, 1_500).build()
+        ).build().apply {
+            repeatMode = Player.REPEAT_MODE_OFF
+            // Never show subtitles on trailers.
+            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
+        }
+
+    fun acquire(ctx: android.content.Context): ExoPlayer = free.removeFirstOrNull() ?: build(ctx)
+
+    fun recycle(p: ExoPlayer) {
+        p.stop()
+        p.clearMediaItems()
+        p.clearVideoSurface()
+        p.volume = 0f
+        if (free.size < 3) free.addLast(p) else p.release()
+    }
+
+    /** Makes two players ready during start-up, so the first trailers don't pay for creating one. */
+    fun warm(ctx: android.content.Context) {
+        while (free.size < 2) free.addLast(build(ctx))
     }
 }
