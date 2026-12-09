@@ -339,7 +339,7 @@ private fun MovieDetails(
             MetaLine(title, details, fontSize = 15.sp)
             Spacer(Modifier.height(14.dp))
             Text(
-                details?.overview?.takeIf { it.isNotBlank() } ?: title.overview,
+                (details?.title?.overview?.takeIf { it.isNotBlank() } ?: title.overview),
                 color = Color(0xFFD9D9DE), fontSize = 14.5.sp, lineHeight = 22.sp,
                 style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x8C000000), blurRadius = 12f)),
             )
