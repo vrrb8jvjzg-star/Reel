@@ -364,7 +364,7 @@ fun HomeScreen(app: AppState) {
     }
     val glowAlpha by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(if (heroHasFocus) 350 else 90), label = "heroGlow")
     val glowColorAnim by androidx.compose.animation.animateColorAsState(glowColor, tween(500), label = "heroGlowColor")
-    if (glowAlpha > 0.01f) {
+    run {
         Box(
             Modifier.offset {
                 val v = slotPos.value

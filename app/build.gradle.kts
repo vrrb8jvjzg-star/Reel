@@ -34,7 +34,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 optimises the code (Compose in particular runs far smoother optimised); names are kept
+            // (no obfuscation) and the libraries that rely on reflection are kept whole, see proguard-rules.pro.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("reel")
         }
         debug {
