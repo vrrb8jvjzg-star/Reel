@@ -627,13 +627,13 @@ class TrailerHandle internal constructor() {
             var surface: android.view.Surface? = null
             override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
                 val sf = android.view.Surface(st).also { surface = it }
-                run { setVideoSurface(sf) }
+                this@TrailerHandle.run { setVideoSurface(sf) }
             }
             override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
             override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
                 val sf = surface
                 surface = null
-                run { if (sf != null) clearVideoSurface(sf); sf?.release(); st.release() }
+                this@TrailerHandle.run { if (sf != null) clearVideoSurface(sf); sf?.release(); st.release() }
                 return false // released on the trailer thread once the player has let go of it
             }
             override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
