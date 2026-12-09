@@ -2,5 +2,5 @@
 <!-- Shown the instant DebridReel opens, before the app has drawn anything. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@android:color/black" />
-    <item android:width="144dp" android:height="144dp" android:gravity="center" android:drawable="@drawable/splash_mark" />
+    <item android:width="350dp" android:height="80dp" android:gravity="center" android:drawable="@drawable/splash_full" />
 </layer-list>

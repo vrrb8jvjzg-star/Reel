@@ -67,6 +67,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.view.KeyEvent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.key
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -335,21 +339,22 @@ fun HomeScreen(app: AppState) {
             val rowIndex = i + 1
             when (kind) {
                 "cw" -> item("cw") {
-                    HomeRow("Continue Watching") {
-                        itemsIndexed(cw, key = { _, it -> "cw:" + it.title.key }) { ci, item ->
-                            ContinueTile(
-                                app, screen, item,
-                                focusRequester = if (ci == 0) rowEntry.getOrPut("cw") { FocusRequester() } else null,
-                                onFocus = { hero = Hero.Rotate; focusRow(rowIndex) },
-                            )
-                        }
-                    }
+                    ShelfRow(
+                        app, screen, "Continue Watching", cw.size, allWide = true, entry = rowEntry.getOrPut("cw") { FocusRequester() },
+                        onRowFocus = { hero = Hero.Rotate; focusRow(rowIndex) },
+                        onClick = { cw.getOrNull(it)?.let { item -> app.playContinue(item) } },
+                        onLongClick = { cw.getOrNull(it)?.let { item -> app.openDetails(item.title) } },
+                    ) { i, _, _, _ -> ContinueShelfCard(cw[i]) }
                 }
-                "tm" -> item("tm") {
-                    FeatureRow(app, screen, "Trending Movies", trendingMovies, ranked = true, entry = rowEntry.getOrPut("tm") { FocusRequester() }) { hero = Hero.Rotate; focusRow(rowIndex) }
-                }
-                "ts" -> item("ts") {
-                    FeatureRow(app, screen, "Trending TV Shows", trendingShows, ranked = true, entry = rowEntry.getOrPut("ts") { FocusRequester() }) { hero = Hero.Rotate; focusRow(rowIndex) }
+                "tm", "ts" -> item(kind) {
+                    val list = if (kind == "tm") trendingMovies else trendingShows
+                    ShelfRow(
+                        app, screen, if (kind == "tm") "Trending Movies" else "Trending TV Shows", list.size.coerceAtMost(20), allWide = false,
+                        entry = rowEntry.getOrPut(kind) { FocusRequester() },
+                        onRowFocus = { hero = Hero.Rotate; focusRow(rowIndex) },
+                        onClick = { list.getOrNull(it)?.let { t -> app.openDetails(t) } },
+                        info = { i -> list.getOrNull(i)?.let { TrendingInfo(it) } },
+                    ) { i, wide, sel, settled -> TrendingShelfCard(list[i], wide, sel, settled) }
                 }
             }
         }
@@ -922,6 +927,185 @@ private fun TitleArt(
                 t.name, color = Color.White, fontSize = fontSize, fontWeight = FontWeight.ExtraBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = fontSize * 1.1f,
             )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// DebridStream-style shelves. Every card keeps a fixed height; the selected card is always the wide one at the left
+// (already wide before you reach the row), and moving along just slides the row while the next poster opens out,
+// so nothing changes shape when you enter or leave a row.
+// ---------------------------------------------------------------------------------------------------------------
+
+private const val SHELF_H = 216f
+private const val SHELF_WIDE = 423f
+private const val SHELF_POSTER = 144f
+private const val SHELF_GAP = 6f
+
+/** Where each shelf was left, so returning from a details page lands on the same card. */
+private object ShelfMemory { val target = HashMap<String, Int>() }
+
+@Composable
+private fun ShelfRow(
+    app: AppState,
+    screen: String,
+    name: String,
+    count: Int,
+    allWide: Boolean,
+    entry: FocusRequester,
+    onRowFocus: () -> Unit,
+    onClick: (Int) -> Unit,
+    onLongClick: ((Int) -> Unit)? = null,
+    info: (@Composable (Int) -> Unit)? = null,
+    card: @Composable BoxScope.(i: Int, wideness: Float, selected: Boolean, settled: Boolean) -> Unit,
+) {
+    if (count == 0) return
+    val scope = rememberCoroutineScope()
+    var focusedRow by remember { mutableStateOf(false) }
+    var target by remember { mutableIntStateOf((ShelfMemory.target[name] ?: 0).coerceIn(0, count - 1)) }
+    val pos = remember { androidx.compose.animation.core.Animatable(target.toFloat()) }
+    LaunchedEffect(target) {
+        ShelfMemory.target[name] = target
+        pos.animateTo(target.toFloat(), tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    LaunchedEffect(Unit) { app.maybeRestore(screen, "shelf:$name", false, entry) }
+    val ring by animateFloatAsState(if (focusedRow) 1f else 0f, tween(160), label = "shelfRing")
+
+    fun xAt(i: Int, s: Int): Float = when {
+        allWide -> (i - s) * (SHELF_WIDE + SHELF_GAP)
+        i == s -> 0f
+        i > s -> SHELF_WIDE + SHELF_GAP + (i - s - 1) * (SHELF_POSTER + SHELF_GAP)
+        else -> -(s - i) * (SHELF_POSTER + SHELF_GAP)
+    }
+    fun wAt(i: Int, s: Int): Float = if (allWide || i == s) SHELF_WIDE else SHELF_POSTER
+
+    Column(
+        Modifier
+            .focusRequester(entry)
+            .onFocusChanged {
+                val was = focusedRow
+                focusedRow = it.hasFocus
+                if (it.hasFocus && !was) { app.rememberFocus(screen, "shelf:$name"); onRowFocus() }
+                // Leaving for another row glides this one back to its first card (cancelled if Home closes).
+                if (!it.hasFocus && was) scope.launch { delay(60); target = 0 }
+            }
+            .onPreviewKeyEvent { ev ->
+                val k = ev.nativeKeyEvent
+                when (k.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { if (k.action == KeyEvent.ACTION_DOWN && target < count - 1) target++; true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { if (k.action == KeyEvent.ACTION_DOWN && target > 0) target--; true }
+                    else -> false
+                }
+            }
+            .dpadClickable({ onClick(target) }, onLongClick?.let { l -> { l(target) } })
+    ) {
+        Text(name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp))
+        Box(Modifier.fillMaxWidth().height((SHELF_H + 10).dp).padding(start = 24.dp, top = 5.dp, bottom = 5.dp)) {
+            val p = pos.value
+            val s0 = kotlin.math.floor(p).toInt().coerceIn(0, count - 1)
+            val s1 = (s0 + 1).coerceAtMost(count - 1)
+            val f = (p - s0).coerceIn(0f, 1f)
+            val settled = p == target.toFloat()
+            val first = (s0 - 1).coerceAtLeast(0)
+            val last = (s0 + if (allWide) 3 else 8).coerceAtMost(count - 1)
+            for (i in first..last) {
+                key(i) {
+                    val x = xAt(i, s0) + (xAt(i, s1) - xAt(i, s0)) * f
+                    val w = wAt(i, s0) + (wAt(i, s1) - wAt(i, s0)) * f
+                    val wideness = if (allWide) 1f else ((w - SHELF_POSTER) / (SHELF_WIDE - SHELF_POSTER)).coerceIn(0f, 1f)
+                    val selected = i == target
+                    val shape = RoundedCornerShape(10.dp)
+                    Box(
+                        Modifier
+                            .offset(x = x.dp)
+                            .size(w.dp, SHELF_H.dp)
+                            .graphicsLayer { alpha = if (x < 0f) (1f + x / 70f).coerceIn(0f, 1f) else 1f }
+                            .drawBehind {
+                                val a = if (selected) ring else 0f
+                                if (a > 0f) {
+                                    val gap = 3.5.dp.toPx()
+                                    val r = 10.dp.toPx() + gap
+                                    drawRoundRect(
+                                        color = Color.White.copy(alpha = a),
+                                        topLeft = androidx.compose.ui.geometry.Offset(-gap, -gap),
+                                        size = androidx.compose.ui.geometry.Size(size.width + gap * 2, size.height + gap * 2),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                                        style = Stroke(2.dp.toPx()),
+                                    )
+                                }
+                            }
+                            .clip(shape)
+                            .background(Surface2)
+                    ) { card(i, wideness, selected, settled && focusedRow) }
+                }
+            }
+        }
+        // Details under the selected card, only on the row you're on.
+        if (info != null) {
+            Box(Modifier.height(if (focusedRow) 72.dp else 0.dp).padding(start = 24.dp, top = if (focusedRow) 6.dp else 0.dp).width(SHELF_WIDE.dp)) {
+                if (focusedRow) info(target)
+            }
+        }
+    }
+}
+
+/** A trending card: the poster, opening out into the backdrop, title logo and (once you settle) the trailer. */
+@Composable
+private fun BoxScope.TrendingShelfCard(t: Title, wideness: Float, selected: Boolean, settled: Boolean) {
+    AsyncImage(Tmdb.img(t.poster, "w500"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    if (wideness > 0.01f) {
+        var details by remember(t.key) { mutableStateOf(Tmdb.cachedDetails(t.tmdbId, t.type)) }
+        LaunchedEffect(t.key) { if (details == null) details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
+        var armed by remember(t.key) { mutableStateOf(false) }
+        LaunchedEffect(t.key, selected && settled) {
+            armed = false
+            if (selected && settled) { delay(800); armed = true }
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = wideness }) {
+            AsyncImage(Tmdb.img(t.backdrop ?: t.poster, "w1280"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (armed && Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 150)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
+            TitleArt(
+                t, details, Modifier.align(Alignment.BottomStart).padding(14.dp),
+                logoModifier = Modifier.width(200.dp).heightIn(max = 60.dp), fontSize = 24.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrendingInfo(t: Title) {
+    val d = remember(t.key) { Tmdb.cachedDetails(t.tmdbId, t.type) }
+    Column {
+        MetaLine(t, d, fontSize = 11.5.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(t.overview, color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Continue Watching card: always wide, a still with the title, episode flag and progress. */
+@Composable
+private fun BoxScope.ContinueShelfCard(item: com.reel.tv.data.ContinueItem) {
+    val ep = if (item.season != null) "S${item.season}:E${item.episode}" else null
+    AsyncImage(Tmdb.img(item.title.backdrop ?: item.title.poster, "w1280"), item.title.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
+    Row(
+        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 14.dp, end = 12.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(
+            item.title.name.uppercase(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 1.4.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 10.dp),
+        )
+        if (ep != null) Text(
+            ep, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 6.dp, vertical = 3.dp),
+        )
+    }
+    if (item.fraction > 0.01f) {
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(item.fraction).background(Accent))
         }
     }
 }

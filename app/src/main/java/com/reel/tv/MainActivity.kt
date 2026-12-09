@@ -230,35 +230,29 @@ private fun App() {
     }
 }
 
-/** DebridReel logo for a moment on launch, then fades into Home (the same logo the system shows the instant the app opens). */
+/**
+ * The logo and name for a moment on launch. It's the exact same picture, size and position as the window background
+ * the system shows the instant the app opens, so there's no jump between the two, then it fades quickly into Home.
+ */
 @Composable
 private fun StartupSplash() {
     var show by rememberSaveable { mutableStateOf(true) }
-    val scale = remember { androidx.compose.animation.core.Animatable(0.86f) }
     LaunchedEffect(Unit) {
         if (!show) return@LaunchedEffect
-        scale.animateTo(1f, androidx.compose.animation.core.tween(700))
-        kotlinx.coroutines.delay(450)
+        kotlinx.coroutines.delay(700)
         show = false
     }
     androidx.compose.animation.AnimatedVisibility(
         visible = show,
         enter = androidx.compose.animation.fadeIn(initialAlpha = 1f),
-        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(450)),
+        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180)),
     ) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value },
-            ) {
-                androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
-                    contentDescription = "DebridReel",
-                    modifier = Modifier.size(144.dp),
-                )
-                Spacer(Modifier.width(28.dp))
-                Text(androidx.compose.ui.text.buildAnnotatedString { append("Debrid"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B3B))); append("Reel"); pop() }, color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.ExtraBold)
-            }
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.splash_full),
+                contentDescription = "DebridReel",
+                modifier = Modifier.size(350.dp, 80.dp),
+            )
         }
     }
 }
