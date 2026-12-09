@@ -305,8 +305,6 @@ fun HomeScreen(app: AppState) {
         Modifier.fillMaxSize()
             // Everything disappears as it slides up under the top bar.
             .drawWithContent { clipRect(top = PAGE_TOP.dp.toPx()) { this@drawWithContent.drawContent() } }
-            // Leaving the page (up to the top bar) puts the hero back to the start of trending.
-            .onFocusChanged { if (!it.hasFocus) { hero = Hero.Rotate; slot = -1 } }
     ) {
         val n = rows.size
         fun slotY(j: Float): Float = if (j <= 0f) (j + 1f) * HERO_SLOT else HERO_SLOT + j * ROW_SLOT
@@ -400,7 +398,7 @@ fun HomeScreen(app: AppState) {
                             "cw" -> ShelfRow(
                                 app, screen, "Continue Watching", "s$j", cw.size, allWide = true, entry = slotFr(j), visible = onScreen,
                                 onUp = onUp, onDown = onDown,
-                                onRowFocus = { hero = Hero.Rotate },
+                                onRowFocus = { hero = Hero.Rotate; slot = j },
                                 onClick = { cw.getOrNull(it)?.let { item -> app.playContinue(item) } },
                                 onLongClick = { cw.getOrNull(it)?.let { item -> app.openDetails(item.title) } },
                             ) { i, _, _, _ -> ContinueShelfCard(cw[i]) }
@@ -409,7 +407,7 @@ fun HomeScreen(app: AppState) {
                                 ShelfRow(
                                     app, screen, if (kind == "tm") "Trending Movies" else "Trending TV Shows", "s$j", list.size.coerceAtMost(20), allWide = false,
                                     entry = slotFr(j), visible = onScreen, onUp = onUp, onDown = onDown,
-                                    onRowFocus = { hero = Hero.Rotate },
+                                    onRowFocus = { hero = Hero.Rotate; slot = j },
                                     onClick = { list.getOrNull(it)?.let { t -> app.openDetails(t) } },
                                     info = { i -> list.getOrNull(i)?.let { TrendingInfo(it) } },
                                 ) { i, wide, sel, settled -> TrendingShelfCard(list[i], wide, sel, settled) }
