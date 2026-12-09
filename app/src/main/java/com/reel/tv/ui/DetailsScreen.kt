@@ -423,14 +423,3 @@ private fun MovieAction(
     }
 }
 
-
-private val EpisodesIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
-    androidx.compose.ui.graphics.vector.ImageVector.Builder("episodes", 24.dp, 24.dp, 24f, 24f).apply {
-        addPath(
-            androidx.compose.ui.graphics.vector.PathParser().parsePathString(
-                "M4 6h16v2H4zM4 11h16v2H4zM4 16h10v2H4z"
-            ).toNodes(),
-            fill = androidx.compose.ui.graphics.SolidColor(Color.White),
-        )
-    }.build()
-}
