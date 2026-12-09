@@ -228,8 +228,9 @@ fun HomeScreen(app: AppState) {
         HomeMemory.slot = slot
         slotPos.animateTo(slot.toFloat(), tween(340, easing = androidx.compose.animation.core.FastOutSlowInEasing))
     }
-    val slotFocus = remember { mutableMapOf<Int, FocusRequester>() }
-    fun slotFr(j: Int) = slotFocus.getOrPut(j) { FocusRequester() }
+    // Selected card in each visible row (by slot). Rows that leave the screen are put back to their first card.
+    val targets = HomeMemory.targets
+    var pageFocused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val heroVisible by remember { derivedStateOf { slotPos.value < -0.5f } }
@@ -239,7 +240,7 @@ fun HomeScreen(app: AppState) {
         delay(120)
         if (app.takeFreshStart(screen)) runCatching { app.navFocus?.requestFocus() }
     }
-    var heroHasFocus by remember { mutableStateOf(false) }
+    val heroHasFocus = pageFocused && slot == -1
     // Live TV preview (option C): opened by pressing a tile once.
     var immersive by remember { mutableStateOf<Channel?>(null) }
     var immersiveOpen by remember { mutableStateOf(false) }
@@ -301,12 +302,73 @@ fun HomeScreen(app: AppState) {
         if (trendingShows.isNotEmpty()) add("ts")
     }
 
+    val n = rows.size
+    fun rowCount(j: Int): Int = when (rows.getOrNull(((j % maxOf(n, 1)) + maxOf(n, 1)) % maxOf(n, 1))) {
+        "cw" -> cw.size
+        "tm" -> trendingMovies.size.coerceAtMost(20)
+        "ts" -> trendingShows.size.coerceAtMost(20)
+        else -> 0
+    }
+    // Rows out of sight go back to their first card (never seen happening).
+    LaunchedEffect(slot) {
+        delay(400)
+        targets.keys.filter { it < slot - 1 || it > slot + 2 }.forEach { targets.remove(it) }
+        if (slot >= 0) targets.remove(slot - 1)
+    }
+    fun pressOk(long: Boolean) {
+        if (slot < 0) { if (!long) heroTitle?.let { app.openDetails(it) }; return }
+        val i = targets[slot] ?: 0
+        when (rows.getOrNull(slot % n)) {
+            "cw" -> cw.getOrNull(i)?.let { if (long) app.openDetails(it.title) else app.playContinue(it) }
+            "tm" -> trendingMovies.getOrNull(i)?.let { app.openDetails(it) }
+            "ts" -> trendingShows.getOrNull(i)?.let { app.openDetails(it) }
+        }
+    }
     Box(
         Modifier.fillMaxSize()
             // Everything disappears as it slides up under the top bar.
             .drawWithContent { clipRect(top = PAGE_TOP.dp.toPx()) { this@drawWithContent.drawContent() } }
+            // The whole page is one focus target that moves the hero/rows itself, so focus can never get lost
+            // between rows. Up from the hero goes to the top bar.
+            .focusRequester(heroFocus)
+            .onFocusChanged { pageFocused = it.isFocused; if (it.isFocused) app.rememberFocus(screen, "hero") }
+            .onPreviewKeyEvent { ev ->
+                val k = ev.nativeKeyEvent
+                val code = k.keyCode
+                if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN &&
+                    code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return@onPreviewKeyEvent false
+                if (k.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent true
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (k.repeatCount > 0) return@onPreviewKeyEvent true
+                        when {
+                            slot < 0 -> runCatching { app.navFocus?.requestFocus() }
+                            n == 0 || slot % n == 0 -> scope.launch {
+                                // Back to the top from the first row (from any lap of the loop) brings the hero back.
+                                if (slot != 0) { slotPos.snapTo(0f) }
+                                slot = -1
+                            }
+                            else -> slot -= 1
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> if (k.repeatCount == 0 && n > 0) { hero = Hero.Rotate; slot += 1 }
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        val step = if (code == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
+                        if (slot < 0) {
+                            if (rotation.size > 1) {
+                                hero = Hero.Rotate
+                                rotateIndex = ((rotateIndex + step) % rotation.size + rotation.size) % rotation.size
+                            }
+                        } else {
+                            val c = rowCount(slot)
+                            if (c > 0) targets[slot] = ((targets[slot] ?: 0) + step).coerceIn(0, c - 1)
+                        }
+                    }
+                }
+                true
+            }
+            .dpadClickable({ pressOk(false) }, { pressOk(true) })
     ) {
-        val n = rows.size
         fun slotY(j: Float): Float = if (j <= 0f) (j + 1f) * HERO_SLOT else HERO_SLOT + j * ROW_SLOT
         val p = slotPos.value
         val topY = slotY(p)
@@ -322,26 +384,6 @@ fun HomeScreen(app: AppState) {
             val shape = RoundedCornerShape(16.dp)
             Box(
                 Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(HERO_H.dp)
-                    .onFocusChanged { heroHasFocus = it.hasFocus }
-                    // ◀ ▶ on the focused hero flicks between the trending trailers.
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
-                            if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && rows.isNotEmpty()) {
-                                slot = 0
-                                scope.launch { focusWhenReady(slotFr(0)) }
-                            }
-                            return@onPreviewKeyEvent rows.isNotEmpty()
-                        }
-                        if (rotation.size < 2 || ev.nativeKeyEvent.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
-                        val step = when (ev.nativeKeyEvent.keyCode) {
-                            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1
-                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 1
-                            else -> return@onPreviewKeyEvent false
-                        }
-                        hero = Hero.Rotate
-                        rotateIndex = ((rotateIndex + step) % rotation.size + rotation.size) % rotation.size
-                        true
-                    }
                     .clip(shape).background(Surface2)
                     .border(0.5.dp, Color.White.copy(alpha = 0.08f), shape)
             ) {
@@ -356,11 +398,16 @@ fun HomeScreen(app: AppState) {
                 ) {
                     // Only shows once you move down onto the hero.
                     val a by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(200), label = "viewDetails")
-                    HeroButton(
-                        "View Details", icon = Icons.Default.Info, focusRequester = heroFocus,
-                        modifier = Modifier.graphicsLayer { alpha = a },
-                        onFocus = { app.rememberFocus(screen, "hero"); hero = Hero.Rotate; slot = -1 },
-                    ) { heroTitle?.let { app.openDetails(it) } }
+                    // Not focusable itself: the page owns focus and OK opens the title.
+                    Row(
+                        Modifier.graphicsLayer { alpha = a; scaleX = 1.06f; scaleY = 1.06f }
+                            .clip(RoundedCornerShape(50)).background(Color.White).height(28.dp).padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF111111), modifier = Modifier.size(12.dp))
+                        Text("View Details", color = Color(0xFF111111), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
                 }
                 if (rotation.size > 1) {
                     Row(
@@ -376,41 +423,19 @@ fun HomeScreen(app: AppState) {
             }
                     } else {
                         val kind = rows[j % n]
-                        val onUp: () -> Unit = {
-                            if (j % n == 0) {
-                                // Back to the top from the first row (from any loop) brings the hero back.
-                                scope.launch {
-                                    if (j != 0) slotPos.snapTo(0f)
-                                    slot = -1
-                                    withFrameNanos { }
-                                    runCatching { heroFocus.requestFocus() }
-                                }
-                            } else {
-                                slot = j - 1
-                                scope.launch { focusWhenReady(slotFr(j - 1)) }
-                            }
-                        }
-                        val onDown: () -> Unit = {
-                            slot = j + 1
-                            scope.launch { focusWhenReady(slotFr(j + 1)) }
-                        }
+                        val active = pageFocused && slot == j
+                        val target = (targets[j] ?: 0).coerceIn(0, maxOf(0, rowCount(j) - 1))
                         when (kind) {
-                            "cw" -> ShelfRow(
-                                app, screen, "Continue Watching", "s$j", cw.size, allWide = true, entry = slotFr(j), visible = onScreen,
-                                onUp = onUp, onDown = onDown,
-                                onRowFocus = { hero = Hero.Rotate; slot = j },
-                                onClick = { cw.getOrNull(it)?.let { item -> app.playContinue(item) } },
-                                onLongClick = { cw.getOrNull(it)?.let { item -> app.openDetails(item.title) } },
-                            ) { i, _, _, _ -> ContinueShelfCard(cw[i]) }
+                            "cw" -> ShelfRow("Continue Watching", cw.size, allWide = true, target = target, active = active, visible = onScreen) { i, _, _, _ ->
+                                ContinueShelfCard(cw[i])
+                            }
                             else -> {
                                 val list = if (kind == "tm") trendingMovies else trendingShows
                                 ShelfRow(
-                                    app, screen, if (kind == "tm") "Trending Movies" else "Trending TV Shows", "s$j", list.size.coerceAtMost(20), allWide = false,
-                                    entry = slotFr(j), visible = onScreen, onUp = onUp, onDown = onDown,
-                                    onRowFocus = { hero = Hero.Rotate; slot = j },
-                                    onClick = { list.getOrNull(it)?.let { t -> app.openDetails(t) } },
+                                    if (kind == "tm") "Trending Movies" else "Trending TV Shows", list.size.coerceAtMost(20), allWide = false,
+                                    target = target, active = active, visible = onScreen,
                                     info = { i -> list.getOrNull(i)?.let { TrendingInfo(it) } },
-                                ) { i, wide, sel, settled -> TrendingShelfCard(list[i], wide, sel, settled) }
+                                ) { i, wide, near, settled -> TrendingShelfCard(list[i], wide, near, settled) }
                             }
                         }
                     }
@@ -426,10 +451,13 @@ fun HomeScreen(app: AppState) {
 private const val PAGE_TOP = 50f
 private const val HERO_H = 430f
 private const val HERO_SLOT = 440f // hero + the 10dp gap that matches the one above it
-private const val ROW_SLOT = 350f
+private const val ROW_SLOT = 378f
 
 /** Where Home was (hero or which row), so coming back from a details page lands in the same place. */
-private object HomeMemory { var slot = -1 }
+private object HomeMemory {
+    var slot = -1
+    val targets = androidx.compose.runtime.mutableStateMapOf<Int, Int>()
+}
 
 /** Continue Watching: a still of the show with its title and episode on the picture (no trailer). */
 @Composable
@@ -1002,47 +1030,30 @@ private fun TitleArt(
 // so nothing changes shape when you enter or leave a row.
 // ---------------------------------------------------------------------------------------------------------------
 
-private const val SHELF_H = 216f
-private const val SHELF_WIDE = 423f
-private const val SHELF_POSTER = 144f
+private const val SHELF_H = 250f
+private const val SHELF_WIDE = 490f
+private const val SHELF_POSTER = 167f
 private const val SHELF_GAP = 6f
-
-/** Where each shelf was left, so returning from a details page lands on the same card. */
-private object ShelfMemory { val target = HashMap<String, Int>() }
 
 @Composable
 private fun ShelfRow(
-    app: AppState,
-    screen: String,
     name: String,
-    memKey: String,
     count: Int,
     allWide: Boolean,
-    entry: FocusRequester,
+    target: Int,
+    active: Boolean,
     visible: Boolean,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
-    onRowFocus: () -> Unit,
-    onClick: (Int) -> Unit,
-    onLongClick: ((Int) -> Unit)? = null,
     info: (@Composable (Int) -> Unit)? = null,
-    card: @Composable BoxScope.(i: Int, wideness: Float, selected: Boolean, settled: Boolean) -> Unit,
+    card: @Composable BoxScope.(i: Int, wideness: Float, near: Boolean, settled: Boolean) -> Unit,
 ) {
     if (count == 0) return
-    val scope = rememberCoroutineScope()
-    var focusedRow by remember { mutableStateOf(false) }
-    var target by remember { mutableIntStateOf((ShelfMemory.target[memKey] ?: 0).coerceIn(0, count - 1)) }
     val pos = remember { androidx.compose.animation.core.Animatable(target.toFloat()) }
     LaunchedEffect(target) {
-        ShelfMemory.target[memKey] = target
-        pos.animateTo(target.toFloat(), tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        if (visible) pos.animateTo(target.toFloat(), tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        else pos.snapTo(target.toFloat())
     }
-    // Once the row is out of sight it quietly goes back to its first card, so you never see it reset.
-    LaunchedEffect(visible) {
-        if (!visible && !focusedRow) { target = 0; pos.snapTo(0f); ShelfMemory.target.remove(memKey) }
-    }
-    LaunchedEffect(Unit) { app.maybeRestore(screen, "shelf:$memKey", false, entry) }
-    val ring by animateFloatAsState(if (focusedRow) 1f else 0f, tween(160), label = "shelfRing")
+    val ring by animateFloatAsState(if (active) 1f else 0f, tween(160), label = "shelfRing")
+    val focusedRow = active
 
     fun xAt(i: Int, s: Int): Float = when {
         allWide -> (i - s) * (SHELF_WIDE + SHELF_GAP)
@@ -1052,26 +1063,7 @@ private fun ShelfRow(
     }
     fun wAt(i: Int, s: Int): Float = if (allWide || i == s) SHELF_WIDE else SHELF_POSTER
 
-    Column(
-        Modifier
-            .focusRequester(entry)
-            .onFocusChanged {
-                val was = focusedRow
-                focusedRow = it.hasFocus
-                if (it.hasFocus && !was) { app.rememberFocus(screen, "shelf:$memKey"); onRowFocus() }
-            }
-            .onPreviewKeyEvent { ev ->
-                val k = ev.nativeKeyEvent
-                when (k.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { if (k.action == KeyEvent.ACTION_DOWN && target < count - 1) target++; true }
-                    KeyEvent.KEYCODE_DPAD_LEFT -> { if (k.action == KeyEvent.ACTION_DOWN && target > 0) target--; true }
-                    KeyEvent.KEYCODE_DPAD_UP -> { if (k.action == KeyEvent.ACTION_DOWN && k.repeatCount == 0) onUp(); true }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> { if (k.action == KeyEvent.ACTION_DOWN && k.repeatCount == 0) onDown(); true }
-                    else -> false
-                }
-            }
-            .dpadClickable({ onClick(target) }, onLongClick?.let { l -> { l(target) } })
-    ) {
+    Column {
         Text(name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp))
         Box(Modifier.fillMaxWidth().height((SHELF_H + 10).dp).padding(start = 24.dp, top = 5.dp, bottom = 5.dp)) {
             val p = pos.value
