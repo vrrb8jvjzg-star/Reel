@@ -228,6 +228,7 @@ fun HomeScreen(app: AppState) {
     val slotPos = remember { androidx.compose.animation.core.Animatable(HomeMemory.slot.toFloat()) }
     LaunchedEffect(slot) {
         HomeMemory.slot = slot
+        withFrameNanos { } // let the frame that rebuilds the page for the new row finish before the slide starts
         // Even ease in and out: no fast jump followed by a slow creep at the end.
         slotPos.animateTo(slot.toFloat(), tween(300, easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0f, 0.58f, 1f)))
     }
@@ -374,12 +375,12 @@ fun HomeScreen(app: AppState) {
                 .graphicsLayer { alpha = glowAlpha }
                 .drawBehind {
                     // A cheap "blur": stacked rounded rects, each a little bigger and fainter.
-                    val steps = 14
-                    val spread = 34.dp.toPx()
+                    val steps = 4
+                    val spread = 30.dp.toPx()
                     for (k in steps downTo 1) {
                         val g = spread * k / steps
                         drawRoundRect(
-                            color = glowColorAnim.copy(alpha = 0.075f),
+                            color = glowColorAnim.copy(alpha = 0.2f),
                             topLeft = androidx.compose.ui.geometry.Offset(-g, -g),
                             size = androidx.compose.ui.geometry.Size(size.width + g * 2, size.height + g * 2),
                             cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx() + g, 16.dp.toPx() + g),
