@@ -307,8 +307,8 @@ fun HeroBackground(
 @Composable
 fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
-    // Players are borrowed from a small pool and handed back, never released while browsing: releasing an
-    // ExoPlayer blocks the screen for a fraction of a second, which showed up as stutters when moving between cards.
+    // The trailer player lives on its own background thread. Every player call is posted there, so nothing it does
+    // (starting, stopping, swapping the picture surface) can ever freeze the screen while you scroll.
     val player = remember { TrailerPlayers.acquire(ctx) }
     var showing by remember { mutableStateOf(false) }
     var ratio by remember { mutableFloatStateOf(16f / 9f) }
@@ -321,7 +321,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     var measured by remember { mutableStateOf(false) }
     val visible = showing && measured
     LaunchedEffect(visible) { onShowing(visible) }
-    LaunchedEffect(visible) { player.volume = if (visible) 1f else 0f }
+    LaunchedEffect(visible) { player.run { volume = if (visible) 1f else 0f } }
     // Fades in gently, but out quickly when changing trailer, keeping the old one's zoom, so no bars show.
     val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 700 else 150), label = "trailerAlpha")
 
@@ -333,15 +333,15 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
                 if (v.height > 0 && v.width > 0) ratio = v.width * v.pixelWidthHeightRatio / v.height
             }
         }
-        player.addListener(l)
-        onDispose { player.removeListener(l); TrailerPlayers.recycle(player) }
+        player.run { addListener(l) }
+        onDispose { TrailerPlayers.recycle(player, l) }
     }
 
     // Stop when another screen/activity (e.g. the player) covers us.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_STOP) { player.stop(); showing = false }
+            if (e == Lifecycle.Event.ON_STOP) { player.run { stop() }; showing = false }
         }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
@@ -350,15 +350,16 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     LaunchedEffect(youtubeKey) {
         showing = false
         measured = false
-        player.stop()
-        player.clearMediaItems()
+        player.run { stop(); clearMediaItems() }
         if (youtubeKey == null) return@LaunchedEffect
         delay(delayMs)
         val streams = Trailers.resolve(youtubeKey) ?: return@LaunchedEffect
-        player.volume = 0f // sound comes up when the picture appears
-        player.setMediaSource(TrailerMedia.source(streams, withAudio = true))
-        player.prepare()
-        player.playWhenReady = true
+        player.run {
+            volume = 0f // sound comes up when the picture appears
+            setMediaSource(TrailerMedia.source(streams, withAudio = true))
+            prepare()
+            playWhenReady = true
+        }
     }
 
     // Measure letterbox bars before showing: two matching bright frames in a row, or give up after ~2.5s.
@@ -386,7 +387,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     // Fill the box like the artwork does (trim the edges), never stretch the picture.
     Box(Modifier.fillMaxSize().clipToBounds()) {
         AndroidView(
-            factory = { c -> TextureView(c).also { player.setVideoTextureView(it); texture = it } },
+            factory = { c -> TextureView(c).also { player.attach(it); texture = it } },
             modifier = Modifier.coverFill(ratio, barTop, barBottom).alpha(alpha),
         )
     }
@@ -615,13 +616,40 @@ fun TvTextField(
 }
 
 
-/** A few reusable trailer players (creating and releasing ExoPlayers is slow and blocks the screen). */
+/** A trailer player that is only ever touched on the trailer thread (calls are queued there in order). */
+class TrailerHandle internal constructor() {
+    internal lateinit var p: ExoPlayer
+    fun run(block: ExoPlayer.() -> Unit) { TrailerPlayers.handler.post { block(p) } }
+
+    /** Shows the picture on [view]; the surface is handed over and taken back on the trailer thread. */
+    fun attach(view: TextureView) {
+        view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            var surface: android.view.Surface? = null
+            override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                val sf = android.view.Surface(st).also { surface = it }
+                run { setVideoSurface(sf) }
+            }
+            override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                val sf = surface
+                surface = null
+                run { if (sf != null) clearVideoSurface(sf); sf?.release(); st.release() }
+                return false // released on the trailer thread once the player has let go of it
+            }
+            override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+        }
+    }
+}
+
+/** A few reusable trailer players on their own thread (creating, stopping and releasing them never blocks the screen). */
 object TrailerPlayers {
+    private val thread = android.os.HandlerThread("trailers").apply { start() }
+    val handler = android.os.Handler(thread.looper)
     private val free = ArrayDeque<ExoPlayer>()
 
     private fun build(ctx: android.content.Context): ExoPlayer =
         // Start as soon as half a second is buffered (ExoPlayer's default waits for 2.5s).
-        ExoPlayer.Builder(ctx.applicationContext).setLoadControl(
+        ExoPlayer.Builder(ctx.applicationContext).setLooper(thread.looper).setLoadControl(
             androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 30_000, 500, 1_500).build()
         ).build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
@@ -629,18 +657,26 @@ object TrailerPlayers {
             trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
         }
 
-    fun acquire(ctx: android.content.Context): ExoPlayer = free.removeFirstOrNull() ?: build(ctx)
-
-    fun recycle(p: ExoPlayer) {
-        p.stop()
-        p.clearMediaItems()
-        p.clearVideoSurface()
-        p.volume = 0f
-        if (free.size < 3) free.addLast(p) else p.release()
+    fun acquire(ctx: android.content.Context): TrailerHandle {
+        val h = TrailerHandle()
+        val app = ctx.applicationContext
+        handler.post { h.p = free.removeFirstOrNull() ?: build(app) }
+        return h
     }
 
-    /** Makes two players ready during start-up, so the first trailers don't pay for creating one. */
+    fun recycle(h: TrailerHandle, l: Player.Listener) {
+        h.run {
+            removeListener(l)
+            stop()
+            clearMediaItems()
+            volume = 0f
+            if (free.size < 3) free.addLast(this) else release()
+        }
+    }
+
+    /** Makes two players ready in the background during start-up. */
     fun warm(ctx: android.content.Context) {
-        while (free.size < 2) free.addLast(build(ctx))
+        val app = ctx.applicationContext
+        handler.post { while (free.size < 2) free.addLast(build(app)) }
     }
 }
