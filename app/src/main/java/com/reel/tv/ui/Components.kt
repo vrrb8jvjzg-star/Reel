@@ -326,7 +326,8 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     val visible = showing && measured
     LaunchedEffect(visible) { onShowing(visible) }
     LaunchedEffect(visible) { player.volume = if (visible) 1f else 0f }
-    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(700), label = "trailerAlpha")
+    // Fades in gently, but out quickly when changing trailer, keeping the old one's zoom, so no bars show.
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 700 else 150), label = "trailerAlpha")
 
     DisposableEffect(Unit) {
         val l = object : Player.Listener {
@@ -353,7 +354,6 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     LaunchedEffect(youtubeKey) {
         showing = false
         measured = false
-        barTop = 0f; barBottom = 0f
         player.stop()
         player.clearMediaItems()
         if (youtubeKey == null) return@LaunchedEffect
@@ -378,10 +378,12 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
             val prev = last
             if (prev != null && kotlin.math.abs(prev.first - bars.first) < 0.03f && kotlin.math.abs(prev.second - bars.second) < 0.03f) {
                 barTop = minOf(prev.first, bars.first); barBottom = minOf(prev.second, bars.second)
-                break
+                measured = true
+                return@LaunchedEffect
             }
             last = bars
         }
+        barTop = 0f; barBottom = 0f
         measured = true
     }
 

@@ -227,7 +227,8 @@ fun HomeScreen(app: AppState) {
     val slotPos = remember { androidx.compose.animation.core.Animatable(HomeMemory.slot.toFloat()) }
     LaunchedEffect(slot) {
         HomeMemory.slot = slot
-        slotPos.animateTo(slot.toFloat(), tween(360, easing = androidx.compose.animation.core.CubicBezierEasing(0.33f, 0f, 0.2f, 1f)))
+        // Even ease in and out: no fast jump followed by a slow creep at the end.
+        slotPos.animateTo(slot.toFloat(), tween(340, easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0f, 0.58f, 1f)))
     }
     // Selected card in each visible row (by slot). Rows that leave the screen are put back to their first card.
     val targets = HomeMemory.targets
@@ -1171,8 +1172,9 @@ private fun ShelfRow(
         }
         // Details under the selected card, only on the row you're on.
         if (info != null) {
-            Box(Modifier.height(72.dp).padding(start = 24.dp, top = 6.dp).width(SHELF_WIDE.dp)) {
-                if (focusedRow) info(target)
+            // Always built (just hidden when the row isn't selected), so selecting a row doesn't have to build it mid-slide.
+            Box(Modifier.height(72.dp).padding(start = 24.dp, top = 6.dp).width(SHELF_WIDE.dp).graphicsLayer { alpha = if (focusedRow) 1f else 0f }) {
+                info(target)
             }
         }
     }
