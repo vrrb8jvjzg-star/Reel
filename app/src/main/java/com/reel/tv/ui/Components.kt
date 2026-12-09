@@ -650,7 +650,7 @@ object TrailerPlayers {
     private fun build(ctx: android.content.Context): ExoPlayer =
         // Start as soon as half a second is buffered (ExoPlayer's default waits for 2.5s).
         ExoPlayer.Builder(ctx.applicationContext).setLooper(thread.looper).setLoadControl(
-            androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 30_000, 500, 1_500).build()
+            androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(3_000, 12_000, 500, 1_500).build()
         ).build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
             // Never show subtitles on trailers.
@@ -670,7 +670,7 @@ object TrailerPlayers {
             stop()
             clearMediaItems()
             volume = 0f
-            if (free.size < 3) free.addLast(this) else release()
+            if (free.size < 2) free.addLast(this) else release()
         }
     }
 
