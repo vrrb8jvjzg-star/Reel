@@ -46,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -350,7 +351,7 @@ private fun NavPill(
     LaunchedEffect(target, b) {
         if (b == null || target < 0) { shown = false; return@LaunchedEffect }
         if (!shown) { ax.snapTo(b.first); aw.snapTo(b.second); shown = true }
-        else { launch { ax.animateTo(b.first, anim) }; aw.animateTo(b.second, anim) }
+        else { kotlinx.coroutines.coroutineScope { launch { ax.animateTo(b.first, anim) }; aw.animateTo(b.second, anim) } }
     }
     val x = ax.value
     val w = aw.value
