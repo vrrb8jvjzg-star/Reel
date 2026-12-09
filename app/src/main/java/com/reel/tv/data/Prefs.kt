@@ -108,6 +108,10 @@ object Prefs {
         get() = bool("autoplay_next", true)
         set(v) = putBool("autoplay_next", v)
 
+    var perfOverlay: Boolean
+        get() = bool("perf_overlay", false)
+        set(v) = putBool("perf_overlay", v)
+
     var trailerAutoplay: Boolean
         get() = bool("trailer_autoplay", true)
         set(v) = putBool("trailer_autoplay", v)

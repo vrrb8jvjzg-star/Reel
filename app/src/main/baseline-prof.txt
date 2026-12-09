@@ -1,0 +1,8 @@
+# Ask Android to pre-compile DebridReel's own code and the UI toolkit, so scrolling is smooth from the
+# first launch instead of only after the app has "warmed up".
+HSPLcom/reel/tv/**->**(**)**
+Lcom/reel/tv/**;
+HSPLandroidx/compose/**->**(**)**
+Landroidx/compose/**;
+HSPLcoil/**->**(**)**
+Lcoil/**;

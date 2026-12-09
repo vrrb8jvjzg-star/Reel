@@ -226,6 +226,7 @@ fun SettingsScreen(app: AppState) {
         item { Header("Trailers") }
         item { Toggle("Autoplay trailers when browsing", Prefs.trailerAutoplay, v) { Prefs.trailerAutoplay = it } }
         item { Toggle("Trailer sound when browsing", Prefs.trailerSound, v) { Prefs.trailerSound = it } }
+        item { Toggle("Show smoothness meter (for troubleshooting)", Prefs.perfOverlay, v) { Prefs.perfOverlay = it } }
 
         item {
             Spacer(Modifier.height(16.dp))

@@ -234,6 +234,7 @@ private fun App() {
         }
         update?.let { UpdateDialog(it) }
         exitSel?.let { com.reel.tv.ui.ExitPrompt(it) }
+        if (Prefs.perfOverlay) PerfMeter(Modifier.align(Alignment.BottomEnd))
         CrashNotice()
         StartupSplash(app, top)
     }
@@ -441,4 +442,42 @@ private fun CrashNotice() {
             ) { Text("OK", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
         }
     }
+}
+
+
+/**
+ * Smoothness meter: frames per second, and the slowest frames in the last couple of seconds. At 60fps every frame
+ * should take about 17ms; anything over ~34ms is a visible stutter.
+ */
+@Composable
+private fun PerfMeter(modifier: Modifier) {
+    var text by remember { mutableStateOf("…") }
+    LaunchedEffect(Unit) {
+        var last = 0L
+        var windowStart = 0L
+        var frames = 0
+        var slow = 0
+        var worst = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { t ->
+                if (last != 0L) {
+                    val ms = (t - last) / 1_000_000
+                    frames++
+                    if (ms > 34) slow++
+                    if (ms > worst) worst = ms
+                }
+                last = t
+                if (windowStart == 0L) windowStart = t
+                if (t - windowStart >= 2_000_000_000L) {
+                    text = "${frames / 2} fps · ${slow} stutters · worst ${worst}ms"
+                    frames = 0; slow = 0; worst = 0; windowStart = t
+                }
+            }
+        }
+    }
+    Text(
+        text, color = Color.White, fontSize = 10.sp,
+        modifier = modifier.padding(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 8.dp, vertical = 4.dp),
+    )
 }
