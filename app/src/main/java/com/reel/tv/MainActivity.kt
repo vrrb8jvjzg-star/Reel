@@ -102,6 +102,7 @@ class ReelApp : Application() {
         DeviceCaps.init(this)
         LiveStore.init(this)
         Scrapers.init(this)
+        com.reel.tv.data.Trailers.warmUp()
     }
 }
 
@@ -265,9 +266,9 @@ private fun StartupSplash() {
 /** Pill navigation across the top: Home · Live TV · TV Shows · Movies · Watchlist, with Search and Settings. */
 @Composable
 private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier) {
-    // 42dp tall = the gap above the hero, so the bar sits exactly halfway between the screen top and the hero.
+    // 50dp tall = the gap above the hero, so the bar sits exactly halfway between the screen top and the hero.
     Box(
-        modifier.fillMaxWidth().height(42.dp).onFocusChanged { if (!it.hasFocus) app.browsingNav = false }
+        modifier.fillMaxWidth().height(50.dp).onFocusChanged { if (!it.hasFocus) app.browsingNav = false }
             .padding(horizontal = 40.dp),
     ) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {

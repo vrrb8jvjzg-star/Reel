@@ -50,6 +50,9 @@ object Trailers {
         }
     }
 
+    /** Starts the YouTube extractor in the background at launch, so the first hero trailer isn't waiting on it. */
+    fun warmUp() { Thread { runCatching { ensureInit() } }.start() }
+
     /** Best progressive video-only stream ≤1080p (plus audio), or a muxed fallback. */
     suspend fun resolve(youtubeKey: String): Streams? = withContext(Dispatchers.IO) {
         cache[youtubeKey]?.let { return@withContext it }

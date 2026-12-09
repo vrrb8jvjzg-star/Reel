@@ -276,12 +276,11 @@ fun HeroBackground(
 ) {
     Box(modifier.fillMaxSize()) {
         Crossfade(targetState = title?.backdrop, label = "backdrop") { path ->
-            AsyncImage(
-                model = Tmdb.img(path, "original"),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            // The smaller backdrop (usually already cached) shows straight away; the full-size one fades over it.
+            Box(Modifier.fillMaxSize()) {
+                AsyncImage(model = Tmdb.img(path, "w1280"), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                AsyncImage(model = Tmdb.img(path, "original"), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
         }
         var playing by remember { mutableStateOf(false) }
         if (Prefs.trailerAutoplay && playTrailer) {

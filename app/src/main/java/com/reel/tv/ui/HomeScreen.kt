@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.animation.core.animateDpAsState
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
@@ -113,20 +114,39 @@ fun HomeScreen(app: AppState) {
     val epgVersion by Epg.version.collectAsState()
     val clock = rememberClock(60_000)
 
-    var trendingMovies by remember { mutableStateOf<List<Title>>(emptyList()) }
-    var trendingShows by remember { mutableStateOf<List<Title>>(emptyList()) }
+    // Last session's trending lists show instantly on a cold start (then refresh quietly), so the hero
+    // doesn't wait for Trakt + TMDB before it can show anything.
+    val homeCache = LocalContext.current.getSharedPreferences("home_cache", android.content.Context.MODE_PRIVATE)
+    fun loadCached(k: String) = runCatching {
+        org.json.JSONArray(homeCache.getString(k, "[]")).let { a -> (0 until a.length()).map { Title.fromJson(a.getJSONObject(it)) } }
+    }.getOrDefault(emptyList())
+    var trendingMovies by remember { mutableStateOf(loadCached("tm")) }
+    var trendingShows by remember { mutableStateOf(loadCached("ts")) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    // Trakt trending when a Trakt app is set up, TMDB trending otherwise.
+    // Trakt trending when a Trakt app is set up, TMDB trending otherwise. Movies and shows load side by side.
     LaunchedEffect(prefsVersion, traktSynced) {
         if (!Prefs.hasCatalogue) return@LaunchedEffect
         error = null
-        trendingMovies = runCatching {
-            if (Trakt.hasApp) Trakt.trending(MediaType.MOVIE) else Tmdb.list("/trending/movie/week", MediaType.MOVIE)
-        }.getOrElse { e -> error = e.message; runCatching { Tmdb.list("/trending/movie/week", MediaType.MOVIE) }.getOrDefault(emptyList()) }
-        trendingShows = runCatching {
-            if (Trakt.hasApp) Trakt.trending(MediaType.TV) else Tmdb.list("/trending/tv/week", MediaType.TV)
-        }.getOrElse { runCatching { Tmdb.list("/trending/tv/week", MediaType.TV) }.getOrDefault(emptyList()) }
+        kotlinx.coroutines.coroutineScope {
+            val m = async {
+                runCatching {
+                    if (Trakt.hasApp) Trakt.trending(MediaType.MOVIE) else Tmdb.list("/trending/movie/week", MediaType.MOVIE)
+                }.getOrElse { e -> error = e.message; runCatching { Tmdb.list("/trending/movie/week", MediaType.MOVIE) }.getOrDefault(emptyList()) }
+            }
+            val sh = async {
+                runCatching {
+                    if (Trakt.hasApp) Trakt.trending(MediaType.TV) else Tmdb.list("/trending/tv/week", MediaType.TV)
+                }.getOrElse { runCatching { Tmdb.list("/trending/tv/week", MediaType.TV) }.getOrDefault(emptyList()) }
+            }
+            val (mv, tv) = m.await() to sh.await()
+            if (mv.isNotEmpty()) trendingMovies = mv
+            if (tv.isNotEmpty()) trendingShows = tv
+            homeCache.edit()
+                .putString("tm", org.json.JSONArray(trendingMovies.map { it.toJson() }).toString())
+                .putString("ts", org.json.JSONArray(trendingShows.map { it.toJson() }).toString())
+                .apply()
+        }
     }
 
     val recentChannels = remember(liveChannels, liveRecents, epgVersion) {
@@ -135,10 +155,22 @@ fun HomeScreen(app: AppState) {
     }
 
     // Movies and shows alternate in the rotating hero.
-    val rotation = remember(trendingMovies, trendingShows) {
+    // Set once per visit, so a quiet refresh of the lists never swaps the title that's on screen.
+    var rotation by remember { mutableStateOf<List<Title>>(emptyList()) }
+    LaunchedEffect(trendingMovies, trendingShows) {
+        if (rotation.isNotEmpty()) return@LaunchedEffect
         val m = trendingMovies.take(6)
         val s = trendingShows.take(6)
-        (0 until maxOf(m.size, s.size)).flatMap { i -> listOfNotNull(m.getOrNull(i), s.getOrNull(i)) }
+        rotation = (0 until maxOf(m.size, s.size)).flatMap { i -> listOfNotNull(m.getOrNull(i), s.getOrNull(i)) }
+    }
+    // Get the first couple of hero trailers ready (details + YouTube lookup) before they're needed.
+    LaunchedEffect(rotation) {
+        rotation.take(2).forEach { t ->
+            launch {
+                val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() ?: return@launch
+                d.trailerKeys.firstOrNull()?.let { com.reel.tv.data.Trailers.resolve(it) }
+            }
+        }
     }
 
     var hero by remember { mutableStateOf<Hero>(Hero.Rotate) }
@@ -239,13 +271,13 @@ fun HomeScreen(app: AppState) {
         state = listState,
         // Leaving the page (e.g. up to the top bar) puts the hero back to the start of trending.
         modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) { hero = Hero.Rotate; scope.launch { listState.animateScrollToItem(0) } } },
-        contentPadding = PaddingValues(top = 42.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(top = 50.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(36.dp),
     ) {
         item("hero") {
             val shape = RoundedCornerShape(16.dp)
             Box(
-                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(480.dp)
+                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(372.dp)
                     .onFocusChanged { heroHasFocus = it.hasFocus }
                     // ◀ ▶ on the focused hero flicks between the trending trailers.
                     .onPreviewKeyEvent { ev ->
@@ -263,7 +295,7 @@ fun HomeScreen(app: AppState) {
                     .border(0.5.dp, Color.White.copy(alpha = 0.08f), shape)
             ) {
                 HeroBackground(
-                    heroTitle, heroDetails, trailerDelayMs = 1500,
+                    heroTitle, heroDetails, trailerDelayMs = 600,
                     playTrailer = heroVisible,
                     onTrailerShowing = { trailerShowing = it },
                 )
