@@ -67,6 +67,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
 import android.view.KeyEvent
 import androidx.compose.ui.draw.drawBehind
@@ -216,13 +218,19 @@ fun HomeScreen(app: AppState) {
     }
 
     // One scrolling page, a screen at a time: hero alone, then Live TV, Continue Watching, Trending Movies, Trending TV Shows.
-    val listState = rememberLazyListState()
+    // Which slot is at the top: -1 = the hero, 0.. = rows. Rows loop going down (the index just keeps counting),
+    // and each slot slides up out of view under the top bar, like DebridStream.
+    var slot by remember { mutableIntStateOf(HomeMemory.slot) }
+    val slotPos = remember { androidx.compose.animation.core.Animatable(HomeMemory.slot.toFloat()) }
+    LaunchedEffect(slot) {
+        HomeMemory.slot = slot
+        slotPos.animateTo(slot.toFloat(), tween(340, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    val slotFocus = remember { mutableMapOf<Int, FocusRequester>() }
+    fun slotFr(j: Int) = slotFocus.getOrPut(j) { FocusRequester() }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val heroVisible by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-    fun focusRow(index: Int) {
-        scope.launch { listState.animateScrollToItem(index) }
-    }
+    val heroVisible by remember { derivedStateOf { slotPos.value < -0.5f } }
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = false)
     // Opening Reel starts on the top bar (Home tab): trailers play, View Details stays hidden.
     LaunchedEffect(Unit) {
@@ -246,20 +254,20 @@ fun HomeScreen(app: AppState) {
     // Warm the image cache so artwork and logos are ready before you reach them.
     LaunchedEffect(trendingMovies, trendingShows, cw) {
         val loader = coil.Coil.imageLoader(ctx)
-        val urls = (trendingMovies.take(10) + trendingShows.take(10)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
-            cw.map { Tmdb.img(it.title.backdrop, "w780") } + rotation.map { Tmdb.img(it.backdrop, "original") }
-        urls.filterNotNull().distinct().forEach { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+        val urls = (trendingMovies.take(20) + trendingShows.take(20)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
+            cw.map { Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280") } + rotation.map { Tmdb.img(it.backdrop, "original") }
+        urls.filterNotNull().distinct().forEach { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).size(coil.size.Size.ORIGINAL).build()) }
     }
     // Fetch details (and title-logo images) up front so a card or the hero shows its logo straight away,
     // instead of the plain title swapping to the logo a moment later.
     LaunchedEffect(trendingMovies, trendingShows) {
         val loader = coil.Coil.imageLoader(ctx)
-        val titles = (rotation + trendingMovies.take(12) + trendingShows.take(12)).distinctBy { it.key }
+        val titles = (rotation + trendingMovies.take(20) + trendingShows.take(20)).distinctBy { it.key }
         titles.chunked(4).forEach { batch ->
             batch.map { t ->
                 scope.launch {
                     val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() ?: return@launch
-                    d.logo?.let { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(it, "w780")).build()) }
+                    d.logo?.let { loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(it, "w780")).size(coil.size.Size.ORIGINAL).build()) }
                 }
             }.forEach { it.join() }
         }
@@ -271,28 +279,39 @@ fun HomeScreen(app: AppState) {
         if (trendingShows.isNotEmpty()) add("ts")
     }
 
-    Box(Modifier.fillMaxSize()) {
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoAutoScroll) {
-    LazyColumn(
-        state = listState,
-        // Leaving the page (e.g. up to the top bar) puts the hero back to the start of trending.
-        modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) { hero = Hero.Rotate; scope.launch { listState.animateScrollToItem(0) } } },
-        contentPadding = PaddingValues(top = 50.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(36.dp),
+    Box(
+        Modifier.fillMaxSize()
+            // Everything disappears as it slides up under the top bar.
+            .drawWithContent { clipRect(top = PAGE_TOP.dp.toPx()) { this@drawWithContent.drawContent() } }
+            // Leaving the page (up to the top bar) puts the hero back to the start of trending.
+            .onFocusChanged { if (!it.hasFocus) { hero = Hero.Rotate; slot = -1 } }
     ) {
-        item("hero") {
+        val n = rows.size
+        fun slotY(j: Float): Float = if (j <= 0f) (j + 1f) * HERO_SLOT else HERO_SLOT + j * ROW_SLOT
+        val p = slotPos.value
+        val topY = slotY(p)
+        val firstSlot = kotlin.math.floor(p).toInt() - 1
+        for (j in firstSlot..firstSlot + 3) {
+            if (j < -1 || (j >= 0 && n == 0)) continue
+            val y = PAGE_TOP + slotY(j.toFloat()) - topY
+            val h = if (j < 0) HERO_SLOT else ROW_SLOT
+            val onScreen = y + h > PAGE_TOP + 1 && y < 540f
+            key(j) {
+                Box(Modifier.offset(y = y.dp).fillMaxWidth().height(h.dp)) {
+                    if (j < 0) {
             val shape = RoundedCornerShape(16.dp)
             Box(
-                // The row gap is 36dp, but under the hero it should match the 10dp between the top bar and the hero,
-                // so the hero tells the list it's 26dp shorter than it draws.
-                Modifier.layout { m, c ->
-                    val p = m.measure(c)
-                    val pull = 26.dp.roundToPx()
-                    layout(p.width, (p.height - pull).coerceAtLeast(0)) { p.place(0, 0) }
-                }.padding(horizontal = 40.dp).fillMaxWidth().height(430.dp)
+                Modifier.padding(horizontal = 40.dp).fillMaxWidth().height(HERO_H.dp)
                     .onFocusChanged { heroHasFocus = it.hasFocus }
                     // ◀ ▶ on the focused hero flicks between the trending trailers.
                     .onPreviewKeyEvent { ev ->
+                        if (ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                            if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && rows.isNotEmpty()) {
+                                slot = 0
+                                scope.launch { withFrameNanos { }; runCatching { slotFr(0).requestFocus() } }
+                            }
+                            return@onPreviewKeyEvent rows.isNotEmpty()
+                        }
                         if (rotation.size < 2 || ev.nativeKeyEvent.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
                         val step = when (ev.nativeKeyEvent.keyCode) {
                             android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -320,7 +339,7 @@ fun HomeScreen(app: AppState) {
                     HeroButton(
                         "View Details", icon = Icons.Default.Info, focusRequester = heroFocus,
                         modifier = Modifier.graphicsLayer { alpha = a },
-                        onFocus = { app.rememberFocus(screen, "hero"); hero = Hero.Rotate; focusRow(0) },
+                        onFocus = { app.rememberFocus(screen, "hero"); hero = Hero.Rotate; slot = -1 },
                     ) { heroTitle?.let { app.openDetails(it) } }
                 }
                 if (rotation.size > 1) {
@@ -335,37 +354,62 @@ fun HomeScreen(app: AppState) {
                     }
                 }
             }
-        }
-        rows.forEachIndexed { i, kind ->
-            val rowIndex = i + 1
-            when (kind) {
-                "cw" -> item("cw") {
-                    ShelfRow(
-                        app, screen, "Continue Watching", cw.size, allWide = true, entry = rowEntry.getOrPut("cw") { FocusRequester() },
-                        onRowFocus = { hero = Hero.Rotate; focusRow(rowIndex) },
-                        onClick = { cw.getOrNull(it)?.let { item -> app.playContinue(item) } },
-                        onLongClick = { cw.getOrNull(it)?.let { item -> app.openDetails(item.title) } },
-                    ) { i, _, _, _ -> ContinueShelfCard(cw[i]) }
-                }
-                "tm", "ts" -> item(kind) {
-                    val list = if (kind == "tm") trendingMovies else trendingShows
-                    ShelfRow(
-                        app, screen, if (kind == "tm") "Trending Movies" else "Trending TV Shows", list.size.coerceAtMost(20), allWide = false,
-                        entry = rowEntry.getOrPut(kind) { FocusRequester() },
-                        onRowFocus = { hero = Hero.Rotate; focusRow(rowIndex) },
-                        onClick = { list.getOrNull(it)?.let { t -> app.openDetails(t) } },
-                        info = { i -> list.getOrNull(i)?.let { TrendingInfo(it) } },
-                    ) { i, wide, sel, settled -> TrendingShelfCard(list[i], wide, sel, settled) }
+                    } else {
+                        val kind = rows[j % n]
+                        val onUp: () -> Unit = {
+                            if (j % n == 0) {
+                                // Back to the top from the first row (from any loop) brings the hero back.
+                                scope.launch {
+                                    if (j != 0) slotPos.snapTo(0f)
+                                    slot = -1
+                                    withFrameNanos { }
+                                    runCatching { heroFocus.requestFocus() }
+                                }
+                            } else {
+                                slot = j - 1
+                                scope.launch { withFrameNanos { }; runCatching { slotFr(j - 1).requestFocus() } }
+                            }
+                        }
+                        val onDown: () -> Unit = {
+                            slot = j + 1
+                            scope.launch { withFrameNanos { }; runCatching { slotFr(j + 1).requestFocus() } }
+                        }
+                        when (kind) {
+                            "cw" -> ShelfRow(
+                                app, screen, "Continue Watching", "s$j", cw.size, allWide = true, entry = slotFr(j), visible = onScreen,
+                                onUp = onUp, onDown = onDown,
+                                onRowFocus = { hero = Hero.Rotate },
+                                onClick = { cw.getOrNull(it)?.let { item -> app.playContinue(item) } },
+                                onLongClick = { cw.getOrNull(it)?.let { item -> app.openDetails(item.title) } },
+                            ) { i, _, _, _ -> ContinueShelfCard(cw[i]) }
+                            else -> {
+                                val list = if (kind == "tm") trendingMovies else trendingShows
+                                ShelfRow(
+                                    app, screen, if (kind == "tm") "Trending Movies" else "Trending TV Shows", "s$j", list.size.coerceAtMost(20), allWide = false,
+                                    entry = slotFr(j), visible = onScreen, onUp = onUp, onDown = onDown,
+                                    onRowFocus = { hero = Hero.Rotate },
+                                    onClick = { list.getOrNull(it)?.let { t -> app.openDetails(t) } },
+                                    info = { i -> list.getOrNull(i)?.let { TrendingInfo(it) } },
+                                ) { i, wide, sel, settled -> TrendingShelfCard(list[i], wide, sel, settled) }
+                            }
+                        }
+                    }
                 }
             }
         }
-        if (error != null && trendingMovies.isEmpty()) item("err") {
-            Text("Couldn't load trending: $error", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.padding(start = 40.dp))
+        if (error != null && trendingMovies.isEmpty()) {
+            Text("Couldn't load trending: $error", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomStart).padding(start = 40.dp, bottom = 12.dp))
         }
     }
-    }
-    }
 }
+
+private const val PAGE_TOP = 50f
+private const val HERO_H = 430f
+private const val HERO_SLOT = 440f // hero + the 10dp gap that matches the one above it
+private const val ROW_SLOT = 350f
+
+/** Where Home was (hero or which row), so coming back from a details page lands in the same place. */
+private object HomeMemory { var slot = -1 }
 
 /** Continue Watching: a still of the show with its title and episode on the picture (no trailer). */
 @Composable
@@ -918,7 +962,7 @@ private fun TitleArt(
             logo != null -> {
                 val a by animateFloatAsState(if (logoReady) 1f else 0f, tween(180), label = "logo")
                 AsyncImage(
-                    model = Tmdb.img(logo, "w780"), contentDescription = t.name,
+                    model = fullImage(Tmdb.img(logo, "w780")), contentDescription = t.name,
                     modifier = logoModifier.graphicsLayer { alpha = a },
                     alignment = Alignment.BottomStart, contentScale = ContentScale.Fit,
                     onSuccess = { logoReady = true }, onError = { logoFailed = true },
@@ -951,9 +995,13 @@ private fun ShelfRow(
     app: AppState,
     screen: String,
     name: String,
+    memKey: String,
     count: Int,
     allWide: Boolean,
     entry: FocusRequester,
+    visible: Boolean,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
     onRowFocus: () -> Unit,
     onClick: (Int) -> Unit,
     onLongClick: ((Int) -> Unit)? = null,
@@ -963,13 +1011,17 @@ private fun ShelfRow(
     if (count == 0) return
     val scope = rememberCoroutineScope()
     var focusedRow by remember { mutableStateOf(false) }
-    var target by remember { mutableIntStateOf((ShelfMemory.target[name] ?: 0).coerceIn(0, count - 1)) }
+    var target by remember { mutableIntStateOf((ShelfMemory.target[memKey] ?: 0).coerceIn(0, count - 1)) }
     val pos = remember { androidx.compose.animation.core.Animatable(target.toFloat()) }
     LaunchedEffect(target) {
-        ShelfMemory.target[name] = target
+        ShelfMemory.target[memKey] = target
         pos.animateTo(target.toFloat(), tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
     }
-    LaunchedEffect(Unit) { app.maybeRestore(screen, "shelf:$name", false, entry) }
+    // Once the row is out of sight it quietly goes back to its first card, so you never see it reset.
+    LaunchedEffect(visible) {
+        if (!visible && !focusedRow) { target = 0; pos.snapTo(0f); ShelfMemory.target.remove(memKey) }
+    }
+    LaunchedEffect(Unit) { app.maybeRestore(screen, "shelf:$memKey", false, entry) }
     val ring by animateFloatAsState(if (focusedRow) 1f else 0f, tween(160), label = "shelfRing")
 
     fun xAt(i: Int, s: Int): Float = when {
@@ -986,15 +1038,15 @@ private fun ShelfRow(
             .onFocusChanged {
                 val was = focusedRow
                 focusedRow = it.hasFocus
-                if (it.hasFocus && !was) { app.rememberFocus(screen, "shelf:$name"); onRowFocus() }
-                // Leaving for another row glides this one back to its first card (cancelled if Home closes).
-                if (!it.hasFocus && was) scope.launch { delay(60); target = 0 }
+                if (it.hasFocus && !was) { app.rememberFocus(screen, "shelf:$memKey"); onRowFocus() }
             }
             .onPreviewKeyEvent { ev ->
                 val k = ev.nativeKeyEvent
                 when (k.keyCode) {
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { if (k.action == KeyEvent.ACTION_DOWN && target < count - 1) target++; true }
                     KeyEvent.KEYCODE_DPAD_LEFT -> { if (k.action == KeyEvent.ACTION_DOWN && target > 0) target--; true }
+                    KeyEvent.KEYCODE_DPAD_UP -> { if (k.action == KeyEvent.ACTION_DOWN && k.repeatCount == 0) onUp(); true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { if (k.action == KeyEvent.ACTION_DOWN && k.repeatCount == 0) onDown(); true }
                     else -> false
                 }
             }
@@ -1037,13 +1089,13 @@ private fun ShelfRow(
                             }
                             .clip(shape)
                             .background(Surface2)
-                    ) { card(i, wideness, selected, settled && focusedRow) }
+                    ) { card(i, wideness, selected || kotlin.math.abs(i - target) <= 1, settled && focusedRow && selected) }
                 }
             }
         }
         // Details under the selected card, only on the row you're on.
         if (info != null) {
-            Box(Modifier.height(if (focusedRow) 72.dp else 0.dp).padding(start = 24.dp, top = if (focusedRow) 6.dp else 0.dp).width(SHELF_WIDE.dp)) {
+            Box(Modifier.height(72.dp).padding(start = 24.dp, top = 6.dp).width(SHELF_WIDE.dp)) {
                 if (focusedRow) info(target)
             }
         }
@@ -1052,9 +1104,12 @@ private fun ShelfRow(
 
 /** A trending card: the poster, opening out into the backdrop, title logo and (once you settle) the trailer. */
 @Composable
-private fun BoxScope.TrendingShelfCard(t: Title, wideness: Float, selected: Boolean, settled: Boolean) {
-    AsyncImage(Tmdb.img(t.poster, "w500"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-    if (wideness > 0.01f) {
+private fun BoxScope.TrendingShelfCard(t: Title, wideness: Float, near: Boolean, settled: Boolean) {
+    val selected = settled
+    AsyncImage(fullImage(Tmdb.img(t.poster, "w500")), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    // The wide picture (backdrop + logo) is built, invisibly, for the cards either side as well, so it's already
+    // loaded when the card opens out: no fade-in or swap once you land on it.
+    if (wideness > 0.01f || near) {
         var details by remember(t.key) { mutableStateOf(Tmdb.cachedDetails(t.tmdbId, t.type)) }
         LaunchedEffect(t.key) { if (details == null) details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
         var armed by remember(t.key) { mutableStateOf(false) }
@@ -1063,7 +1118,7 @@ private fun BoxScope.TrendingShelfCard(t: Title, wideness: Float, selected: Bool
             if (selected && settled) { delay(800); armed = true }
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = wideness }) {
-            AsyncImage(Tmdb.img(t.backdrop ?: t.poster, "w1280"), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(fullImage(Tmdb.img(t.backdrop ?: t.poster, "w1280")), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (armed && Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 150)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
             TitleArt(
@@ -1088,7 +1143,7 @@ private fun TrendingInfo(t: Title) {
 @Composable
 private fun BoxScope.ContinueShelfCard(item: com.reel.tv.data.ContinueItem) {
     val ep = if (item.season != null) "S${item.season}:E${item.episode}" else null
-    AsyncImage(Tmdb.img(item.title.backdrop ?: item.title.poster, "w1280"), item.title.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    AsyncImage(fullImage(Tmdb.img(item.title.backdrop ?: item.title.poster, "w1280")), item.title.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
     Row(
         Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 14.dp, end = 12.dp, bottom = 14.dp),
@@ -1110,3 +1165,9 @@ private fun BoxScope.ContinueShelfCard(item: com.reel.tv.data.ContinueItem) {
         }
     }
 }
+
+
+/** Image request at the file's own size, matching the preloads, so the cached picture is reused at any card width. */
+@Composable
+private fun fullImage(url: String?): coil.request.ImageRequest =
+    coil.request.ImageRequest.Builder(LocalContext.current).data(url).size(coil.size.Size.ORIGINAL).crossfade(false).build()
