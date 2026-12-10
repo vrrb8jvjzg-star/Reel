@@ -1110,6 +1110,7 @@ private class RingView(ctx: Context) : View(ctx) {
 /** One tile: a poster, opening out to the wide picture with logo (and trailer) when selected. */
 @SuppressLint("ViewConstructor")
 private class CardView(ctx: Context, private val t: Title, private val cwItem: ContinueItem?, private val scope: CoroutineScope) : FrameLayout(ctx) {
+    override fun hasOverlappingRendering() = false
     private val poster = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private var wide: FrameLayout? = null
     private var art: TitleArtView? = null
@@ -1144,7 +1145,8 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
 
     fun setNear(near: Boolean) {
         if (!near || wide != null) return
-        val w = FrameLayout(context)
+        // Fading the wide picture in doesn't need an off-screen copy of it each frame (that's costly on this TV).
+        val w = object : FrameLayout(context) { override fun hasOverlappingRendering() = false }
         val bd = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         bd.load(Tmdb.img(t.backdrop ?: t.poster, "w1280")) { size(WIDE_SIZE); crossfade(false) }
         w.addView(bd, LayoutParams(-1, -1))
