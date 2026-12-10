@@ -87,6 +87,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.text.font.FontWeight
 import com.reel.tv.ui.dpadClickable
@@ -517,6 +518,7 @@ private fun CrashNotice() {
 @Composable
 private fun PerfMeter(modifier: Modifier) {
     var text by remember { mutableStateOf("…") }
+    DisposableEffect(Unit) { com.reel.tv.Perf.startWatchdog(); onDispose { com.reel.tv.Perf.stopWatchdog() } }
     LaunchedEffect(Unit) {
         var last = 0L
         var windowStart = 0L
@@ -549,7 +551,8 @@ private fun PerfMeter(modifier: Modifier) {
                     val gcBlock = android.os.Debug.getRuntimeStat("art.gc.blocking-gc-time")?.toLongOrNull() ?: 0L
                     val gcText = " · gc ${gcCount - lastGc}" + if (gcBlock > lastGcBlock) " (${gcBlock - lastGcBlock}ms frozen)" else ""
                     lastGc = gcCount; lastGcBlock = gcBlock
-                    text = "${frames / 2} fps · ${slow} stutters · worst ${worst}ms$blame · mem ${heap}+${native}MB$gcText"
+                    val stall = com.reel.tv.Perf.lastStall
+                    text = (if (stall.isNotBlank()) "$stall\n" else "") + "${frames / 2} fps · ${slow} stutters · worst ${worst}ms$blame · mem ${heap}+${native}MB$gcText"
                     frames = 0; slow = 0; worst = 0; blame = ""; windowStart = t
                 }
             }
