@@ -87,7 +87,9 @@ private val linkLanguages = listOf("en" to "English", "any" to "Any Language", "
 @Composable
 fun SettingsScreen(app: AppState) {
     val v by Prefs.version.collectAsState()
-    var page by rememberSaveable { mutableStateOf(SPage.MAIN) }
+    // Settings always opens at the top of the main list: nothing here is kept between visits.
+    var page by remember { mutableStateOf(SPage.MAIN) }
+    val listState = remember(page) { androidx.compose.foundation.lazy.LazyListState() }
     val first = remember(page) { FocusRequester() }
     val mainRows = remember { SPage.values().associateWith { FocusRequester() } }
     var cameFrom by remember { mutableStateOf<SPage?>(null) }
@@ -119,6 +121,7 @@ fun SettingsScreen(app: AppState) {
         }
         LazyColumn(
             Modifier.weight(0.66f).fillMaxHeight().padding(end = 40.dp),
+            state = listState,
             contentPadding = PaddingValues(top = 60.dp, bottom = 80.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
@@ -127,7 +130,7 @@ fun SettingsScreen(app: AppState) {
                     item { Header("Account") }
                     item {
                         SettingRow(
-                            "Trakt", if (Prefs.traktLinked) "Connected as ${Prefs.traktUser.ifBlank { "you" }}" else "Not connected",
+                            "Trakt", if (Prefs.traktLinked) "Connected As ${Prefs.traktUser.ifBlank { "You" }}" else "Not Connected",
                             icon = Icons.Default.Person, modifier = Modifier.focusRequester(first).focusRequester(mainRows.getValue(SPage.TRAKT)),
                         ) { open(SPage.TRAKT) }
                     }
