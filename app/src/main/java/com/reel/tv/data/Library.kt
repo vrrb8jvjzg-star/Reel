@@ -59,6 +59,17 @@ object Library {
     /** "tv:123:1:4" -> [positionMs, durationMs] */
     private val progress = HashMap<String, LongArray>()
 
+    /**
+     * Shows you're up to date with, waiting for the next episode to come out (season/episode = the last one
+     * watched). When it airs, the show comes back into Continue Watching.
+     */
+    private val waiting = ArrayList<ContinueItem>()
+
+    private fun wait(t: Title, s: Int, e: Int) {
+        waiting.removeAll { it.title.key == t.key }
+        waiting += ContinueItem(t, s, e, null, 0, 0, System.currentTimeMillis(), upNext = true)
+    }
+
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("reel_library", Context.MODE_PRIVATE)
         watchlist.value = runCatching {
@@ -67,6 +78,9 @@ object Library {
         continueWatching.value = runCatching {
             JSONArray(sp.getString("continue", "[]")).objects().map { ContinueItem.fromJson(it) }
         }.getOrDefault(emptyList())
+        waiting.addAll(runCatching {
+            JSONArray(sp.getString("waiting", "[]")).objects().map { ContinueItem.fromJson(it) }
+        }.getOrDefault(emptyList()))
         runCatching {
             val o = JSONObject(sp.getString("progress", "{}") ?: "{}")
             o.keys().forEach { k ->
@@ -83,6 +97,7 @@ object Library {
             .putString("watchlist", JSONArray(watchlist.value.map { it.toJson() }).toString())
             .putString("continue", JSONArray(continueWatching.value.map { it.toJson() }).toString())
             .putString("progress", p.toString())
+            .putString("waiting", JSONArray(waiting.map { it.toJson() }).toString())
             .apply()
     }
 
@@ -173,8 +188,9 @@ object Library {
                 ContinueItem(t, s, e, episodeName, positionMs, durationMs, now, upNext = false)
             !finished -> continueFor(t) // barely started: keep whatever was there
             next != null -> ContinueItem(t, next.first, next.second, next.third, 0, 0, now, upNext = true)
-            else -> null // movie finished or show complete
+            else -> { if (s != null && e != null) wait(t, s, e); null } // movie finished, or up to date with the show
         }
+        if (!finished || next != null) waiting.removeAll { it.title.key == t.key }
         continueWatching.value = (listOfNotNull(item) + others).sortedByDescending { it.updated }.take(40)
         persist()
     }
@@ -185,8 +201,24 @@ object Library {
             c.upNext && c.season != null && c.episode != null &&
                 runCatching { !Tmdb.aired(c.title.tmdbId, c.season, c.episode) }.getOrDefault(false)
         }.map { it.title.key }.toSet()
-        if (bad.isEmpty()) return
-        continueWatching.value = continueWatching.value.filterNot { it.title.key in bad }
+        if (bad.isNotEmpty()) {
+            continueWatching.value.filter { it.title.key in bad }.forEach { c -> wait(c.title, c.season!!, c.episode!! - 1) }
+            continueWatching.value = continueWatching.value.filterNot { it.title.key in bad }
+            persist()
+        }
+        checkWaiting()
+    }
+
+    /** Puts shows back into Continue Watching (at the front) once their next episode has come out. */
+    private suspend fun checkWaiting() {
+        val ready = waiting.toList().mapNotNull { w ->
+            val n = runCatching { Tmdb.nextEpisode(w.title.tmdbId, w.season!!, w.episode!!) }.getOrNull() ?: return@mapNotNull null
+            ContinueItem(w.title, n.season, n.number, n.name, 0, 0, System.currentTimeMillis(), upNext = true)
+        }
+        if (ready.isEmpty()) return
+        val keys = ready.map { it.title.key }.toSet()
+        waiting.removeAll { it.title.key in keys }
+        continueWatching.value = (ready + continueWatching.value.filterNot { it.title.key in keys }).take(40)
         persist()
     }
 
@@ -196,6 +228,7 @@ object Library {
         progress.keys.removeAll { it == t.key || it.startsWith(t.key + ":") }
         traktResume.keys.removeAll { it == t.key || it.startsWith(t.key + ":") }
         traktWatched.value = traktWatched.value - t.key
+        waiting.removeAll { it.title.key == t.key }
         persist()
         Trakt.removePlayback(t)
         Trakt.removeHistory(t)

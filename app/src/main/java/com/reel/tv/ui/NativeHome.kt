@@ -156,6 +156,24 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
         scope.launch { delay(2_500); app.homeReady = true }
     }
 
+    /*
+     * Any text or card change inside Home used to ask the whole Compose screen to re-measure (that's the
+     * "LayoutModifierNodeCoordinator" freeze). Home is always full-screen and fixed in size, so it now re-lays
+     * itself out at the start of the next frame and Compose never hears about it.
+     */
+    private var selfLayoutPosted = false
+    override fun requestLayout() {
+        if (!isLaidOut || width == 0 || height == 0 || isInLayout) { super.requestLayout(); return }
+        if (selfLayoutPosted) return
+        selfLayoutPosted = true
+        postOnAnimation {
+            selfLayoutPosted = false
+            forceLayout()
+            measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            layout(left, top, right, bottom)
+        }
+    }
+
     fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>) {
         val cwChanged = c.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" } != cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }
         movies = m; shows = s; cw = c
