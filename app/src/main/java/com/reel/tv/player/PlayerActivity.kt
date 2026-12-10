@@ -159,6 +159,7 @@ class PlayerActivity : ComponentActivity() {
     private var generation = 0
     private var segments: List<Segment> = emptyList()
     private var nextEp: Episode? = null
+    private var pausedInfo: PausedInfo? = null
     private var upNextDismissed = false
     private var upNextShownAt = 0L
     private var messageJob: Job? = null
@@ -549,6 +550,25 @@ class PlayerActivity : ComponentActivity() {
                 if (gen == generation) nextEp = n
             }
         }
+        // What shows when you pause for a moment: the title's logo, rating, genres, age rating and the episode's plot.
+        pausedInfo = null
+        lifecycleScope.launch {
+            val d = runCatching { Tmdb.details(r.title.tmdbId, r.title.type) }.getOrNull()
+            val ep = if (r.season != null && r.episode != null)
+                runCatching { Tmdb.season(r.title.tmdbId, r.season) }.getOrNull()?.firstOrNull { it.number == r.episode } else null
+            if (gen != generation) return@launch
+            pausedInfo = PausedInfo(
+                logo = d?.logo?.let { Tmdb.img(it, "w500") },
+                name = r.title.name,
+                rating = (r.title.rating * 10).toInt().takeIf { it > 0 },
+                genres = d?.genres.orEmpty().take(2),
+                cert = d?.certification,
+                code = if (r.isEpisode) "S${r.season}:E${r.episode}" else r.title.year,
+                episodeName = if (r.isEpisode) (ep?.name ?: r.episodeName) else null,
+                overview = (if (r.isEpisode) ep?.overview else null)?.ifBlank { null } ?: r.title.overview,
+            )
+            refreshHud()
+        }
     }
 
     private fun tick() {
@@ -787,7 +807,19 @@ class PlayerActivity : ComponentActivity() {
         hud.value = hud.value.copy(
             title = r.title.name,
             subtitle = if (r.isEpisode) "S${r.season}:E${r.episode}" + (r.episodeName?.let { " - $it" } ?: "") else r.title.year,
-            badges = listOfNotNull(res, hdr, src?.sizeText?.ifBlank { null }, bitrate),
+            badges = emptyList(),
+            tags = buildList {
+                res?.let { add(HudTag("res", it)) }
+                when (hdr) {
+                    null -> {}
+                    "DOLBY VISION" -> add(HudTag("dolby", "Dolby", "VISION"))
+                    else -> add(HudTag("hdr", hdr))
+                }
+                audioTag()?.let { add(it) }
+                src?.sizeText?.ifBlank { null }?.let { add(HudTag("size", it)) }
+                bitrate?.let { add(HudTag("plain", it)) }
+            },
+            info = pausedInfo,
             provider = provider,
             playing = player.isPlaying,
             position = player.currentPosition,
@@ -795,7 +827,7 @@ class PlayerActivity : ComponentActivity() {
             buffered = player.bufferedPosition,
             clock = System.currentTimeMillis(),
             showTimeLeft = Prefs.showTimeLeft,
-            nextLabel = if (r.isEpisode && n != null) "Next episode" else null,
+            nextLabel = null, // no permanent Next Episode button
             buttons = hudButtons(),
         )
     }
@@ -937,6 +969,22 @@ class PlayerActivity : ComponentActivity() {
         )
     }
 
+    /** The audio format as a tag like DebridStream's: "Dolby" with DIGITAL+ / ATMOS / TRUEHD under it, or DTS. */
+    private fun audioTag(): HudTag? {
+        val f = player.audioFormat ?: return null
+        val m = f.sampleMimeType ?: return null
+        return when {
+            m == MimeTypes.AUDIO_E_AC3_JOC || f.codecs?.contains("ec+3") == true -> HudTag("dolby", "Dolby", "ATMOS")
+            m == MimeTypes.AUDIO_E_AC3 -> HudTag("dolby", "Dolby", "DIGITAL+")
+            m == MimeTypes.AUDIO_AC3 -> HudTag("dolby", "Dolby", "DIGITAL")
+            m == MimeTypes.AUDIO_TRUEHD -> HudTag("dolby", "Dolby", if (req?.sources?.getOrNull(sourceIndex)?.tags?.any { it.contains("Atmos", true) } == true) "ATMOS" else "TRUEHD")
+            m == MimeTypes.AUDIO_DTS_X -> HudTag("hdr", "DTS:X")
+            m == MimeTypes.AUDIO_DTS_HD -> HudTag("hdr", "DTS-HD")
+            m == MimeTypes.AUDIO_DTS -> HudTag("hdr", "DTS")
+            else -> null
+        }
+    }
+
     private fun codecName(f: androidx.media3.common.Format): String {
         val m = f.sampleMimeType ?: ""
         val base = when {
@@ -1062,11 +1110,11 @@ class PlayerActivity : ComponentActivity() {
                 PanelItem(
                     "${ep.number}. ${ep.name}",
                     sub = listOfNotNull(
-                        ep.runtime?.let { "${it}m" },
-                        ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")) }.getOrDefault(d) },
+                        ep.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
+                        ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, yyyy", Locale.UK)) }.getOrDefault(d) },
                         if (current) "Now Playing" else null,
                     ).joinToString(" · "),
-                    image = Tmdb.img(ep.still, "w780"),
+                    image = Tmdb.img(ep.still, "w300"),
                     checked = current,
                     action = { if (!current) switchEpisode(ep.season, ep.number, ep.name) else hud.value = hud.value.copy(panel = null) },
                 )

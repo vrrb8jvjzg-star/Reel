@@ -90,6 +90,7 @@ private fun TextView.style(sp: Float, color: Int, bold: Boolean = false, lines: 
     setTextColor(color)
     typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
     includeFontPadding = false
+    fontFeatureSettings = "pnum" // so "S1:E1" doesn't read as "S1 :E1"
     maxLines = lines
     ellipsize = TextUtils.TruncateAt.END
 }

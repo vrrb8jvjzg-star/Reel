@@ -239,7 +239,8 @@ fun TvButton(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (icon != null) Icon(icon, contentDescription = text.ifEmpty { null }, tint = if (focused) fg else iconTint ?: fg, modifier = Modifier.size(20.dp))
-        if (text.isNotEmpty()) Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (text.isNotEmpty()) Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "pnum"))
     }
 }
 
