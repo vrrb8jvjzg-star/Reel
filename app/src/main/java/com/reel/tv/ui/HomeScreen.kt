@@ -246,16 +246,13 @@ fun HomeScreen(app: AppState) {
     LaunchedEffect(Unit) {
         if (!app.takeFreshStart(screen) || HomeMemory.started) return@LaunchedEffect
         HomeMemory.started = true
-        // Keep the Home tab selected through start-up (the system can hand focus to the page as the window opens),
-        // until the splash has gone and you can see it.
+        // Start with the hero selected (Home shows grey on the top bar); Up or Back goes to the bar.
+        // Re-asserted through start-up, since the system can hand focus elsewhere as the window opens.
         var tries = 0
-        while (tries < 40 && (!app.homeReady || tries < 4)) {
+        while (tries < 40 && !(app.homeReady && pageFocused && tries > 3)) {
             delay(100); tries++
-            if (!pageFocused && app.navFocus != null && tries > 1 && app.homeReady) break
-            runCatching { app.navFocus?.requestFocus() }
+            if (!pageFocused) runCatching { heroFocus.requestFocus() }
         }
-        delay(150)
-        if (pageFocused && slot == -1) runCatching { app.navFocus?.requestFocus() }
     }
     val heroHasFocus = pageFocused && slot == -1
     // Live TV preview (option C): opened by pressing a tile once.

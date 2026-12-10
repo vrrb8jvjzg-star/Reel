@@ -14,6 +14,7 @@ object Addons {
 
     private fun id(imdb: String, s: Int?, e: Int?) = if (s != null && e != null) "$imdb:$s:$e" else imdb
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     suspend fun streams(type: MediaType, imdb: String, s: Int?, e: Int?): List<Source> = coroutineScope {
         // Each line is either a Stremio addon or a DebridStream-style scraper list (a .json file of addon endpoints).
         val builtIn = Scrapers.active.map { it.name to Scrapers.endpoint(it, type.stremio, id(imdb, s, e)) }
@@ -21,15 +22,25 @@ object Addons {
             if (isScraperList(line)) runCatching { scraperEndpoints(line, imdb, s, e) }.getOrDefault(emptyList())
             else listOf(addonHost(line) to "$line/stream/${type.stremio}/${id(imdb, s, e)}.json")
         }
-        endpoints.map { (name, url) ->
+        val jobs = endpoints.map { (name, url) ->
             async {
                 runCatching { fetch(url, name) }
                     .onSuccess { Scrapers.report(name, it.size, null) }
                     .onFailure { Scrapers.report(name, 0, it.message ?: "failed") }
                     .getOrDefault(emptyList())
             }
-        }.awaitAll().flatten()
-            .distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
+        }
+        // Don't wait for the slowest link finder: after 1.8s use what's in (if there's a decent amount),
+        // otherwise give the rest up to 5s more. Late finders are dropped.
+        fun done() = jobs.filter { it.isCompleted }.flatMap { runCatching { it.getCompleted() }.getOrDefault(emptyList()) }
+        if (kotlinx.coroutines.withTimeoutOrNull(1_800) { jobs.awaitAll() } == null && done().size < 8) {
+            kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                while (done().size < 8 && jobs.any { !it.isCompleted }) kotlinx.coroutines.delay(100)
+            }
+        }
+        val got = done()
+        jobs.forEach { if (!it.isCompleted) it.cancel() }
+        got.distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
     }
 
     private fun addonHost(base: String) = runCatching { URI(base).host ?: base }.getOrDefault(base)

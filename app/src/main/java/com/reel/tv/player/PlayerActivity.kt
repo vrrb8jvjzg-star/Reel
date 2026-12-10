@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -130,6 +131,7 @@ class PlayerActivity : ComponentActivity() {
         val skip: Segment? = null,
         val upNext: UpNext? = null,
         val message: String? = null,
+        val buffering: Boolean = false,
     )
 
     private lateinit var player: ExoPlayer
@@ -170,7 +172,7 @@ class PlayerActivity : ComponentActivity() {
         playerView = PlayerView(this).apply {
             player = this@PlayerActivity.player
             useController = false // our own DebridStream-style controls (PlayerHud)
-            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER) // our single white spinner covers loading
             keepScreenOn = true
         }
         applySubtitleStyle()
@@ -237,7 +239,8 @@ class PlayerActivity : ComponentActivity() {
         )
         // Remuxes run at 40-100 Mbps: buffer generously so Wi-Fi hiccups don't stall.
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
+            // Start once 1s is buffered (was 2.5s); keep filling well ahead after that.
+            .setBufferDurationsMs(30_000, 120_000, 1_000, 2_500)
             .setTargetBufferBytes(160 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -258,6 +261,8 @@ class PlayerActivity : ComponentActivity() {
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
+            val b = state == Player.STATE_BUFFERING
+            if (overlay.value.buffering != b) overlay.value = overlay.value.copy(buffering = b)
             if (state == Player.STATE_READY) {
                 setStatus(null)
                 val r = req
@@ -1113,26 +1118,9 @@ class PlayerActivity : ComponentActivity() {
 @Composable
 private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
     Box(Modifier.fillMaxSize()) {
-        s.status?.let { text ->
-            Column(
-                Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.7f))
-                    .padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CircularProgressIndicator(color = Accent)
-                Spacer(Modifier.height(14.dp))
-                text.lines().forEachIndexed { i, line ->
-                    Text(
-                        line,
-                        color = if (i == 0) TextPrimary else TextSecondary,
-                        fontSize = if (i == 0) 18.sp else 14.sp,
-                        fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal,
-                    )
-                }
-            }
+        // Loading: one plain white spinner, nothing else.
+        if (s.status != null || s.buffering) {
+            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.align(Alignment.Center).size(52.dp))
         }
         s.skip?.let { seg ->
             Row(
