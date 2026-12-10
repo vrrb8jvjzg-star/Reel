@@ -353,12 +353,14 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     LaunchedEffect(visible) { onShowing(visible) }
     LaunchedEffect(visible) { player.run { volume = if (visible) 1f else 0f } }
     // Fades in gently, but out quickly when changing trailer, keeping the old one's zoom, so no bars show.
-    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 700 else 150), label = "trailerAlpha")
+    // A trailer that plays to its end fades back to the picture slowly; switching trailer is quick.
+    var ended by remember { mutableStateOf(false) }
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 700 else if (ended) 900 else 150), label = "trailerAlpha")
 
     DisposableEffect(Unit) {
         val l = object : Player.Listener {
             override fun onRenderedFirstFrame() { showing = true; com.reel.tv.Perf.mark("trailer shown") }
-            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) showing = false }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) { ended = true; showing = false } }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed++ }
             override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
                 if (v.height > 0 && v.width > 0) ratio = v.width * v.pixelWidthHeightRatio / v.height
@@ -378,7 +380,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         onDispose { lifecycle.removeObserver(obs) }
     }
 
-    LaunchedEffect(youtubeKey) { failed = 0 }
+    LaunchedEffect(youtubeKey) { failed = 0; ended = false }
     // A trailer link that stops working (YouTube links expire) is looked up afresh, up to twice.
     LaunchedEffect(youtubeKey, failed.coerceAtMost(3)) {
         if (failed > 2) return@LaunchedEffect

@@ -479,6 +479,8 @@ private fun PerfMeter(modifier: Modifier) {
         var slow = 0
         var worst = 0L
         var blame = ""
+        var lastGc = android.os.Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull() ?: 0L
+        var lastGcBlock = android.os.Debug.getRuntimeStat("art.gc.blocking-gc-time")?.toLongOrNull() ?: 0L
         while (true) {
             androidx.compose.runtime.withFrameNanos { t ->
                 if (last != 0L) {
@@ -497,7 +499,12 @@ private fun PerfMeter(modifier: Modifier) {
                     val rt = Runtime.getRuntime()
                     val heap = (rt.totalMemory() - rt.freeMemory()) / 1_048_576
                     val native = android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576
-                    text = "${frames / 2} fps · ${slow} stutters · worst ${worst}ms$blame · mem ${heap}+${native}MB"
+                    // Memory clean-ups in the last 2s, and how long they froze the app (blocking).
+                    val gcCount = android.os.Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull() ?: 0L
+                    val gcBlock = android.os.Debug.getRuntimeStat("art.gc.blocking-gc-time")?.toLongOrNull() ?: 0L
+                    val gcText = " · gc ${gcCount - lastGc}" + if (gcBlock > lastGcBlock) " (${gcBlock - lastGcBlock}ms frozen)" else ""
+                    lastGc = gcCount; lastGcBlock = gcBlock
+                    text = "${frames / 2} fps · ${slow} stutters · worst ${worst}ms$blame · mem ${heap}+${native}MB$gcText"
                     frames = 0; slow = 0; worst = 0; blame = ""; windowStart = t
                 }
             }

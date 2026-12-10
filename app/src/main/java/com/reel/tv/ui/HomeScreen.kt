@@ -483,8 +483,9 @@ fun HomeScreen(app: AppState) {
             ) {
                 HeroBackground(
                     heroTitle, heroDetails, trailerDelayMs = 600,
-                    // Only while the hero itself is selected: moving up to the top bar stops it.
-                    playTrailer = heroVisible && pageFocused,
+                    // Keeps playing (and the hero stays on this title) while you're up on the top bar; it only
+                    // stops when you move down into the rows or leave Home.
+                    playTrailer = heroVisible,
                     onTrailerShowing = { trailerShowing = it },
                 )
                 HeroCopy(
@@ -1229,7 +1230,8 @@ private fun ShelfRow(
                 return (xAt(i, s0) + (xAt(i, s1) - xAt(i, s0)) * f) to (wAt(i, s0) + (wAt(i, s1) - wAt(i, s0)) * f)
             }
             val first = (base - 1).coerceAtLeast(0)
-            val last = (base + if (allWide) 3 else 8).coerceAtMost(count - 1)
+            // Only the cards that can be on screen (about three posters past the wide one), so building a row is quick.
+            val last = (base + if (allWide) 3 else 4).coerceAtMost(count - 1)
             for (i in first..last) {
                 key(i) {
                     val wideness: () -> Float = {

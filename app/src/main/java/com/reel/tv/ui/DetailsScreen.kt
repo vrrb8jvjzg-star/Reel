@@ -420,7 +420,12 @@ private fun TitlePage(
             }
         }
         if (showInfo) BackHandler { showInfo = false }
-        LaunchedEffect(showInfo) { if (!showInfo) { delay(60); runCatching { descFocus.requestFocus() } } }
+        // Back from the panel lands on the description again (not when the page first opens: that starts on Play).
+        var wasOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(showInfo) {
+            if (showInfo) wasOpen = true
+            else if (wasOpen) { delay(60); runCatching { descFocus.requestFocus() } }
+        }
     }
 }
 
@@ -484,8 +489,6 @@ private fun InfoBlock(modifier: Modifier = Modifier, content: @Composable () -> 
     var focused by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable()
-            .clip(RoundedCornerShape(10.dp))
-            .border(1.dp, if (focused) Color(0x55FFFFFF) else Color.Transparent, RoundedCornerShape(10.dp))
             .padding(8.dp),
     ) { content() }
 }

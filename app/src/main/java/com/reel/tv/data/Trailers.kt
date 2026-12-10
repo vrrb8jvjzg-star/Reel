@@ -79,7 +79,7 @@ object Trailers {
             ensureInit()
             val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$youtubeKey")
             val videos = info.videoOnlyStreams.filter {
-                it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && it.height in 1..720
+                it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && it.height in 1..1080
             }
             val video = videos.filter { it.format == MediaFormat.MPEG_4 }.maxByOrNull { it.height }
                 ?: videos.maxByOrNull { it.height }
@@ -94,10 +94,8 @@ object Trailers {
                 .ifEmpty { audios.filter { isOriginal(it) } }
                 .ifEmpty { audios }
             val audio = pool.filter { it.format == MediaFormat.M4A }.ifEmpty { pool }.maxByOrNull { it.averageBitrate }
-            // 720p at most: trailers play in a box while you browse, and decoding 1080p on this TV at the same time
-            // as the page moves was costing smoothness.
             val muxed = info.videoStreams
-                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && it.height <= 720 }
+                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
                 .maxByOrNull { it.height }
             when {
                 video != null -> Streams(video.content, audio?.content)
