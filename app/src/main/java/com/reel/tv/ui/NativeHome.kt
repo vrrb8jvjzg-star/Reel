@@ -453,7 +453,12 @@ private class WashView(ctx: Context) : View(ctx) {
     private var shown = true
     private var colorAnim: ValueAnimator? = null
 
-    fun setColor(c: Int) {
+    fun setColor(raw: Int) {
+        // Darker colours are toned down (shown at lower strength over the app background) so they don't look too bold.
+        val r = ((raw shr 16) and 255) / 255f; val g = ((raw shr 8) and 255) / 255f; val b = (raw and 255) / 255f
+        val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+        val strength = (0.55f + 0.45f * (lum / 0.45f)).coerceIn(0.55f, 1f)
+        val c = mix(Bg.toArgb(), raw, strength)
         colorAnim?.cancel()
         colorAnim = ValueAnimator.ofArgb(color, c).apply {
             duration = 600
