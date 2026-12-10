@@ -245,7 +245,7 @@ class LivePlayerActivity : ComponentActivity() {
                 return
             }
             val ch = if (catchupUrl == null) list.getOrNull(index) else null
-            if (ch == null) { flash("Can't play this (${error.errorCodeName})"); return }
+            if (ch == null) { flash("Can't Play This (${error.errorCodeName})"); return }
             val parsingError = error.errorCode in 3001..3004
             if (parsingError && !hls) {
                 // Some providers serve HLS from URLs with no .m3u8 extension.
@@ -261,7 +261,7 @@ class LivePlayerActivity : ComponentActivity() {
                     if (list.getOrNull(index)?.key == ch.key) load(ch)
                 }
             } else {
-                flash("${ch.name} isn't working right now (${error.errorCodeName})")
+                flash("${ch.name} Isn't Working Right Now (${error.errorCodeName})")
             }
         }
     }
@@ -341,7 +341,7 @@ class LivePlayerActivity : ComponentActivity() {
 
     private fun previousChannel() {
         val prev = list.indexOfFirst { it.key == previousKey }
-        if (prev >= 0) tune(prev, immediate = true) else flash("No previous channel yet")
+        if (prev >= 0) tune(prev, immediate = true) else flash("No Previous Channel Yet")
     }
 
     private fun openList() {
@@ -361,7 +361,7 @@ class LivePlayerActivity : ComponentActivity() {
             "fav" -> list.getOrNull(index)?.let {
                 LiveStore.toggleFavourite(it)
                 ui.value = ui.value.copy(favourites = LiveStore.favourites.value)
-                flash(if (it.key in LiveStore.favourites.value) "Added to favourites" else "Removed from favourites")
+                flash(if (it.key in LiveStore.favourites.value) "Added To Favourites" else "Removed From Favourites")
                 hideBannerLater()
             }
         }
@@ -446,7 +446,7 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                         ProgressLine(now.progress(u.clock), Modifier.padding(vertical = 6.dp).width(420.dp))
                         if (now.desc.isNotBlank()) Text(now.desc, color = TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     } else {
-                        Text("No guide information", color = TextSecondary, fontSize = 14.sp)
+                        Text("No Guide Information", color = TextSecondary, fontSize = 14.sp)
                     }
                     if (u.catchupTitle == null) {
                         next?.let { Text("Next  ${timeOf(it.start)}  ${it.title}", color = TextSecondary, fontSize = 12.sp, maxLines = 1) }
@@ -489,7 +489,7 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                     .padding(vertical = 24.dp, horizontal = 16.dp),
             ) {
                 Text("Channels", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("OK watch  ·  ☰ favourite  ·  ◀ close", color = TextSecondary, fontSize = 11.sp)
+                Text("OK Watch  ·  ☰ Favourite  ·  ◀ Close", color = TextSecondary, fontSize = 11.sp)
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(state = state) {
                     itemsIndexed(list, key = { _, c -> c.key }) { i, c ->

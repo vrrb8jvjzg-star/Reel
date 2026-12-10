@@ -551,7 +551,7 @@ fun HomeScreen(app: AppState) {
         }
         }
         if (error != null && trendingMovies.isEmpty()) {
-            Text("Couldn't load trending: $error", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomStart).padding(start = 40.dp, bottom = 12.dp))
+            Text("Couldn't Load Trending: $error", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomStart).padding(start = 40.dp, bottom = 12.dp))
         }
     }
 }
@@ -862,14 +862,14 @@ private fun HeroLive(ch: Channel, clock: Long, epgVersion: Int, playing: Boolean
                     ProgressLine(now.progress(clock), Modifier.width(170.dp))
                     Spacer(Modifier.width(8.dp))
                     val left = ((now.stop - clock) / 60_000).coerceAtLeast(0)
-                    Text(if (left >= 60) "${left / 60}h ${left % 60}m left" else "${left}m left", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (left >= 60) "${left / 60}h ${left % 60}m Left" else "${left}m Left", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (now.desc.isNotBlank()) {
                     Spacer(Modifier.height(7.dp))
                     Text(now.desc, color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             } else {
-                Text("No guide information", color = TextSecondary, fontSize = 10.sp)
+                Text("No Guide Information", color = TextSecondary, fontSize = 10.sp)
             }
             next?.let {
                 Spacer(Modifier.height(6.dp))
@@ -971,14 +971,14 @@ private fun LiveImmersive(
                         ProgressLine(now.progress(clock), Modifier.width(170.dp))
                         Spacer(Modifier.width(8.dp))
                         val leftMin = ((now.stop - clock) / 60_000).coerceAtLeast(0)
-                        Text(if (leftMin >= 60) "${leftMin / 60}h ${leftMin % 60}m left" else "${leftMin}m left", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (leftMin >= 60) "${leftMin / 60}h ${leftMin % 60}m Left" else "${leftMin}m Left", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     }
                     if (now.desc.isNotBlank()) {
                         Spacer(Modifier.height(7.dp))
                         Text(now.desc, color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
-                    Text("No guide information", color = TextSecondary, fontSize = 10.sp)
+                    Text("No Guide Information", color = TextSecondary, fontSize = 10.sp)
                 }
                 next?.let {
                     Spacer(Modifier.height(6.dp))
@@ -1001,7 +1001,7 @@ private fun LiveImmersive(
                     .graphicsLayer { alpha = t; translationY = (1f - t) * 60.dp.toPx() }
                     .padding(start = 18.dp, end = 18.dp, bottom = 16.dp)
             ) {
-                Text("Live TV · Recently watched", color = TextPrimary.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 9.dp, bottom = 6.dp))
+                Text("Live TV · Recently Watched", color = TextPrimary.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 9.dp, bottom = 6.dp))
                 Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(12.dp)).padding(vertical = 2.dp)) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1116,19 +1116,19 @@ fun AgeBadge(cert: String, fontSize: androidx.compose.ui.unit.TextUnit) {
 private fun SetupPrompt(app: AppState) {
     val url = remember { ConfigServer.url() }
     Column(Modifier.fillMaxSize().padding(start = 120.dp, top = 80.dp, end = 80.dp)) {
-        Text("Welcome to Reel", color = TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        Text("Welcome To Reel", color = TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
-        Text("To get started, add:", color = TextSecondary, fontSize = 16.sp)
+        Text("To Get Started, Add:", color = TextSecondary, fontSize = 16.sp)
         Spacer(Modifier.height(12.dp))
         Text("1.  A free TMDB API key (posters, trailers, episodes, cast)", color = TextPrimary, fontSize = 16.sp)
-        Text("2.  Your debrid service: Premiumize, Real-Debrid or TorBox", color = TextPrimary, fontSize = 16.sp)
+        Text("2.  Your Debrid Service: Premiumize, Real-Debrid Or TorBox", color = TextPrimary, fontSize = 16.sp)
         Text("3.  Optional: Trakt, and your IPTV provider for Live TV", color = TextPrimary, fontSize = 16.sp)
-        Text("Link finders (Torrentio, MediaFusion, Meteor, StremThru) are built in.", color = TextSecondary, fontSize = 14.sp)
+        Text("Link Finders (Torrentio, MediaFusion, Meteor, StremThru) Are Built In.", color = TextSecondary, fontSize = 14.sp)
         Spacer(Modifier.height(24.dp))
         if (url != null) {
-            Text("Easiest: on your phone, open", color = TextSecondary, fontSize = 15.sp)
+            Text("Easiest: On Your Phone, Open", color = TextSecondary, fontSize = 15.sp)
             Text(url, color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("(phone must be on the same Wi-Fi)", color = TextSecondary, fontSize = 13.sp)
+            Text("(Phone Must Be On The Same Wi-Fi)", color = TextSecondary, fontSize = 13.sp)
             Spacer(Modifier.height(24.dp))
         }
         val fr = remember { FocusRequester() }

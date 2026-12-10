@@ -484,7 +484,7 @@ private fun CrashNotice() {
         Column(
             Modifier.width(720.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(Color(0xFF1C1C22)).padding(22.dp)
         ) {
-            Text("DebridReel closed unexpectedly last time", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("DebridReel Closed Unexpectedly Last Time", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text("Take a photo of this and send it to Claude.", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
             Spacer(Modifier.height(10.dp))

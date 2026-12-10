@@ -160,7 +160,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
                 throw c
             } catch (ex: Exception) {
                 loading = null
-                showToast(ex.message ?: "Something went wrong")
+                showToast(ex.message ?: "Something Went Wrong")
             }
         }
     }
@@ -178,7 +178,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     }
 
     fun playCatchup(ch: Channel, p: Programme) {
-        val url = LiveStore.catchupUrl(ch, p) ?: return showToast("Catch-up isn't available for this channel")
+        val url = LiveStore.catchupUrl(ch, p) ?: return showToast("Catch-up Isn't Available For This Channel")
         ctx.startActivity(
             Intent(ctx, LivePlayerActivity::class.java)
                 .putExtra(LivePlayerActivity.EXTRA_CHANNEL, ch.key)

@@ -228,7 +228,7 @@ fun LiveScreen(app: AppState) {
                     ProgressLine(now.progress(clock), Modifier.padding(vertical = 6.dp))
                     if (now.desc.isNotBlank()) Text(now.desc, color = TextSecondary, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 } else {
-                    Text(if (epgStatus != null) epgStatus!! else "No guide information", color = TextSecondary, fontSize = 13.sp)
+                    Text(if (epgStatus != null) epgStatus!! else "No Guide Information", color = TextSecondary, fontSize = 13.sp)
                 }
                 next?.let {
                     Spacer(Modifier.height(8.dp))
@@ -435,7 +435,7 @@ private fun LiveSetupPrompt(app: AppState) {
         Text("Add your IPTV provider: an Xtream Codes login (server, username, password) or an M3U playlist link.", color = TextSecondary, fontSize = 16.sp)
         Spacer(Modifier.height(20.dp))
         if (url != null) {
-            Text("Easiest: on your phone, open", color = TextSecondary, fontSize = 15.sp)
+            Text("Easiest: On Your Phone, Open", color = TextSecondary, fontSize = 15.sp)
             Text(url, color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(20.dp))
         }

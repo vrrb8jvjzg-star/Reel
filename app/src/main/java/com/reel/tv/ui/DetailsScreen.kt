@@ -218,18 +218,18 @@ fun DetailsScreen(app: AppState, title: Title) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 TvButton("", icon = if (inList) BookmarkIcon else BookmarkBorderIcon, iconTint = if (inList) Accent else null) {
                     Library.toggleWatchlist(title)
-                    app.showToast(if (inList) "Removed from your watchlist" else "Added to your watchlist")
+                    app.showToast(if (inList) "Removed From Your Watchlist" else "Added To Your Watchlist")
                 }
                 TvButton("", icon = GridIcon) { app.push(Screen.Similar(title)) }
                 TvButton("", icon = ThumbIcon) {
-                    if (!Prefs.traktLinked) app.showToast("Connect Trakt in Settings to rate") else rating = !rating
+                    if (!Prefs.traktLinked) app.showToast("Connect Trakt In Settings To Rate") else rating = !rating
                 }
                 if (cw != null) TvButton("", icon = Icons.Default.Close) {
-                    Library.removeContinue(title); app.showToast("Removed from Continue Watching")
+                    Library.removeContinue(title); app.showToast("Removed From Continue Watching")
                 }
                 if (rating) {
                     listOf(3 to "Didn't like it", 7 to "Liked it", 10 to "Loved it").forEach { (r, label) ->
-                        TvButton(label) { Trakt.rate(title, r); rating = false; app.showToast("Rated on Trakt: $label") }
+                        TvButton(label) { Trakt.rate(title, r); rating = false; app.showToast("Rated On Trakt: $label") }
                     }
                 }
             }
@@ -402,9 +402,9 @@ private fun TitlePage(
                     MovieAction("Trailer", TrailerIcon) { Launcher.playTrailer(app.ctx, key, title.name) }
                 }
                 if (onMoreEpisodes != null) MovieAction("More Episodes", EpisodesIcon) { onMoreEpisodes() }
-                MovieAction(if (inList) "In Watchlist" else "Add to Watchlist", if (inList) BookmarkIcon else BookmarkBorderIcon) {
+                MovieAction(if (inList) "In Watchlist" else "Add To Watchlist", if (inList) BookmarkIcon else BookmarkBorderIcon) {
                     Library.toggleWatchlist(title)
-                    app.showToast(if (inList) "Removed from your watchlist" else "Added to your watchlist")
+                    app.showToast(if (inList) "Removed From Your Watchlist" else "Added To Your Watchlist")
                 }
                 MovieAction("More Like This", GridIcon) { app.push(Screen.Similar(title)) }
             }

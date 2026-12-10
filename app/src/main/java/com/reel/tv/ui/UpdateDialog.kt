@@ -67,11 +67,11 @@ fun UpdateDialog(u: Updater.Update) {
             // Once the download starts the buttons fall away; they come back only if it needs pressing again.
             if (status == null || status?.contains("again") == true || status?.startsWith("Download failed") == true) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvButton("Update now", focusRequester = fr) { scope.launch { Updater.downloadAndInstall(ctx) } }
+                    TvButton("Update Now", focusRequester = fr) { scope.launch { Updater.downloadAndInstall(ctx) } }
                     TvButton("Later") { Updater.dismiss() }
                 }
             }
-            Text("Installs over this version. Your settings are kept.", color = TextSecondary, fontSize = 11.sp)
+            Text("Installs Over This Version. Your Settings Are Kept.", color = TextSecondary, fontSize = 11.sp)
         }
     }
 }

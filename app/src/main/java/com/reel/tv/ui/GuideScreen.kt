@@ -96,7 +96,7 @@ fun GuideScreen(app: AppState, group: String) {
                     }
                 }
             }
-            if (list.isEmpty()) Text("No channels in this group.", color = TextSecondary)
+            if (list.isEmpty()) Text("No Channels In This Group.", color = TextSecondary)
             LazyColumn(contentPadding = PaddingValues(bottom = 40.dp)) {
                 itemsIndexed(list, key = { _, c -> c.key }) { i, ch ->
                     // epgVersion is read so rows refresh when the guide finishes loading.
@@ -153,7 +153,7 @@ private fun GuideRow(
         Box(Modifier.width(gridW).fillMaxHeight()) {
             if (progs.isEmpty()) {
                 GuideCell(
-                    app, screen, focusKey = "${ch.key}:none", title = "No guide information", sub = ch.name,
+                    app, screen, focusKey = "${ch.key}:none", title = "No Guide Information", sub = ch.name,
                     x = 0.dp, w = gridW - 2.dp, live = true, past = false, catchup = false,
                     atLeft = true, atRight = true, canGoBack = canGoBack, isDefault = isFirst, onShift = onShift,
                 ) { app.playLive(ch, group) }
@@ -176,8 +176,8 @@ private fun GuideRow(
                             when {
                                 live -> app.playLive(ch, group)
                                 catchup -> app.playCatchup(ch, p)
-                                p.start > now -> app.showToast("${p.title} starts at ${timeOf(p.start)}")
-                                else -> app.showToast("Catch-up isn't available for this channel")
+                                p.start > now -> app.showToast("${p.title} Starts At ${timeOf(p.start)}")
+                                else -> app.showToast("Catch-up Isn't Available For This Channel")
                             }
                         }
                     }

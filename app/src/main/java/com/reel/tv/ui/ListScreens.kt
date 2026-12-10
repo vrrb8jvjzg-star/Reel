@@ -57,7 +57,7 @@ fun SourcesScreen(app: AppState, s: Screen.Sources) {
     val header = s.title.name + if (s.season != null) " · S${s.season}:E${s.episode}" else ""
     Column(Modifier.fillMaxSize().background(Bg).padding(start = 56.dp, top = 32.dp, end = 56.dp)) {
         Text(header, color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text("${s.found.sources.size} sources · best match first", color = TextSecondary, fontSize = 13.sp)
+        Text("${s.found.sources.size} Sources · Best Match First", color = TextSecondary, fontSize = 13.sp)
         Spacer(Modifier.height(16.dp))
         val first = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(100); runCatching { first.requestFocus() } }
@@ -170,7 +170,7 @@ fun WatchlistScreen(app: AppState) {
     Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 12.dp, end = 40.dp)) {
         Text("My Watchlist", color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
-        if (list.isEmpty()) Text("Nothing here yet. Add titles from their details page.", color = TextSecondary)
+        if (list.isEmpty()) Text("Nothing Here Yet. Add Titles From Their Details Page.", color = TextSecondary)
         PosterGrid(app, Screen.Watchlist.stateKey, list, defaultFirst = true)
     }
 }

@@ -151,7 +151,7 @@ fun ChannelMenu(ch: Channel, group: String, isFav: Boolean, onEdit: () -> Unit, 
     val custom = LiveStore.isCustom(group)
     SidePanel(onDismiss) {
         Text(ch.name, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (ch.providerName != ch.name) Text("Provider name: ${ch.providerName}", color = TextSecondary, fontSize = 12.sp)
+        if (ch.providerName != ch.name) Text("Provider Name: ${ch.providerName}", color = TextSecondary, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         val fr = rememberAutoFocus()
         LazyColumn {
@@ -210,7 +210,7 @@ fun CategoryMenu(group: String, onRename: () -> Unit, onDismiss: () -> Unit) {
     val custom = LiveStore.isCustom(group)
     SidePanel(onDismiss) {
         Text(LiveStore.groupLabel(group), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(if (custom) "Your category · ${LiveStore.channelsIn(group).size} channels" else "From your playlist", color = TextSecondary, fontSize = 12.sp)
+        Text(if (custom) "Your Category · ${LiveStore.channelsIn(group).size} Channels" else "From Your Playlist", color = TextSecondary, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         val fr = rememberAutoFocus()
         LazyColumn {
@@ -294,7 +294,7 @@ fun ChannelEditor(ch: Channel, onDismiss: () -> Unit) {
                 PanelLabel("Name")
                 val fr = rememberAutoFocus()
                 PanelField(name, { name = it }, original.name, fr)
-                if (name.trim() != original.name) Text("Provider name: ${original.name}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                if (name.trim() != original.name) Text("Provider Name: ${original.name}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
             }
             item {
                 PanelLabel("Thumbnail")
@@ -306,7 +306,7 @@ fun ChannelEditor(ch: Channel, onDismiss: () -> Unit) {
                     items(results, key = { it }) { url -> LogoChoice(url, selected = url == logo) { logo = url } }
                 }
                 if (logo != null) {
-                    Row(Modifier.padding(top = 4.dp)) { TvButton("No logo") { logo = null } }
+                    Row(Modifier.padding(top = 4.dp)) { TvButton("No Logo") { logo = null } }
                 }
             }
             item {
@@ -332,7 +332,7 @@ fun ChannelEditor(ch: Channel, onDismiss: () -> Unit) {
             item {
                 PanelLabel("EPG source")
                 PanelButton(
-                    label = if (source == null && epgId == null) "Automatic" else LiveStore.guideLabel(source).let { if (source == null) "Any guide" else it },
+                    label = if (source == null && epgId == null) "Automatic" else LiveStore.guideLabel(source).let { if (source == null) "Any Guide" else it },
                     sub = epgId ?: "Matched by channel id, then by name",
                     chevron = true,
                 ) { pickingGuide = true }
@@ -401,8 +401,8 @@ private fun GuidePicker(
     SidePanel(onDismiss, width = 500) {
         val s = source
         if (s == null) {
-            Text("EPG source", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Pick a guide, then the channel in it", color = TextSecondary, fontSize = 12.sp)
+            Text("EPG Source", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Pick A Guide, Then The Channel In It", color = TextSecondary, fontSize = 12.sp)
             Spacer(Modifier.height(10.dp))
             val fr = rememberAutoFocus()
             LazyColumn {
@@ -439,10 +439,10 @@ private fun GuidePicker(
                 items(shown, key = { it.id }) { g ->
                     PanelButton(g.name.ifBlank { g.id }, g.id, checked = current.first == s && current.second == g.id) { onPick(s, g.id) }
                 }
-                if (shown.isEmpty()) item { Text("Nothing matches “$filter”.", color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
+                if (shown.isEmpty()) item { Text("Nothing Matches “$filter”.", color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
             }
             Spacer(Modifier.height(8.dp))
-            TvButton("Back to guides", modifier = Modifier.fillMaxWidth()) { source = null }
+            TvButton("Back To Guides", modifier = Modifier.fillMaxWidth()) { source = null }
         }
     }
 }

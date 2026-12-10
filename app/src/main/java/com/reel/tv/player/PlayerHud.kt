@@ -146,7 +146,7 @@ private fun Controls(h: HudState) {
             Column(Modifier.align(Alignment.TopEnd).padding(end = 40.dp, top = 28.dp), horizontalAlignment = Alignment.End) {
                 Text(clockFmt.format(Date(h.clock)), color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 if (h.duration > 0) {
-                    Text("Ends at " + clockFmt.format(Date(h.clock + (h.duration - h.position))), color = TextPrimary.copy(alpha = 0.85f), fontSize = 13.sp)
+                    Text("Ends At " + clockFmt.format(Date(h.clock + (h.duration - h.position))), color = TextPrimary.copy(alpha = 0.85f), fontSize = 13.sp)
                 }
             }
         }
@@ -219,7 +219,7 @@ private fun SidePanel(h: HudState) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(panel.title, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            if (panel == HudPanel.LINKS) Text("   ${h.items.count { !it.header }} sources", color = TextSecondary, fontSize = 12.sp)
+            if (panel == HudPanel.LINKS) Text("   ${h.items.count { !it.header }} Sources", color = TextSecondary, fontSize = 12.sp)
         }
         if (panel == HudPanel.EPISODES && h.seasons.isNotEmpty()) {
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -233,7 +233,7 @@ private fun SidePanel(h: HudState) {
                     )
                 }
             }
-            Text("◀ ▶ change season", color = TextSecondary.copy(alpha = 0.6f), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+            Text("◀ ▶ Change Season", color = TextSecondary.copy(alpha = 0.6f), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
         }
         Spacer(Modifier.height(10.dp))
         LazyColumn(state = state, contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -305,7 +305,7 @@ class PlayerActivity : ComponentActivity() {
             if (isPlaying) maybeLoadForeignParts()
             if (isPlaying) {
                 com.reel.tv.Perf.step("playing")
-                if (Prefs.perfOverlay) com.reel.tv.Perf.playSummary()?.let { flash("Play timings: $it", 8000) }
+                if (Prefs.perfOverlay) com.reel.tv.Perf.playSummary()?.let { flash("Play Timings: $it", 8000) }
             }
             if (isPlaying) { playedOnThisSource = true; attempts = 0 }
             if (isPlaying) scrobble("start") else if (scrobbling && player.playbackState == Player.STATE_READY) scrobble("pause")
@@ -324,7 +324,7 @@ class PlayerActivity : ComponentActivity() {
             if (playedOnThisSource && !retriedSameSource) {
                 // Mid-film network blip: try the same link once from where we were.
                 retriedSameSource = true
-                flash("Connection dropped, reconnecting…")
+                flash("Connection Dropped, Reconnecting…")
                 player.prepare()
                 player.seekTo(lastPos)
                 player.playWhenReady = true
@@ -437,7 +437,7 @@ class PlayerActivity : ComponentActivity() {
                 val sdh = (f.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND) != 0 || sdhLabel.containsMatchIn(label)
                 val name = if (sdh) "English SDH" else "English"
                 if (label.startsWith("OpenSubtitles")) online += SubOption("$name · $label", g, i, sdh)
-                else inFile += SubOption("$name · in the file", g, i, sdh)
+                else inFile += SubOption("$name · In The File", g, i, sdh)
             }
         }
         return listOf(SubOption("Off", null, -1, false)) +
@@ -456,7 +456,7 @@ class PlayerActivity : ComponentActivity() {
                 val label = f.label ?: ""
                 val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 ||
                     label.contains("forced", ignoreCase = true) || label.contains("foreign", ignoreCase = true)
-                if (forced) return SubOption("Foreign parts only", g, i, sdh = false, forced = true)
+                if (forced) return SubOption("Foreign Parts Only", g, i, sdh = false, forced = true)
             }
         }
         return null
@@ -678,7 +678,7 @@ class PlayerActivity : ComponentActivity() {
             } catch (e: Exception) {
                 switching = false
                 setStatus(null)
-                flash("Next episode: ${e.message}")
+                flash("Next Episode: ${e.message}")
                 delay(4000)
                 finish()
             }
@@ -719,14 +719,14 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_ENDED) finish()
             }
             override fun onPlayerError(error: PlaybackException) {
-                flash("Trailer unavailable")
+                flash("Trailer Unavailable")
                 lifecycleScope.launch { delay(2500); finish() }
             }
         })
         lifecycleScope.launch {
             val st = Trailers.resolve(key)
             if (st == null) {
-                setStatus(null); flash("Trailer unavailable"); delay(2500); finish(); return@launch
+                setStatus(null); flash("Trailer Unavailable"); delay(2500); finish(); return@launch
             }
             player.setMediaSource(TrailerMedia.source(st, withAudio = true))
             player.prepare()
@@ -998,7 +998,7 @@ class PlayerActivity : ComponentActivity() {
             ).filter { it.isNotBlank() }.joinToString("  ·  ")
             return PanelItem(src.release.ifBlank { src.name }, sub = meta, tag = res, checked = iv.index == sourceIndex, action = {
                 if (iv.index != sourceIndex) {
-                    flash("Switching link…")
+                    flash("Switching Link…")
                     attempts = 0
                     playSource(iv.index, player.currentPosition)
                 }
@@ -1148,7 +1148,7 @@ class PlayerActivity : ComponentActivity() {
                     if (code != KeyEvent.KEYCODE_BACK) return true
                     // Back once: "Press back again to exit"; again within 2 seconds: leave the player.
                     val now = System.currentTimeMillis()
-                    if (now - lastBackPress < 2_000) { finish() } else { lastBackPress = now; flash("Press back again to exit", 2_000) }
+                    if (now - lastBackPress < 2_000) { finish() } else { lastBackPress = now; flash("Press Back Again To Exit", 2_000) }
                     return true
                 }
                 if (code == KeyEvent.KEYCODE_BACK) return true
