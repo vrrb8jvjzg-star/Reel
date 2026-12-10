@@ -243,6 +243,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
             }
             keepJob = scope.launch {
                 delay(300 + 250)
+                if (slot >= 0) hero?.parked()
                 keptSlot = slot
                 syncSlots()
                 // Rows that have left the screen go back to their first card.
@@ -627,6 +628,9 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         onShowing(false)
     }
 
+    fun pause() { handle?.run { playWhenReady = false; volume = 0f } }
+    fun resume() { if (tv.alpha > 0f) handle?.run { playWhenReady = true; volume = if (Prefs.trailerSound) 1f else 0f } }
+
     fun stop() {
         job?.cancel()
         awaitingFirst = false
@@ -801,7 +805,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         art.bind(t, d)
         meta.bind(t, d)
         overview.text = t?.let { shortText(it.overview) } ?: ""
-        val compact = trailerShowing && heroUp
+        val compact = trailerShowing
         meta.visibility = if (compact) View.GONE else View.VISIBLE
         overview.visibility = if (compact) View.GONE else View.VISIBLE
     }
@@ -824,8 +828,27 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         pill.animate().cancel()
         pill.animate().alpha(if (sel) 1f else 0f).setDuration(200).start()
         updateBorder()
-        if (upChanged) { bindCopy(); updateTrailer() }
+        if (upChanged) {
+            if (!heroUp) {
+                // Leaving the hero: freeze it exactly as it looks (trailer paused on its frame, text unchanged), so
+                // nothing on it changes while it slides away. It's tidied up once it's off screen.
+                trailer?.pause()
+            } else if (trailer != null) {
+                trailer?.resume() // back up before it was tidied: carry on where it was
+            } else {
+                bindCopy(); updateTrailer()
+            }
+        }
         restartRotation()
+    }
+
+    /** Called once the hero has slid fully out of view. */
+    fun parked() {
+        if (heroUp) return
+        trailer?.release(); trailer?.let { box.removeView(it) }; trailer = null
+        trailerShowing = false
+        shade.setPlaying(false)
+        bindCopy()
     }
 
     fun setScreenShown(shown: Boolean) {
@@ -842,7 +865,10 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
     private fun updateTrailer() {
         val want = Prefs.trailerAutoplay && heroUp && screenShown
         val key = details?.takeIf { it.title.key == current()?.key }?.trailerKeys?.firstOrNull()
-        if (!want) { trailer?.release(); trailer?.let { box.removeView(it) }; trailer = null; setTrailerShowing(false); return }
+        if (!want) {
+            if (!heroUp && screenShown) return // sliding away: parked() tidies up once it's off screen
+            trailer?.release(); trailer?.let { box.removeView(it) }; trailer = null; setTrailerShowing(false); return
+        }
         val tv = trailer ?: TrailerView(context, 600) { s -> setTrailerShowing(s) }.also {
             trailer = it
             box.addView(it, 1, LayoutParams(-1, -1))
