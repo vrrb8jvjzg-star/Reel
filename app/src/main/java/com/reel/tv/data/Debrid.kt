@@ -33,7 +33,16 @@ object Debrid {
         val k = rkey(source, season, episode)
         if (resolved[k]?.let { System.currentTimeMillis() - it.first < 30 * 60_000 } == true) return
         pending.computeIfAbsent(k) {
-            warmScope.async { resolveNow(source, season, episode) }.also { d -> d.invokeOnCompletion { pending.remove(k) } }
+            warmScope.async {
+                resolveNow(source, season, episode).also { url ->
+                    // Open the connection to the file server now and pull its first bytes, so the player's own
+                    // request reuses a warm connection instead of setting one up from scratch.
+                    runCatching {
+                        val req = okhttp3.Request.Builder().url(url).header("Range", "bytes=0-262143").header("User-Agent", Http.UA).build()
+                        Http.client.newCall(req).execute().use { it.body?.bytes() }
+                    }
+                }
+            }.also { d -> d.invokeOnCompletion { pending.remove(k) } }
         }
     }
 
