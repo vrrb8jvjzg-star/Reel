@@ -332,6 +332,12 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
         if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN &&
             code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return super.dispatchKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN) return true
+        // Speed limit (like DebridStream): presses or a held button can't queue moves faster than the page can show
+        // them, so it never gets swamped. Along a row: one card per 170ms; between rows: one row per 300ms.
+        val now = SystemClock.uptimeMillis()
+        val vertical = code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+        if (now - lastMoveAt < if (vertical) 300 else 170) return true
+        lastMoveAt = now
         Perf.mark(when (code) { KeyEvent.KEYCODE_DPAD_UP -> "UP"; KeyEvent.KEYCODE_DPAD_DOWN -> "DOWN"; KeyEvent.KEYCODE_DPAD_LEFT -> "LEFT"; else -> "RIGHT" })
         when (code) {
             KeyEvent.KEYCODE_DPAD_UP -> {
@@ -360,6 +366,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     }
 
     private var okDownAt = 0L
+    private var lastMoveAt = 0L
     private var longFired = false
 
     // ---- Continue Watching menu (hold OK): View Details · Remove · Close
