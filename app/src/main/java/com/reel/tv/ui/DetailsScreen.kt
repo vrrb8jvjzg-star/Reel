@@ -1,6 +1,10 @@
 package com.reel.tv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -337,6 +341,8 @@ private fun TitlePage(
     playFocus: androidx.compose.ui.focus.FocusRequester, playLabel: String, extra: String?, progress: Float?,
     onPlay: (Boolean) -> Unit, onMoreEpisodes: (() -> Unit)? = null,
 ) {
+    var showInfo by remember(title.key) { mutableStateOf(false) }
+    val descFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // The w1280 picture is usually already in memory from Home, so it shows instantly; full size fades over it.
         val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -369,10 +375,21 @@ private fun TitlePage(
             // Shows: rating · year · genres only (no runtime or age badge).
             MetaLine(title, details, fontSize = 15.sp, full = onMoreEpisodes == null)
             Spacer(Modifier.height(14.dp))
+            // Three lines at most; select it and press OK for the full story, cast and crew in a side panel.
+            var descFocused by remember { mutableStateOf(false) }
             Text(
-                (details?.title?.overview?.takeIf { it.isNotBlank() } ?: title.overview),
-                color = Color(0xFFD9D9DE), fontSize = 14.5.sp, lineHeight = 22.sp,
+                overviewOf(title, details),
+                color = Color(0xFFD9D9DE), fontSize = 14.5.sp, lineHeight = 22.sp, maxLines = 3,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x8C000000), blurRadius = 12f)),
+                modifier = Modifier
+                    .focusRequester(descFocus)
+                    .onFocusChanged { descFocused = it.isFocused }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (descFocused) Color(0x2EFFFFFF) else Color.Transparent)
+                    .border(1.dp, if (descFocused) Color(0x99FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
+                    .dpadClickable({ showInfo = true })
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
             )
             Spacer(Modifier.height(22.dp))
             Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -391,6 +408,107 @@ private fun TitlePage(
                 }
                 MovieAction("More Like This", GridIcon) { app.push(Screen.Similar(title)) }
             }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showInfo,
+            enter = androidx.compose.animation.slideInHorizontally(tween(260)) { it } + androidx.compose.animation.fadeIn(tween(200)),
+            exit = androidx.compose.animation.slideOutHorizontally(tween(200)) { it } + androidx.compose.animation.fadeOut(tween(160)),
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            MoreInfoPanel(title, details) {
+                showInfo = false
+            }
+        }
+        if (showInfo) BackHandler { showInfo = false }
+        LaunchedEffect(showInfo) { if (!showInfo) { delay(60); runCatching { descFocus.requestFocus() } } }
+    }
+}
+
+private fun overviewOf(title: Title, details: TitleDetails?): String =
+    details?.title?.overview?.takeIf { it.isNotBlank() } ?: title.overview
+
+/** Side panel with the full description, cast and crew. Up/down scrolls it; Back (or left) closes it. */
+@Composable
+private fun MoreInfoPanel(title: Title, details: TitleDetails?, onClose: () -> Unit) {
+    val first = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
+    val people = details?.cast.orEmpty()
+    val crewRoles = setOf("Director", "Creator", "Screenplay", "Writer", "Novel", "Original Music Composer")
+    val cast = people.filter { it.role !in crewRoles }.take(15)
+    val crew = people.filter { it.role in crewRoles }.take(6)
+    androidx.compose.foundation.lazy.LazyColumn(
+        Modifier.fillMaxHeight().width(420.dp)
+            .background(Color(0xF20D1013))
+            .border(0.5.dp, Color(0x33FFFFFF))
+            .onPreviewKeyEvent { ev ->
+                val k = ev.nativeKeyEvent
+                when (k.keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { if (k.action == android.view.KeyEvent.ACTION_UP) onClose(); true }
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                    else -> false
+                }
+            },
+        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            InfoBlock(Modifier.focusRequester(first)) {
+                Text(title.name, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.height(8.dp))
+                Text(overviewOf(title, details), color = Color(0xFFD9D9DE), fontSize = 13.5.sp, lineHeight = 20.sp)
+                val facts = listOfNotNull(
+                    details?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", "),
+                    title.year.takeIf { it.isNotBlank() },
+                    details?.runtime?.takeIf { it > 0 }?.let { "${it / 60}h ${it % 60}m" }?.takeIf { details.seasons.isEmpty() },
+                    details?.seasons?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 season" else "$it seasons" },
+                )
+                if (facts.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(facts.joinToString("  ·  "), color = TextSecondary, fontSize = 12.sp)
+                }
+            }
+        }
+        if (cast.isNotEmpty()) {
+            item { Text("Cast", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp, top = 10.dp)) }
+            items(cast.size) { i -> PersonRow(cast[i]) }
+        }
+        if (crew.isNotEmpty()) {
+            item { Text("Crew", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp, top = 10.dp)) }
+            items(crew.size) { i -> PersonRow(crew[i]) }
+        }
+    }
+}
+
+@Composable
+private fun InfoBlock(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusable()
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, if (focused) Color(0x55FFFFFF) else Color.Transparent, RoundedCornerShape(10.dp))
+            .padding(8.dp),
+    ) { content() }
+}
+
+@Composable
+private fun PersonRow(p: com.reel.tv.data.Person) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().height(44.dp).onFocusChanged { focused = it.isFocused }.focusable()
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (focused) Color.White else Color.Transparent)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(32.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0x33FFFFFF))) {
+            if (p.photo != null) AsyncImage(
+                Tmdb.img(p.photo, "w185"), p.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(p.name, color = if (focused) Color(0xFF111111) else TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (p.role.isNotBlank()) Text(p.role, color = if (focused) Color(0xFF555555) else TextSecondary, fontSize = 11.sp, maxLines = 1)
         }
     }
 }
