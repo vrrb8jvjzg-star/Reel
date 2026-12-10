@@ -413,7 +413,8 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         var last: Pair<Float, Float>? = null
         var waited = 0L
         // Reading the picture back is costly on this TV, so it's a tiny frame, reused, a few times a second.
-        val probe = android.graphics.Bitmap.createBitmap(48, 27, android.graphics.Bitmap.Config.ARGB_8888)
+        // Narrow but tall, so the bar edges are measured precisely (a short frame left a sliver of bar showing).
+        val probe = android.graphics.Bitmap.createBitmap(32, 120, android.graphics.Bitmap.Config.ARGB_8888)
         while (waited < 2_000L) {
             delay(200L); waited += 200L
             val bmp = runCatching { texture?.getBitmap(probe) }.getOrNull() ?: continue
@@ -421,7 +422,9 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
             if (bars == null) { last = null; continue }
             val prev = last
             if (prev != null && kotlin.math.abs(prev.first - bars.first) < 0.03f && kotlin.math.abs(prev.second - bars.second) < 0.03f) {
-                barTop = minOf(prev.first, bars.first); barBottom = minOf(prev.second, bars.second)
+                // A hair extra past each bar's edge (edges are soft), so not even a sliver of black shows.
+                fun pad(b: Float) = if (b > 0.02f) b + 0.012f else b
+                barTop = pad(minOf(prev.first, bars.first)); barBottom = pad(minOf(prev.second, bars.second))
                 measured = true
                 return@LaunchedEffect
             }
