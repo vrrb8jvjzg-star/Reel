@@ -131,6 +131,11 @@ object Prefs {
         set(v) = putInt("max_size_gb", v)
 
     /** ANY, PREFER_DV, PREFER_HDR10, SDR_ONLY */
+    /** The view-based Home (smoother on this TV). Off = the previous Compose Home. */
+    var nativeHome: Boolean
+        get() = bool("native_home", true)
+        set(v) = putBool("native_home", v)
+
     // ---- OpenSubtitles.com (foreign-parts-only subtitles)
     var osApiKey: String
         get() = str("os_key", "")

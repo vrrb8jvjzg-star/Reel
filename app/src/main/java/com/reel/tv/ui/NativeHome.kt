@@ -1,0 +1,1207 @@
+package com.reel.tv.ui
+
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.animation.PathInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import coil.load
+import com.reel.tv.Perf
+import com.reel.tv.R
+import com.reel.tv.data.ContinueItem
+import com.reel.tv.data.Launcher
+import com.reel.tv.data.MediaType
+import com.reel.tv.data.Prefs
+import com.reel.tv.data.Title
+import com.reel.tv.data.TitleDetails
+import com.reel.tv.data.Tmdb
+import com.reel.tv.data.Trailers
+import com.reel.tv.player.TrailerMedia
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.floor
+
+/*
+ * The new Home, built with Android's own views (the same toolkit smooth TV apps like DebridStream use) instead of
+ * Compose. Same look and behaviour as before (see the project's "Home rebuild checklist"), but moving the page is
+ * just the graphics chip shifting ready-made layers: nothing is rebuilt per frame.
+ */
+
+// Sizes (dp), identical to the Compose Home.
+private const val N_PAGE_TOP = 50f
+private const val N_HERO_H = 430f
+private const val N_HERO_SLOT = 440f
+private const val N_ROW_SLOT = 378f
+private const val N_SHELF_H = 250f
+private const val N_WIDE = 490f
+private const val N_POSTER = 167f
+private const val N_GAP = 6f
+private const val TEXT_SCALE = 1.1f // the rest of the app shows text 10% larger
+
+private fun View.dp(v: Float): Float = v * resources.displayMetrics.density
+private fun View.dpi(v: Float): Int = (v * resources.displayMetrics.density).toInt()
+private val EASE = PathInterpolator(0.42f, 0f, 0.58f, 1f)
+private val SHELF_EASE = PathInterpolator(0.4f, 0f, 0.2f, 1f) // FastOutSlowIn
+
+private fun TextView.style(sp: Float, color: Int, bold: Boolean = false, lines: Int = 1) {
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * TEXT_SCALE)
+    setTextColor(color)
+    typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    includeFontPadding = false
+    maxLines = lines
+    ellipsize = TextUtils.TruncateAt.END
+}
+
+/** Compose entry point: hands the lists to the view-based Home and wires focus to the top bar. */
+@Composable
+fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<Title>, cw: List<ContinueItem>, rotation: List<Title>) {
+    val ctx = LocalContext.current
+    val view = remember { NativeHomeView(ctx, app) }
+    val fr = remember { FocusRequester() }
+    DisposableEffect(Unit) {
+        app.contentEntry = fr
+        onDispose {
+            if (app.contentEntry === fr) app.contentEntry = null
+            view.release()
+        }
+    }
+    LaunchedEffect(trendingMovies, trendingShows, cw, rotation) { view.setData(trendingMovies, trendingShows, cw, rotation) }
+    // Opening the app (or coming back to Home) starts on the hero / where you were.
+    LaunchedEffect(Unit) {
+        var tries = 0
+        while (tries < 30 && !view.hasFocus()) {
+            if (!app.navFocused || tries == 0) runCatching { fr.requestFocus() }
+            delay(100); tries++
+            if (app.navFocused && tries > 3) break
+        }
+    }
+    AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().focusRequester(fr))
+}
+
+// ------------------------------------------------------------------------------------------------ the page
+
+@SuppressLint("ViewConstructor")
+internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLayout(ctx) {
+    private val scope = MainScope()
+    private var movies: List<Title> = emptyList()
+    private var shows: List<Title> = emptyList()
+    private var cw: List<ContinueItem> = emptyList()
+    private var rotation: List<Title> = emptyList()
+    private var rows: List<String> = emptyList()
+
+    private var slot = HomeMemory.slot
+    private var keptSlot = slot
+    private var pos = slot.toFloat()
+    private var slotAnim: ValueAnimator? = null
+    private var keepJob: Job? = null
+    private var pageFocused = false
+
+    private val wash = WashView(ctx)
+    private val page = FrameLayout(ctx).apply { clipChildren = true; clipToPadding = true }
+    private var hero: HeroView? = null
+    private val rowViews = HashMap<Int, RowView>()
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        clipChildren = true
+        addView(wash, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { topMargin = dpi(N_PAGE_TOP) })
+        // The splash hands over once the first hero picture is up, or after 2.5s at the latest.
+        scope.launch { delay(2_500); app.homeReady = true }
+    }
+
+    fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>) {
+        val cwChanged = c.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" } != cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }
+        movies = m; shows = s; cw = c
+        if (rotation.isEmpty() && rot.isNotEmpty()) rotation = rot
+        rows = buildList { if (cw.isNotEmpty()) add("cw"); if (movies.isNotEmpty()) add("tm"); if (shows.isNotEmpty()) add("ts") }
+        if (cwChanged && cw.isNotEmpty()) HomeMemory.targets.keys.toList().forEach { j -> if (j >= 0 && kindAt(j) == "cw") HomeMemory.targets[j] = 0 }
+        if (hero == null) {
+            hero = HeroView(context, app, scope) { app.homeReady = true }.also {
+                page.addView(it, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_HERO_SLOT)))
+            }
+        }
+        hero?.setRotation(rotation)
+        // Rows whose content changed are rebuilt (only happens on a quiet refresh or after playback).
+        rowViews.values.forEach { page.removeView(it); it.release() }
+        rowViews.clear()
+        syncSlots()
+        applyPositions()
+        updateStates()
+        if (rows.isNotEmpty()) prefetch()
+    }
+
+    private val n get() = rows.size
+    private fun kindAt(j: Int) = if (j < 0 || n == 0) null else rows[j % n]
+
+    private fun countFor(kind: String?) = when (kind) {
+        "cw" -> cw.size
+        "tm" -> movies.size.coerceAtMost(30)
+        "ts" -> shows.size.coerceAtMost(30)
+        else -> 0
+    }
+
+    private fun slotY(j: Float): Float = if (j <= 0f) (j + 1f) * N_HERO_SLOT else N_HERO_SLOT + j * N_ROW_SLOT
+
+    /** Rows built when you press (before the slide), removed after it has settled — never mid-slide. */
+    private fun syncSlots() {
+        if (n == 0) return
+        val p = floor(pos).toInt()
+        val wanted = (((slot - 1)..(slot + 2)) + ((keptSlot - 1)..(keptSlot + 2)) + ((p - 1)..(p + 2)))
+            .filter { it >= 0 }.toSet()
+        rowViews.keys.filter { it !in wanted }.forEach { j -> rowViews.remove(j)?.let { page.removeView(it); it.release() } }
+        for (j in wanted) {
+            if (rowViews.containsKey(j)) continue
+            val kind = kindAt(j) ?: continue
+            val title = when (kind) { "cw" -> "Continue Watching"; "tm" -> "Trending Movies"; else -> "Trending TV Shows" }
+            val rv = RowView(context, kind, title, scope, app,
+                movies = if (kind == "tm") movies.take(30) else if (kind == "ts") shows.take(30) else emptyList(),
+                cw = if (kind == "cw") cw else emptyList(),
+                target = (HomeMemory.targets[j] ?: 0).coerceIn(0, maxOf(0, countFor(kind) - 1)),
+            )
+            rowViews[j] = rv
+            page.addView(rv, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_ROW_SLOT)))
+        }
+    }
+
+    private fun applyPositions() {
+        val base = slotY(pos)
+        hero?.translationY = dp(slotY(-1f) - base)
+        hero?.visibility = if (pos < 0.999f) View.VISIBLE else View.INVISIBLE
+        for ((j, rv) in rowViews) rv.translationY = dp(slotY(j.toFloat()) - base)
+    }
+
+    private fun moveTo(newSlot: Int) {
+        slot = newSlot
+        HomeMemory.slot = slot
+        syncSlots()
+        updateStates()
+        slotAnim?.cancel()
+        keepJob?.cancel()
+        val from = pos
+        // Start the slide on the next frame, so the work of building a new row lands before it, not during it.
+        post {
+            slotAnim = ValueAnimator.ofFloat(from, slot.toFloat()).apply {
+                duration = 300
+                interpolator = EASE
+                addUpdateListener { pos = it.animatedValue as Float; applyPositions() }
+                start()
+            }
+            keepJob = scope.launch {
+                delay(300 + 250)
+                keptSlot = slot
+                syncSlots()
+                // Rows that have left the screen go back to their first card.
+                HomeMemory.targets.keys.filter { it < slot - 1 || it > slot + 2 }.forEach { HomeMemory.targets.remove(it) }
+            }
+        }
+    }
+
+    private fun updateStates() {
+        val heroSelected = pageFocused && slot == -1
+        hero?.setSelected(heroSelected, heroUp = slot == -1)
+        for ((j, rv) in rowViews) rv.setActive(pageFocused && j == slot)
+        wash.setShown(slot < 0)
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        pageFocused = gainFocus
+        if (gainFocus) app.rememberFocus(Screen.Home.stateKey, "hero")
+        updateStates()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        val shown = visibility == View.VISIBLE
+        hero?.setScreenShown(shown)
+        rowViews.values.forEach { it.setScreenShown(shown) }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (ok) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) okDownAt = SystemClock.uptimeMillis()
+            if (event.action == KeyEvent.ACTION_UP) pressOk(SystemClock.uptimeMillis() - okDownAt > 600)
+            return true
+        }
+        if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN &&
+            code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return super.dispatchKeyEvent(event)
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        Perf.mark(when (code) { KeyEvent.KEYCODE_DPAD_UP -> "UP"; KeyEvent.KEYCODE_DPAD_DOWN -> "DOWN"; KeyEvent.KEYCODE_DPAD_LEFT -> "LEFT"; else -> "RIGHT" })
+        when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (event.repeatCount > 0) return true
+                when {
+                    slot < 0 -> { runCatching { app.navFocus?.requestFocus() } }
+                    n == 0 || slot % n == 0 -> {
+                        // Up from the first row (on any lap of the loop) brings the hero back.
+                        if (slot != 0) { slotAnim?.cancel(); pos = 0f; keptSlot = 0; rowViews.values.forEach { page.removeView(it); it.release() }; rowViews.clear() }
+                        moveTo(-1)
+                    }
+                    else -> moveTo(slot - 1)
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (n > 0) moveTo(slot + 1)
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                val step = if (code == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
+                if (slot < 0) hero?.rotate(step)
+                else rowViews[slot]?.let { rv ->
+                    val t = (rv.target + step).coerceIn(0, maxOf(0, rv.count - 1))
+                    if (t != rv.target) { rv.moveTo(t); HomeMemory.targets[slot] = t }
+                }
+            }
+        }
+        return true
+    }
+
+    private var okDownAt = 0L
+
+    private fun pressOk(long: Boolean) {
+        if (slot < 0) { if (!long) hero?.current()?.let { app.openDetails(it) }; return }
+        val rv = rowViews[slot] ?: return
+        val i = rv.target
+        when (rv.kind) {
+            "cw" -> cw.getOrNull(i)?.let { if (long) app.openDetails(it.title) else app.playContinue(it) }
+            else -> rv.titleAt(i)?.let { app.openDetails(it) }
+        }
+    }
+
+    /** Warms the first cards' pictures, one at a time, once the first hero is up. */
+    private var prefetched = false
+    private fun prefetch() {
+        if (prefetched) return
+        prefetched = true
+        scope.launch {
+            while (!app.homeReady) delay(100)
+            delay(600)
+            val loader = coil.Coil.imageLoader(context)
+            val urls = cw.take(4).flatMap { listOf(Tmdb.img(it.title.poster, "w500"), Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280")) } +
+                (movies.take(5) + shows.take(5)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) }
+            for (u in urls.filterNotNull().distinct()) {
+                runCatching {
+                    loader.execute(coil.request.ImageRequest.Builder(context).data(u).size(if ("/w500/" in u) POSTER_SIZE else WIDE_SIZE).build())
+                }
+            }
+        }
+    }
+
+    fun release() {
+        slotAnim?.cancel()
+        hero?.release()
+        rowViews.values.forEach { it.release() }
+        scope.cancel()
+    }
+}
+
+private val POSTER_SIZE = coil.size.Size(360, 540)
+private val WIDE_SIZE = coil.size.Size(1000, 563)
+
+// ------------------------------------------------------------------------------------------------ backdrop wash
+
+/** The hero's own colour across the whole page: bright at the top, deepening to a dark shade at the bottom. */
+private class WashView(ctx: Context) : View(ctx) {
+    private var color = 0xFF6A5ACD.toInt()
+    private val paint = Paint()
+    private val side = Paint()
+    private var shown = true
+    private var colorAnim: ValueAnimator? = null
+
+    fun setColor(c: Int) {
+        colorAnim?.cancel()
+        colorAnim = ValueAnimator.ofArgb(color, c).apply {
+            duration = 600
+            addUpdateListener { color = it.animatedValue as Int; rebuild(); invalidate() }
+            start()
+        }
+    }
+
+    fun setShown(s: Boolean) {
+        if (s == shown) return
+        shown = s
+        animate().cancel()
+        animate().alpha(if (s) 1f else 0f).setDuration(if (s) 450 else 250).start()
+    }
+
+    private fun mix(a: Int, b: Int, f: Float): Int {
+        fun ch(sh: Int) = (((a shr sh) and 255) * (1 - f) + ((b shr sh) and 255) * f).toInt() and 255
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    private fun rebuild() {
+        val h = height.toFloat().coerceAtLeast(1f)
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(mix(color, 0xFFFFFFFF.toInt(), 0.06f), mix(color, 0xFF000000.toInt(), 0.3f), mix(color, 0xFF000000.toInt(), 0.72f)),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
+        )
+        side.shader = LinearGradient(0f, 0f, width * 0.3f, 0f, 0x2E000000, 0x00000000, Shader.TileMode.CLAMP)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { rebuild() }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        canvas.drawRect(0f, 0f, width * 0.3f, height.toFloat(), side)
+    }
+
+    companion object { var current: WashView? = null }
+    init { current = this }
+}
+
+// ------------------------------------------------------------------------------------------------ meta line
+
+/** Rating thumb + %, year, genres, then (full) age badge and runtime / seasons. */
+private class MetaLineView(ctx: Context, private val sizeSp: Float, private val full: Boolean = true) : LinearLayout(ctx) {
+    init { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+
+    fun bind(t: Title?, d: TitleDetails?) {
+        removeAllViews()
+        if (t == null) return
+        val gap = dpi(sizeSp * 0.75f)
+        val textPx = sizeSp * TEXT_SCALE
+        if (t.rating > 0) {
+            val pct = (t.rating * 10).toInt()
+            val c = when { pct <= 40 -> 0xFFE5484D.toInt(); pct < 60 -> 0xFFF5A623.toInt(); else -> 0xFF3DDC84.toInt() }
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_thumb_up); setColorFilter(c) },
+                LayoutParams(dpi(textPx * 1.05f), dpi(textPx * 1.05f)).apply { marginEnd = dpi(4f) })
+            addView(TextView(context).apply { style(sizeSp, c, bold = true); text = "$pct%" }, LayoutParams(-2, -2).apply { marginEnd = gap })
+        }
+        val genres = d?.genres?.take(3)?.joinToString(" · ")?.takeIf { it.isNotBlank() }
+        listOfNotNull(t.year.takeIf { it.isNotBlank() }, genres).forEach {
+            addView(TextView(context).apply { style(sizeSp, TextPrimary.toArgb()); text = it }, LayoutParams(-2, -2).apply { marginEnd = gap })
+        }
+        if (!full) return
+        d?.certification?.let { cert -> addView(ageBadge(cert, textPx), LayoutParams(-2, -2).apply { marginEnd = gap }) }
+        val length = if (t.type == MediaType.MOVIE) d?.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" }
+            else d?.seasons?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 Season" else "$it Seasons" }
+        length?.let { addView(TextView(context).apply { style(sizeSp, TextPrimary.toArgb()); text = it }) }
+    }
+
+    private fun ageBadge(cert: String, textPx: Float): View {
+        val c = cert.trim().uppercase()
+        val bbfc = when (c) {
+            "U" -> 0xFF00A651; "PG" -> 0xFFF2B705; "12", "12A" -> 0xFFF58025
+            "15" -> 0xFFE5007E; "18" -> 0xFFD6001C; "R18" -> 0xFF6A2C91
+            else -> null
+        }?.toInt()
+        return TextView(context).apply {
+            text = c
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            typeface = Typeface.DEFAULT_BOLD
+            if (bbfc != null) {
+                val d = dpi(textPx * 1.55f)
+                width = d; height = d
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, textPx * (if (c.length > 2) 0.5f else 0.68f))
+                setTextColor(0xFFFFFFFF.toInt())
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bbfc); setStroke(dpi(1.5f), 0xE6FFFFFF.toInt()) }
+            } else {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, textPx * 0.8f)
+                setTextColor(0xFFFFFFFF.toInt())
+                setPadding(dpi(5f), dpi(1.5f), dpi(5f), dpi(1.5f))
+                background = GradientDrawable().apply { cornerRadius = dp(3f); setStroke(dpi(1f), 0xB3FFFFFF.toInt()) }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ title art
+
+/** The title's logo (instantly if remembered), or its name in bold if there's no logo. */
+private class TitleArtView(ctx: Context, private val maxW: Float, private val maxH: Float, private val fallbackSp: Float) : FrameLayout(ctx) {
+    private val logo = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_START; adjustViewBounds = true; maxWidth = dpi(maxW); maxHeight = dpi(maxH) }
+    private val name = TextView(ctx).apply { style(fallbackSp, 0xFFFFFFFF.toInt(), bold = true, lines = 2); visibility = View.GONE }
+    private var key: String? = null
+
+    init {
+        addView(logo, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START))
+        addView(name, LayoutParams(dpi(maxW), -2, Gravity.BOTTOM or Gravity.START))
+    }
+
+    fun bind(t: Title?, d: TitleDetails?) {
+        if (t == null) { logo.setImageDrawable(null); name.visibility = View.GONE; key = null; return }
+        val sameTitle = key == t.key
+        key = t.key
+        d?.logo?.let { LogoCache.put(t.key, it) }
+        HeroPreload.logoFor(t.key)?.let { pre ->
+            logo.setImageBitmap(pre.asAndroidBitmap()); logo.visibility = View.VISIBLE; name.visibility = View.GONE; return
+        }
+        val path = d?.logo ?: LogoCache.get(t.key)
+        if (path != null) {
+            name.visibility = View.GONE
+            logo.visibility = View.VISIBLE
+            if (!sameTitle || logo.drawable == null) {
+                logo.load(Tmdb.img(path, "w500")) {
+                    crossfade(false)
+                    listener(onError = { _, _ -> if (key == t.key) { logo.visibility = View.GONE; name.text = t.name; name.visibility = View.VISIBLE } })
+                }
+            }
+        } else if (d != null) {
+            logo.setImageDrawable(null); logo.visibility = View.GONE
+            name.text = t.name; name.visibility = View.VISIBLE
+        } else if (!sameTitle) {
+            logo.setImageDrawable(null)
+            name.visibility = View.GONE
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ trailer
+
+/**
+ * One trailer, filling its box like the artwork does (black bars trimmed). Player work happens on the trailer
+ * thread; this view only shows the picture.
+ */
+@SuppressLint("ViewConstructor")
+private class TrailerView(ctx: Context, private val startDelayMs: Long, private val onShowing: (Boolean) -> Unit = {}) : ViewGroup(ctx) {
+    private val scope = MainScope()
+    private val tv = TextureView(ctx).apply { alpha = 0f }
+    private var handle: TrailerHandle? = null
+    private var listener: Player.Listener? = null
+    private var key: String? = null
+    private var job: Job? = null
+    private var ratio = 16f / 9f
+    private var barTop = 0f
+    private var barBottom = 0f
+    private var measuredBars = false
+    private var failed = 0
+    private var released = false
+    private var vw = 0; private var vh = 0; private var ox = 0; private var oy = 0
+
+    init { clipChildren = true; addView(tv) }
+
+    private fun ensurePlayer(): TrailerHandle {
+        handle?.let { return it }
+        val h = TrailerPlayers.acquire(context)
+        h.attach(tv)
+        val l = object : Player.Listener {
+            override fun onRenderedFirstFrame() { post { if (!released) measureThenShow() } }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) post { if (!released) hide(900) }
+            }
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
+                if (v.width > 0 && v.height > 0) post { ratio = v.width * v.pixelWidthHeightRatio / v.height; requestLayout() }
+            }
+            override fun onPlayerError(error: PlaybackException) { post { if (!released && failed < 2) { failed++; key?.let { Trailers.invalidate(it); restart(it, 300) } } } }
+        }
+        listener = l
+        h.run { addListener(l) }
+        handle = h
+        return h
+    }
+
+    fun play(k: String?) {
+        if (k == key || released) return
+        stop()
+        key = k
+        failed = 0
+        if (k != null) restart(k, startDelayMs)
+    }
+
+    private fun restart(k: String, wait: Long) {
+        job?.cancel()
+        job = scope.launch {
+            delay(wait)
+            TrailerGate.await()
+            val st = Trailers.resolve(k) ?: return@launch
+            if (key != k || released) return@launch
+            measuredBars = false
+            val h = ensurePlayer()
+            h.run {
+                volume = 0f
+                setMediaSource(TrailerMedia.source(st, withAudio = true))
+                prepare()
+                playWhenReady = true
+            }
+        }
+    }
+
+    private fun measureThenShow() {
+        val k = key ?: return
+        if (measuredBars) return
+        measuredBars = true
+        BarCache.get(k)?.let { (t, b) -> barTop = t; barBottom = b; requestLayout(); show(); return }
+        scope.launch {
+            val probe = Bitmap.createBitmap(32, 120, Bitmap.Config.ARGB_8888)
+            fun pad(b: Float) = if (b > 0.02f) b + 0.012f else b
+            var last: Pair<Float, Float>? = null
+            var found: Pair<Float, Float>? = null
+            for (attempt in 0 until 4) {
+                delay(if (attempt == 0) 250L else 450L)
+                if (key != k) return@launch
+                val bmp = runCatching { tv.getBitmap(probe) }.getOrNull() ?: continue
+                val bars = letterbox(bmp) ?: continue
+                val prev = last
+                if ((prev != null && abs(prev.first - bars.first) < 0.03f && abs(prev.second - bars.second) < 0.03f) || attempt == 3) {
+                    found = pad(minOf(prev?.first ?: bars.first, bars.first)) to pad(minOf(prev?.second ?: bars.second, bars.second))
+                    break
+                }
+                last = bars
+            }
+            val res = found ?: last?.let { pad(it.first) to pad(it.second) } ?: (0f to 0f)
+            BarCache.put(k, res)
+            barTop = res.first; barBottom = res.second
+            requestLayout()
+            show()
+        }
+    }
+
+    private fun show() {
+        tv.animate().cancel()
+        tv.animate().alpha(1f).setDuration(700).start()
+        handle?.run { volume = if (Prefs.trailerSound) 1f else 0f }
+        onShowing(true)
+    }
+
+    private fun hide(ms: Long) {
+        tv.animate().cancel()
+        tv.animate().alpha(0f).setDuration(ms).start()
+        handle?.run { volume = 0f }
+        onShowing(false)
+    }
+
+    fun stop() {
+        job?.cancel()
+        if (tv.alpha > 0f) hide(150)
+        handle?.run { stop(); clearMediaItems() }
+        key = null
+        measuredBars = false
+    }
+
+    fun release() {
+        if (released) return
+        stop()
+        released = true
+        handle?.let { h -> listener?.let { TrailerPlayers.recycle(h, it) } }
+        handle = null
+        scope.cancel()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        setMeasuredDimension(w, h)
+        val keep = (1f - barTop - barBottom).coerceIn(0.5f, 1f)
+        val inner = ratio / keep
+        var cw = w.toFloat()
+        var ph = cw / inner
+        if (ph < h) { ph = h.toFloat(); cw = ph * inner }
+        val ch = ph / keep
+        vw = cw.toInt(); vh = ch.toInt()
+        ox = ((w - cw) / 2).toInt(); oy = ((h - ph) / 2 - barTop * ch).toInt()
+        tv.measure(MeasureSpec.makeMeasureSpec(vw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(vh, MeasureSpec.EXACTLY))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) { tv.layout(ox, oy, ox + vw, oy + vh) }
+}
+
+// ------------------------------------------------------------------------------------------------ hero
+
+@SuppressLint("ViewConstructor")
+private class HeroView(ctx: Context, private val app: AppState, private val scope: CoroutineScope, private val onFirstPicture: () -> Unit) : FrameLayout(ctx) {
+    private val box = FrameLayout(ctx)
+    private val backdrops = FrameLayout(ctx)
+    private val shade = ShadeView(ctx)
+    private var trailer: TrailerView? = null
+    private val copy = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; layoutTransition = android.animation.LayoutTransition() }
+    private val art = TitleArtView(ctx, 320f, 76f, 32f)
+    private val meta = MetaLineView(ctx, 11.5f)
+    private val overview = TextView(ctx).apply { style(11f, TextSecondary.toArgb(), lines = 3); setLineSpacing(0f, 1.25f) }
+    private val pill = TextView(ctx)
+    private val dots = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+    private val border = GradientDrawable()
+
+    private var rotation: List<Title> = emptyList()
+    private var index = 0
+    private var details: TitleDetails? = null
+    private var selected = false
+    private var heroUp = true
+    private var screenShown = true
+    private var trailerShowing = false
+    private var rotateJob: Job? = null
+    private var detailsJob: Job? = null
+    private var firstShown = false
+
+    init {
+        clipChildren = false
+        val r = dp(16f)
+        box.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(0, 0, view.width, view.height, r) }
+        }
+        box.clipToOutline = true
+        box.setBackgroundColor(Surface2.toArgb())
+        border.cornerRadius = r
+        border.setColor(0)
+        box.foreground = border
+        addView(box, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_HERO_H)).apply { marginStart = dpi(40f); marginEnd = dpi(40f) })
+        box.addView(backdrops, LayoutParams(-1, -1))
+        box.addView(shade, LayoutParams(-1, -1))
+        pill.apply {
+            text = "View Details"
+            style(11f, 0xFF111111.toInt(), bold = true)
+            gravity = Gravity.CENTER
+            setPadding(dpi(22f), 0, dpi(22f), 0)
+            background = GradientDrawable().apply { cornerRadius = dp(15f); setColor(0xFFFFFFFF.toInt()) }
+            alpha = 0f
+        }
+        copy.addView(art, LinearLayout.LayoutParams(dpi(460f), -2))
+        copy.addView(meta, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dpi(9f) })
+        copy.addView(overview, LinearLayout.LayoutParams(dpi(460f), -2).apply { topMargin = dpi(7f) })
+        copy.addView(pill, LinearLayout.LayoutParams(-2, dpi(30f)).apply { topMargin = dpi(13f) })
+        box.addView(copy, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { marginStart = dpi(36f); bottomMargin = dpi(34f) })
+        box.addView(dots, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { marginEnd = dpi(24f); bottomMargin = dpi(18f) })
+        updateBorder()
+    }
+
+    fun current(): Title? = rotation.getOrNull(index % maxOf(1, rotation.size))
+
+    fun setRotation(r: List<Title>) {
+        if (r.isEmpty() || rotation.isNotEmpty()) return
+        rotation = r
+        index = 0
+        showTitle(animate = false)
+        // Get the first couple of hero trailers ready before they're needed.
+        r.take(2).forEach { t -> scope.launch { runCatching { Tmdb.details(t.tmdbId, t.type).trailerKeys.firstOrNull()?.let { Trailers.resolve(it) } } } }
+    }
+
+    fun rotate(step: Int) {
+        if (rotation.size < 2) return
+        index = ((index + step) % rotation.size + rotation.size) % rotation.size
+        showTitle(animate = true)
+    }
+
+    private fun showTitle(animate: Boolean) {
+        val t = current() ?: return
+        details = Tmdb.cachedDetails(t.tmdbId, t.type)
+        trailer?.stop()
+        trailerShowing = false
+        setBackdrop(t, animate)
+        bindCopy()
+        bindDots()
+        detailsJob?.cancel()
+        detailsJob = scope.launch {
+            if (details == null) details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
+            if (current()?.key != t.key) return@launch
+            bindCopy()
+            updateTrailer()
+            WashView.current?.let { w -> washFor(t)?.let { w.setColor(it) } }
+        }
+        updateTrailer()
+        restartRotation()
+    }
+
+    private suspend fun washFor(t: Title): Int? {
+        val path = t.backdrop ?: return null
+        val r = coil.Coil.imageLoader(context).execute(
+            coil.request.ImageRequest.Builder(context).data(Tmdb.img(path, "w300")).size(24, 14).allowHardware(false).build()
+        )
+        val bmp = (r.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null
+        return vividAverage(bmp).toArgb()
+    }
+
+    private fun setBackdrop(t: Title, animate: Boolean) {
+        val iv = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        HeroPreload.backdropFor(t.key)?.let { iv.setImageBitmap(it.asAndroidBitmap()); markFirst() }
+        val big = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val layer = FrameLayout(context).apply { addView(iv, LayoutParams(-1, -1)); addView(big, LayoutParams(-1, -1)) }
+        iv.load(Tmdb.img(t.backdrop, "w1280")) {
+            crossfade(false)
+            listener(onSuccess = { _, _ -> markFirst() })
+        }
+        big.load(Tmdb.img(t.backdrop, "original")) { crossfade(200) }
+        val old = (0 until backdrops.childCount).map { backdrops.getChildAt(it) }
+        backdrops.addView(layer, LayoutParams(-1, -1))
+        if (animate && old.isNotEmpty()) {
+            layer.alpha = 0f
+            layer.animate().alpha(1f).setDuration(300).withEndAction { old.forEach { backdrops.removeView(it) } }.start()
+        } else old.forEach { backdrops.removeView(it) }
+    }
+
+    private fun markFirst() { if (!firstShown) { firstShown = true; onFirstPicture() } }
+
+    private fun bindCopy() {
+        val t = current()
+        val d = details?.takeIf { it.title.key == t?.key }
+        art.bind(t, d)
+        meta.bind(t, d)
+        overview.text = t?.let { shortText(it.overview) } ?: ""
+        val compact = trailerShowing && heroUp
+        meta.visibility = if (compact) View.GONE else View.VISIBLE
+        overview.visibility = if (compact) View.GONE else View.VISIBLE
+    }
+
+    private fun bindDots() {
+        dots.removeAllViews()
+        if (rotation.size < 2) return
+        rotation.indices.forEach { i ->
+            val on = i == index % rotation.size
+            dots.addView(View(context).apply {
+                background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(if (on) 0xFFFFFFFF.toInt() else 0x59FFFFFF) }
+            }, LinearLayout.LayoutParams(dpi(if (on) 11f else 3.5f), dpi(3.5f)).apply { marginEnd = dpi(3f) })
+        }
+    }
+
+    fun setSelected(sel: Boolean, heroUp: Boolean) {
+        val upChanged = this.heroUp != heroUp
+        selected = sel
+        this.heroUp = heroUp
+        pill.animate().cancel()
+        pill.animate().alpha(if (sel) 1f else 0f).setDuration(200).start()
+        updateBorder()
+        if (upChanged) { bindCopy(); updateTrailer() }
+        restartRotation()
+    }
+
+    fun setScreenShown(shown: Boolean) {
+        screenShown = shown
+        updateTrailer()
+        restartRotation()
+    }
+
+    private fun updateBorder() {
+        border.setStroke(dpi(if (selected) 1.25f else 0.5f), if (selected) 0xE6FFFFFF.toInt() else 0x14FFFFFF)
+    }
+
+    /** Plays while the hero is up (also while you're on the top bar); stops the moment you move into the rows. */
+    private fun updateTrailer() {
+        val want = Prefs.trailerAutoplay && heroUp && screenShown
+        val key = details?.takeIf { it.title.key == current()?.key }?.trailerKeys?.firstOrNull()
+        if (!want) { trailer?.release(); trailer?.let { box.removeView(it) }; trailer = null; setTrailerShowing(false); return }
+        val tv = trailer ?: TrailerView(context, 600) { s -> setTrailerShowing(s) }.also {
+            trailer = it
+            box.addView(it, 1, LayoutParams(-1, -1))
+        }
+        tv.play(key)
+    }
+
+    private fun setTrailerShowing(s: Boolean) {
+        if (s == trailerShowing) return
+        trailerShowing = s
+        shade.setPlaying(s)
+        bindCopy()
+    }
+
+    /** Each title plays its trailer and moves on when it ends; titles without one stay ~9s. Paused unless selected. */
+    private fun restartRotation() {
+        rotateJob?.cancel()
+        if (!(selected && heroUp && screenShown) || rotation.size < 2) return
+        rotateJob = scope.launch {
+            delay(4_000)
+            var waited = 0L
+            while (!trailerShowing && waited < 10_000) { delay(250); waited += 250 }
+            if (trailerShowing) {
+                var played = 0L
+                while (trailerShowing && played < 150_000) { delay(500); played += 500 }
+            }
+            rotate(1)
+        }
+    }
+
+    fun release() {
+        rotateJob?.cancel()
+        trailer?.release()
+    }
+}
+
+/** Shade for the hero text; lighter while a trailer plays so the video stays bright. */
+private class ShadeView(ctx: Context) : View(ctx) {
+    private var k = 0f // 0 = picture, 1 = trailer playing
+    private var anim: ValueAnimator? = null
+    private val hPaint = Paint()
+    private val vPaint = Paint()
+    private val bg = Bg.toArgb()
+
+    fun setPlaying(p: Boolean) {
+        anim?.cancel()
+        anim = ValueAnimator.ofFloat(k, if (p) 1f else 0f).apply {
+            duration = 600
+            addUpdateListener { k = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    private fun a(alpha: Float) = (((alpha.coerceIn(0f, 1f)) * 255).toInt() shl 24) or (bg and 0xFFFFFF)
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val edge = 0.97f + (0.55f - 0.97f) * k
+        val mid = 0.55f + (0.12f - 0.55f) * k
+        val bottom = 1f + (0.45f - 1f) * k
+        hPaint.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(a(edge), a(mid), 0), floatArrayOf(0f, 0.45f, 0.75f), Shader.TileMode.CLAMP)
+        vPaint.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(0, 0, a(bottom)), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w, h, hPaint)
+        canvas.drawRect(0f, 0f, w, h, vPaint)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ rows
+
+@SuppressLint("ViewConstructor")
+private class RowView(
+    ctx: Context,
+    val kind: String,
+    title: String,
+    private val scope: CoroutineScope,
+    private val app: AppState,
+    private val movies: List<Title>,
+    private val cw: List<ContinueItem>,
+    target: Int,
+) : FrameLayout(ctx) {
+    val count = if (kind == "cw") cw.size else movies.size
+    var target = target; private set
+    private var pos = target.toFloat()
+    private var anim: ValueAnimator? = null
+    private var active = false
+    private var screenShown = true
+    private val cards = HashMap<Int, CardView>()
+    private val strip = Strip(ctx)
+    private val ring = RingView(ctx)
+    private val info = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; alpha = 0f }
+    private val infoMeta = MetaLineView(ctx, 11.5f)
+    private val infoText = TextView(ctx).apply { style(10.5f, TextSecondary.toArgb(), lines = 3); setLineSpacing(0f, 1.2f) }
+    private var infoJob: Job? = null
+    private var settleJob: Job? = null
+
+    fun titleAt(i: Int): Title? = if (kind == "cw") cw.getOrNull(i)?.title else movies.getOrNull(i)
+
+    init {
+        clipChildren = false
+        val head = TextView(ctx).apply { style(15f, TextPrimary.toArgb(), bold = true); text = title }
+        addView(head, LayoutParams(-2, -2).apply { marginStart = dpi(24f) })
+        addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_SHELF_H)).apply { marginStart = dpi(24f); topMargin = dpi(20f + 5f) })
+        strip.addView(ring)
+        info.addView(infoMeta)
+        info.addView(infoText, LinearLayout.LayoutParams(dpi(N_WIDE), -2).apply { topMargin = dpi(4f) })
+        addView(info, LayoutParams(dpi(N_WIDE), dpi(72f)).apply { marginStart = dpi(24f); topMargin = dpi(20f + 10f + N_SHELF_H + 6f) })
+        syncCards()
+        layoutCards()
+        bindInfo()
+    }
+
+    private fun xAt(i: Int, s: Int): Float = when {
+        i == s -> 0f
+        i > s -> N_WIDE + N_GAP + (i - s - 1) * (N_POSTER + N_GAP)
+        else -> -(s - i) * (N_POSTER + N_GAP)
+    }
+
+    private fun geo(i: Int): Pair<Float, Float> {
+        val s0 = floor(pos).toInt().coerceIn(0, maxOf(0, count - 1))
+        val s1 = (s0 + 1).coerceAtMost(maxOf(0, count - 1))
+        val f = (pos - s0).coerceIn(0f, 1f)
+        val w0 = if (i == s0) N_WIDE else N_POSTER
+        val w1 = if (i == s1) N_WIDE else N_POSTER
+        return (xAt(i, s0) + (xAt(i, s1) - xAt(i, s0)) * f) to (w0 + (w1 - w0) * f)
+    }
+
+    /** Only the cards that can be on screen exist (about three posters past the wide one). */
+    private fun syncCards() {
+        if (count == 0) return
+        val base = floor(pos).toInt().coerceIn(0, count - 1)
+        val lo = minOf(base, target) - 1
+        val hi = maxOf(base, target) + 4
+        val want = (lo..hi).filter { it in 0 until count }.toSet()
+        cards.keys.filter { it !in want }.forEach { i -> cards.remove(i)?.let { strip.removeView(it); it.release() } }
+        for (i in want) {
+            if (cards.containsKey(i)) continue
+            val t = titleAt(i) ?: continue
+            val c = CardView(context, t, if (kind == "cw") cw.getOrNull(i) else null, scope)
+            cards[i] = c
+            strip.addView(c, strip.childCount - 1) // ring stays on top
+            c.wantW = dpi(geo(i).second)
+        }
+        cards.forEach { (i, c) -> c.setNear(abs(i - target) <= 1) }
+    }
+
+    private fun layoutCards() {
+        val h = dpi(N_SHELF_H)
+        for ((i, c) in cards) {
+            val (x, w) = geo(i)
+            val wpx = dpi(w)
+            c.wantW = wpx
+            if (c.width != wpx || c.height != h) {
+                c.measure(MeasureSpec.makeMeasureSpec(wpx, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+                c.layout(0, 0, wpx, h)
+            }
+            c.translationX = dp(x)
+            c.alpha = if (x < 0f) (1f + x / 70f).coerceIn(0f, 1f) else 1f
+            c.setWideness(((w - N_POSTER) / (N_WIDE - N_POSTER)).coerceIn(0f, 1f))
+        }
+        val sel = cards[target]
+        ring.setTarget(sel)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        layoutCards()
+    }
+
+    fun moveTo(t: Int) {
+        target = t
+        syncCards()
+        bindInfo()
+        updateArmed()
+        anim?.cancel()
+        val from = pos
+        anim = ValueAnimator.ofFloat(from, t.toFloat()).apply {
+            duration = 280
+            interpolator = SHELF_EASE
+            addUpdateListener { pos = it.animatedValue as Float; layoutCards() }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) { syncCards(); layoutCards(); updateArmed() }
+            })
+            start()
+        }
+    }
+
+    fun setActive(a: Boolean) {
+        if (a == active) return
+        active = a
+        info.alpha = if (a) 1f else 0f
+        ring.setShown(a)
+        if (!a && target != 0) {
+            // Leaving the row: it'll be back on its first card when you return (never seen happening).
+        }
+        updateArmed()
+    }
+
+    fun setScreenShown(shown: Boolean) { screenShown = shown; updateArmed() }
+
+    /** The selected card's trailer starts ~450ms after you settle on it; Continue Watching looks its link up too. */
+    private fun updateArmed() {
+        settleJob?.cancel()
+        cards.forEach { (i, c) -> if (i != target || !active || !screenShown) c.setArmed(false) }
+        if (!active || !screenShown) return
+        val c = cards[target] ?: return
+        val i = target
+        settleJob = scope.launch {
+            while (anim?.isRunning == true) delay(30)
+            delay(450)
+            if (i != target || !active) return@launch
+            c.setArmed(Prefs.trailerAutoplay)
+            if (kind == "cw") cw.getOrNull(i)?.let { delay(50); Launcher.prefetch(it.title, it.season, it.episode) }
+        }
+    }
+
+    private fun bindInfo() {
+        val t = titleAt(target)
+        infoJob?.cancel()
+        infoMeta.bind(t, t?.let { Tmdb.cachedDetails(it.tmdbId, it.type) })
+        infoText.text = t?.let { shortText(it.overview) } ?: ""
+        if (t != null && Tmdb.cachedDetails(t.tmdbId, t.type) == null) {
+            infoJob = scope.launch {
+                val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
+                if (titleAt(target)?.key == t.key) infoMeta.bind(t, d)
+            }
+        }
+    }
+
+    fun release() {
+        anim?.cancel()
+        settleJob?.cancel()
+        cards.values.forEach { it.release() }
+    }
+}
+
+/**
+ * Holds a row's cards. Cards are placed by hand (moved as GPU layers, resized only when their width changes), so
+ * the normal layout pass leaves them where they are.
+ */
+private class Strip(ctx: Context) : ViewGroup(ctx) {
+    init { clipChildren = false }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+    }
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val h = b - t
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (c is CardView) {
+                val w = c.wantW.takeIf { it > 0 } ?: c.width
+                c.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+                c.layout(0, 0, w, h)
+            } else {
+                c.measure(MeasureSpec.makeMeasureSpec(r - l, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+                c.layout(0, 0, r - l, h)
+            }
+        }
+    }
+}
+
+/** White ring around the selected card, while its row is the one you're on. */
+private class RingView(ctx: Context) : View(ctx) {
+    private var target: View? = null
+    private var shown = false
+    private var a = 0f
+    private var anim: ValueAnimator? = null
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFFFFFF.toInt() }
+    private val rect = RectF()
+
+    init { paint.strokeWidth = dp(2f) }
+
+    fun setTarget(v: View?) { target = v; invalidate() }
+
+    fun setShown(s: Boolean) {
+        if (s == shown) return
+        shown = s
+        anim?.cancel()
+        anim = ValueAnimator.ofFloat(a, if (s) 1f else 0f).apply {
+            duration = 160
+            addUpdateListener { a = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val v = target ?: return
+        if (a <= 0f) return
+        val gap = dp(3.5f)
+        val r = dp(10f) + gap
+        rect.set(v.translationX - gap, -gap, v.translationX + v.width + gap, v.height + gap)
+        paint.alpha = (a * 255).toInt()
+        canvas.drawRoundRect(rect, r, r, paint)
+    }
+}
+
+/** One tile: a poster, opening out to the wide picture with logo (and trailer) when selected. */
+@SuppressLint("ViewConstructor")
+private class CardView(ctx: Context, private val t: Title, private val cwItem: ContinueItem?, private val scope: CoroutineScope) : FrameLayout(ctx) {
+    private val poster = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+    private var wide: FrameLayout? = null
+    private var art: TitleArtView? = null
+    private var trailer: TrailerView? = null
+    private var details: TitleDetails? = Tmdb.cachedDetails(t.tmdbId, t.type)
+    private var flag: TextView? = null
+    private var job: Job? = null
+    private var wideness = 0f
+    var wantW = 0
+
+    init {
+        val r = dp(10f)
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(0, 0, view.width, view.height, r) }
+        }
+        clipToOutline = true
+        setBackgroundColor(Surface2.toArgb())
+        addView(poster, LayoutParams(-1, -1))
+        poster.load(Tmdb.img(t.poster, "w500")) { size(POSTER_SIZE); crossfade(false) }
+        cwItem?.let { item ->
+            if (item.season != null) {
+                flag = TextView(ctx).apply {
+                    text = "S${item.season}:E${item.episode}"
+                    style(10f, 0xFFFFFFFF.toInt(), bold = true)
+                    setPadding(dpi(6f), dpi(3f), dpi(6f), dpi(3f))
+                    background = GradientDrawable().apply { cornerRadius = dp(5f); setColor(0x99000000.toInt()) }
+                    alpha = 0f
+                }
+            }
+        }
+    }
+
+    fun setNear(near: Boolean) {
+        if (!near || wide != null) return
+        val w = FrameLayout(context)
+        val bd = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        bd.load(Tmdb.img(t.backdrop ?: t.poster, "w1280")) { size(WIDE_SIZE); crossfade(false) }
+        w.addView(bd, LayoutParams(-1, -1))
+        w.addView(View(context).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0, 0, 0xB3000000.toInt()))
+        }, LayoutParams(-1, -1))
+        val a = TitleArtView(context, 200f, 60f, 24f)
+        w.addView(a, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { val m = dpi(14f); setMargins(m, m, m, m) })
+        art = a
+        w.alpha = wideness
+        addView(w, 1, LayoutParams(-1, -1))
+        wide = w
+        flag?.let { addView(it, LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { val m = dpi(10f); setMargins(m, m, m, m) }) }
+        cwItem?.takeIf { it.fraction > 0.01f }?.let { item ->
+            addView(object : FrameLayout(context) {
+                override fun onLayout(changed: Boolean, l: Int, tp: Int, r: Int, b: Int) {
+                    super.onLayout(changed, l, tp, r, b)
+                    getChildAt(0)?.layout(0, 0, ((r - l) * item.fraction).toInt(), b - tp)
+                }
+            }.apply { setBackgroundColor(0x40FFFFFF); addView(View(context).apply { setBackgroundColor(Accent.toArgb()) }) },
+                LayoutParams(-1, dpi(4f), Gravity.BOTTOM))
+        }
+        art?.bind(t, details)
+        if (details == null) {
+            job = scope.launch {
+                details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
+                art?.bind(t, details)
+                // Look the trailer up in advance so it's ready to start when you land.
+                details?.trailerKeys?.firstOrNull()?.let { runCatching { Trailers.resolve(it) } }
+            }
+        } else {
+            job = scope.launch { details?.trailerKeys?.firstOrNull()?.let { runCatching { Trailers.resolve(it) } } }
+        }
+    }
+
+    fun setWideness(f: Float) {
+        wideness = f
+        wide?.alpha = f
+        flag?.alpha = f
+    }
+
+    fun setArmed(armed: Boolean) {
+        if (!armed) { trailer?.let { it.release(); wide?.removeView(it) }; trailer = null; return }
+        val w = wide ?: return
+        val tv = trailer ?: TrailerView(context, 150).also { trailer = it; w.addView(it, 1, LayoutParams(-1, -1)) }
+        val key = details?.trailerKeys?.firstOrNull()
+        if (key != null) tv.play(key)
+        else scope.launch {
+            val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
+            details = d
+            if (trailer === tv) tv.play(d?.trailerKeys?.firstOrNull())
+        }
+    }
+
+    fun release() {
+        job?.cancel()
+        trailer?.release()
+        trailer = null
+    }
+}

@@ -263,7 +263,7 @@ fun LoadingOverlay(message: String) {
 }
 
 /** Black-bar sizes already measured, per trailer. */
-private object BarCache {
+internal object BarCache {
     private val map = java.util.concurrent.ConcurrentHashMap<String, Pair<Float, Float>>()
     fun get(k: String) = map[k]
     fun put(k: String, v: Pair<Float, Float>) { map[k] = v }

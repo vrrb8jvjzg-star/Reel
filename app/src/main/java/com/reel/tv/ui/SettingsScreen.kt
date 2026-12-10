@@ -147,6 +147,7 @@ fun SettingsScreen(app: AppState) {
                     item { Header("App") }
                     item { SettingRow("Appearance", "Colours", icon = Icons.Default.Face, modifier = Modifier.focusRequester(mainRows.getValue(SPage.APPEARANCE))) { open(SPage.APPEARANCE) } }
                     item { SettingRow("Live TV", "Playlists, Guide, Hidden Channels", icon = Icons.Default.DateRange, modifier = Modifier.focusRequester(mainRows.getValue(SPage.LIVE))) { open(SPage.LIVE) } }
+                    item { Toggle("New Home (Smoother)", Prefs.nativeHome, v) { Prefs.nativeHome = it } }
                     item { UpdatesRow(app) }
                     item {
                         Spacer(Modifier.height(12.dp))

@@ -219,6 +219,10 @@ fun HomeScreen(app: AppState) {
         heroDetails = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
     }
 
+    if (Prefs.nativeHome && Prefs.hasCatalogue) {
+        NativeHome(app, trendingMovies, trendingShows, cw, rotation)
+        return
+    }
     if (!Prefs.hasCatalogue) {
         SetupPrompt(app)
         return
@@ -566,7 +570,7 @@ private const val HERO_SLOT = 440f // hero + the 10dp gap that matches the one a
 private const val ROW_SLOT = 378f
 
 /** Where Home was (hero or which row), so coming back from a details page lands in the same place. */
-private object HomeMemory {
+internal object HomeMemory {
     var slot = -1
     /** Set after the app's first Home open (only then does focus start on the top bar). */
     var started = false
@@ -1415,7 +1419,7 @@ object LogoCache {
 }
 
 /** Average colour of a small bitmap, pushed brighter and more saturated so it reads as a glow. */
-private fun vividAverage(b: android.graphics.Bitmap): Color {
+internal fun vividAverage(b: android.graphics.Bitmap): Color {
     var r = 0L; var g = 0L; var bl = 0L; var n = 0L
     for (y in 0 until b.height) for (x in 0 until b.width) {
         val c = b.getPixel(x, y)
