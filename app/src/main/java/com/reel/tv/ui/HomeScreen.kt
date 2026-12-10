@@ -219,7 +219,8 @@ fun HomeScreen(app: AppState) {
         heroDetails = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
     }
 
-    if (Prefs.nativeHome && Prefs.hasCatalogue) {
+    // Home is the view-based NativeHome (the old Compose layout below is no longer used).
+    if (Prefs.hasCatalogue) {
         NativeHome(app, trendingMovies, trendingShows, cw, rotation)
         return
     }
