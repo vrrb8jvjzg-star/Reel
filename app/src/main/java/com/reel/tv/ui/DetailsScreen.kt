@@ -93,14 +93,21 @@ fun DetailsScreen(app: AppState, title: Title) {
         if (!isTv || !Prefs.traktLinked) return@LaunchedEffect
         Trakt.showProgress(imdb)?.let { p ->
             Library.setTraktWatched(title, p.watched)
-            traktNext = p.next?.let { EpTarget(it.first, it.second, it.third) }
+            // Trakt can point at an episode that hasn't come out yet: only offer it once it has aired.
+            traktNext = p.next?.takeIf { Tmdb.aired(title.tmdbId, it.first, it.second) }?.let { EpTarget(it.first, it.second, it.third) }
         }
+    }
+    // An "up next" saved earlier may be an episode that isn't out yet: drop it until it airs.
+    var cwUnaired by remember(cw?.season, cw?.episode) { mutableStateOf(false) }
+    LaunchedEffect(cw?.season, cw?.episode) {
+        val c = cw ?: return@LaunchedEffect
+        if (isTv && c.upNext && c.season != null && c.episode != null) cwUnaired = !Tmdb.aired(title.tmdbId, c.season, c.episode)
     }
 
     // Where "Resume / Play" goes when no episode is highlighted.
     val resumeTarget: EpTarget? = when {
         !isTv -> null
-        cw?.season != null && cw.episode != null -> EpTarget(cw.season, cw.episode, cw.episodeName)
+        cw?.season != null && cw.episode != null && !cwUnaired -> EpTarget(cw.season, cw.episode, cw.episodeName)
         traktNext != null -> traktNext
         else -> EpTarget(details?.seasons?.firstOrNull()?.number ?: 1, 1, null)
     }
@@ -160,10 +167,11 @@ fun DetailsScreen(app: AppState, title: Title) {
     var showEpisodes by rememberSaveable(title.key) { mutableStateOf(false) }
     if (!showEpisodes) {
         val r = resumeTarget
-        val hasHistory = cw != null || traktNext != null || traktWatched[title.key]?.isNotEmpty() == true
+        // "Resume" only when there's a real, released episode to go to; otherwise start from the beginning.
+        val hasHistory = (cw != null && !cwUnaired) || traktNext != null
         val inProgress = cw != null && !cw.upNext && cw.durationMs > 0 && cw.positionMs > 0 &&
             r != null && cw.season == r.season && cw.episode == r.episode
-        val label = if (hasHistory && r != null) "Resume S${r.season}E${r.episode}" else "Play S${r?.season ?: 1}E${r?.episode ?: 1}"
+        val label = if (hasHistory && r != null) "Resume S${r.season}:E${r.episode}" else "Play S${r?.season ?: 1}:E${r?.episode ?: 1}"
         val left = if (inProgress) ((cw!!.durationMs - cw.positionMs) / 60_000L).toInt().coerceAtLeast(1) else null
         TitlePage(
             app, title, details, inList, playFocus, playLabel = label,

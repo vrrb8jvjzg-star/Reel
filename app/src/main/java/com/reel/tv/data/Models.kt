@@ -137,7 +137,7 @@ data class PlayRequest(
     val isEpisode get() = season != null && episode != null
 
     val displayTitle: String
-        get() = if (isEpisode) "${title.name} · S${season}E${episode}" + (episodeName?.let { " · $it" } ?: "") else title.name
+        get() = if (isEpisode) "${title.name} · S${season}:E${episode}" + (episodeName?.let { " · $it" } ?: "") else title.name
 
     fun toJson(): String = JSONObject()
         .put("title", title.toJson()).put("imdb", imdbId)

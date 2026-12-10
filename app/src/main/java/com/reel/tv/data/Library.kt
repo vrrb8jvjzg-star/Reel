@@ -179,6 +179,17 @@ object Library {
         persist()
     }
 
+    /** Drops "up next" entries for episodes that haven't aired yet (e.g. a new season announced without a date). */
+    suspend fun pruneUnaired() {
+        val bad = continueWatching.value.filter { c ->
+            c.upNext && c.season != null && c.episode != null &&
+                runCatching { !Tmdb.aired(c.title.tmdbId, c.season, c.episode) }.getOrDefault(false)
+        }.map { it.title.key }.toSet()
+        if (bad.isEmpty()) return
+        continueWatching.value = continueWatching.value.filterNot { it.title.key in bad }
+        persist()
+    }
+
     fun removeContinue(t: Title) {
         continueWatching.value = continueWatching.value.filterNot { it.title.key == t.key }
         persist()

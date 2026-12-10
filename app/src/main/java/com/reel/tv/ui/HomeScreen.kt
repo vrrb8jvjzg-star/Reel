@@ -122,6 +122,10 @@ fun HomeScreen(app: AppState) {
     val prefsVersion by Prefs.version.collectAsState()
     val traktSynced by Trakt.synced.collectAsState()
     val cw by Library.continueWatching.collectAsState()
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(6000) // well after Home has settled
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Library.pruneUnaired() }
+    }
     val liveChannels by LiveStore.channels.collectAsState()
     val liveRecents by LiveStore.recents.collectAsState()
     val epgVersion by Epg.version.collectAsState()

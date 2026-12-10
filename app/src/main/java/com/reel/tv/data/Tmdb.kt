@@ -102,7 +102,8 @@ object Tmdb {
             .also { Trailers.registerAlternates(it) }
 
         val seasons = o.optJSONArray("seasons")?.objects().orEmpty()
-            .filter { it.optInt("season_number") > 0 && it.optInt("episode_count") > 0 }
+            // Only seasons with a confirmed date (announced-but-undated ones stay hidden).
+            .filter { it.optInt("season_number") > 0 && it.optInt("episode_count") > 0 && it.str("air_date") != null }
             .map { SeasonInfo(it.optInt("season_number"), it.optString("name"), it.optInt("episode_count")) }
 
         val runtime = if (type == MediaType.MOVIE) o.optInt("runtime").takeIf { it > 0 }
@@ -156,8 +157,9 @@ object Tmdb {
         return pick("GB") ?: pick("US")
     }
 
+    /** A season's episodes, leaving out any without a confirmed air date. */
     suspend fun season(id: Int, season: Int): List<Episode> =
-        call("/tv/$id/season/$season").optJSONArray("episodes")?.objects().orEmpty().map {
+        call("/tv/$id/season/$season").optJSONArray("episodes")?.objects().orEmpty().filter { it.str("air_date") != null }.map {
             Episode(
                 season = season,
                 number = it.optInt("episode_number"),
@@ -168,6 +170,13 @@ object Tmdb {
                 airDate = it.str("air_date"),
             )
         }
+
+    /** True once (season, episode) has actually aired. */
+    suspend fun aired(id: Int, season: Int, episode: Int): Boolean {
+        val today = java.time.LocalDate.now().toString()
+        val e = runCatching { season(id, season) }.getOrNull()?.firstOrNull { it.number == episode } ?: return false
+        return e.airDate != null && e.airDate <= today
+    }
 
     /** The episode after (season, episode), or null if this was the last aired one. */
     suspend fun nextEpisode(id: Int, season: Int, episode: Int): Episode? {
