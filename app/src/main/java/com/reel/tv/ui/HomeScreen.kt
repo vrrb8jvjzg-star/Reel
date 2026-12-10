@@ -128,6 +128,7 @@ fun HomeScreen(app: AppState) {
 
     // Last session's trending lists show instantly on a cold start (then refresh quietly), so the hero
     // doesn't wait for Trakt + TMDB before it can show anything.
+    val appCtx = LocalContext.current.applicationContext
     val homeCache = LocalContext.current.getSharedPreferences("home_cache", android.content.Context.MODE_PRIVATE)
     fun loadCached(k: String) = runCatching {
         org.json.JSONArray(homeCache.getString(k, "[]")).let { a -> (0 until a.length()).map { Title.fromJson(a.getJSONObject(it)) } }
@@ -163,7 +164,7 @@ fun HomeScreen(app: AppState) {
             // Next launch's first hero (first trending film) gets its picture and logo saved ready to show.
             (trendingMovies.firstOrNull() ?: trendingShows.firstOrNull())?.let { first ->
                 val d = runCatching { Tmdb.details(first.tmdbId, first.type) }.getOrNull()
-                HeroPreload.save(ctx, first, d?.logo)
+                HeroPreload.save(appCtx, first, d?.logo)
             }
         }
     }
