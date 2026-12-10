@@ -241,7 +241,7 @@ class PlayerActivity : ComponentActivity() {
         val load = DefaultLoadControl.Builder()
             // Start once 1s is buffered (was 2.5s); keep filling well ahead after that.
             .setBufferDurationsMs(30_000, 120_000, 1_000, 2_500)
-            .setTargetBufferBytes(160 * 1024 * 1024)
+            .setTargetBufferBytes(96 * 1024 * 1024) // kept modest: this TV has little memory
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val dataSource = OkHttpDataSource.Factory(Http.client).setUserAgent(Http.UA)
@@ -263,6 +263,7 @@ class PlayerActivity : ComponentActivity() {
         override fun onPlaybackStateChanged(state: Int) {
             val b = state == Player.STATE_BUFFERING
             if (overlay.value.buffering != b) overlay.value = overlay.value.copy(buffering = b)
+            if (state == Player.STATE_READY) com.reel.tv.Perf.step("ready")
             if (state == Player.STATE_READY) {
                 setStatus(null)
                 val r = req
@@ -301,6 +302,11 @@ class PlayerActivity : ComponentActivity() {
             sourceFailed(error.errorCodeName)
         }
 
+        override fun onRenderedFirstFrame() {
+            com.reel.tv.Perf.step("picture")
+            if (Prefs.perfOverlay) com.reel.tv.Perf.playSummary()?.let { flash("Play timings: $it", 8000) }
+        }
+
         override fun onTracksChanged(tracks: Tracks) {
             player.videoFormat?.frameRate?.let { matchFrameRate(it) }
             reapplySubtitleChoice()
@@ -325,8 +331,9 @@ class PlayerActivity : ComponentActivity() {
         val src = r.sources[i]
         setStatus("${r.displayTitle}\n${describe(src)}")
         lifecycleScope.launch {
+            com.reel.tv.Perf.step("player")
             val url = try {
-                Debrid.resolve(src, r.season, r.episode)
+                Debrid.resolve(src, r.season, r.episode).also { com.reel.tv.Perf.step("link") }
             } catch (c: CancellationException) {
                 throw c
             } catch (e: Exception) {

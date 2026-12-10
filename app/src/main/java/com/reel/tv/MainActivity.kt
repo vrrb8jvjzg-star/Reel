@@ -478,13 +478,18 @@ private fun PerfMeter(modifier: Modifier) {
         var frames = 0
         var slow = 0
         var worst = 0L
+        var blame = ""
         while (true) {
             androidx.compose.runtime.withFrameNanos { t ->
                 if (last != 0L) {
                     val ms = (t - last) / 1_000_000
                     frames++
                     if (ms > 34) slow++
-                    if (ms > worst) worst = ms
+                    if (ms > worst) {
+                        worst = ms
+                        val since = android.os.SystemClock.uptimeMillis() - com.reel.tv.Perf.lastMarkAt
+                        blame = if (ms > 60 && com.reel.tv.Perf.lastMark.isNotBlank() && since < 3000) " (${com.reel.tv.Perf.lastMark} +${since}ms)" else ""
+                    }
                 }
                 last = t
                 if (windowStart == 0L) windowStart = t
@@ -492,8 +497,8 @@ private fun PerfMeter(modifier: Modifier) {
                     val rt = Runtime.getRuntime()
                     val heap = (rt.totalMemory() - rt.freeMemory()) / 1_048_576
                     val native = android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576
-                    text = "${frames / 2} fps · ${slow} stutters · worst ${worst}ms · mem ${heap}+${native}MB"
-                    frames = 0; slow = 0; worst = 0; windowStart = t
+                    text = "${frames / 2} fps · ${slow} stutters · worst ${worst}ms$blame · mem ${heap}+${native}MB"
+                    frames = 0; slow = 0; worst = 0; blame = ""; windowStart = t
                 }
             }
         }

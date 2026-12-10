@@ -332,7 +332,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
 
     DisposableEffect(Unit) {
         val l = object : Player.Listener {
-            override fun onRenderedFirstFrame() { showing = true }
+            override fun onRenderedFirstFrame() { showing = true; com.reel.tv.Perf.mark("trailer shown") }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) showing = false }
             override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
                 if (v.height > 0 && v.width > 0) ratio = v.width * v.pixelWidthHeightRatio / v.height
@@ -628,6 +628,7 @@ class TrailerHandle internal constructor() {
 
     /** Shows the picture on [view]; the surface is handed over and taken back on the trailer thread. */
     fun attach(view: TextureView) {
+        com.reel.tv.Perf.mark("trailer attach")
         view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             var surface: android.view.Surface? = null
             override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
@@ -670,6 +671,7 @@ object TrailerPlayers {
     }
 
     fun recycle(h: TrailerHandle, l: Player.Listener) {
+        com.reel.tv.Perf.mark("trailer stop")
         h.run {
             removeListener(l)
             stop()

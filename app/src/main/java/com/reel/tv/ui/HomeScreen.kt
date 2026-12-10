@@ -361,61 +361,31 @@ fun HomeScreen(app: AppState) {
             "ts" -> trendingShows.getOrNull(i)?.let { app.openDetails(it) }
         }
     }
-    // Backlight: a soft glow in the hero picture's own colour, behind the hero while it's selected.
-    var glowColor by remember { mutableStateOf(Color(0xFF6A5ACD)) }
-    LaunchedEffect(heroTitle?.backdrop) {
-        val path = heroTitle?.backdrop ?: return@LaunchedEffect
-        val bmp = runCatching {
-            val r = coil.Coil.imageLoader(ctx).execute(
-                coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(path, "w300")).size(24, 14).allowHardware(false).build()
-            )
-            (r.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-        }.getOrNull() ?: return@LaunchedEffect
-        glowColor = vividAverage(bmp)
-    }
-    val glowAlpha by animateFloatAsState(if (heroHasFocus) 1f else 0f, tween(if (heroHasFocus) 350 else 90), label = "heroGlow")
-    val glowBitmap = remember { GlowCache() }
-    val glowColorAnim by androidx.compose.animation.animateColorAsState(glowColor, tween(500), label = "heroGlowColor")
-    run {
-        Box(
-            Modifier.offset {
-                val v = slotPos.value
-                val heroY = PAGE_TOP - (if (v <= 0f) (v + 1f) * HERO_SLOT else HERO_SLOT + v * ROW_SLOT)
-                androidx.compose.ui.unit.IntOffset(0, heroY.dp.roundToPx())
-            }.padding(horizontal = 40.dp).fillMaxWidth().height(HERO_H.dp)
-                .graphicsLayer { alpha = glowAlpha }
-                .drawBehind {
-                    // The glow is painted once into a small picture and then just stretched into place, so it costs
-                    // a single image draw per frame (as smooth as the 14-layer version, without the heavy drawing).
-                    val pad = 34.dp.toPx()
-                    val key = Triple(glowColor.value, size.width.toInt(), size.height.toInt())
-                    val img = glowBitmap.value?.takeIf { glowBitmap.key == key } ?: run {
-                        val scale = 1f / 6f
-                        val bw = ((size.width + pad * 2) * scale).toInt().coerceAtLeast(8)
-                        val bh = ((size.height + pad * 2) * scale).toInt().coerceAtLeast(8)
-                        val bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888)
-                        val c = android.graphics.Canvas(bmp)
-                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = glowColor.copy(alpha = 0.075f).toArgb()
-                        }
-                        val steps = 14
-                        for (k in steps downTo 1) {
-                            val g = pad * k / steps
-                            val l = (pad - g) * scale; val t = (pad - g) * scale
-                            val r = (pad + size.width + g) * scale; val btm = (pad + size.height + g) * scale
-                            val rad = (16.dp.toPx() + g) * scale
-                            c.drawRoundRect(l, t, r, btm, rad, rad, paint)
-                        }
-                        bmp.asImageBitmap().also { glowBitmap.value = it; glowBitmap.key = key }
-                    }
-                    drawImage(
-                        img,
-                        dstOffset = androidx.compose.ui.unit.IntOffset(-pad.toInt(), -pad.toInt()),
-                        dstSize = androidx.compose.ui.unit.IntSize((size.width + pad * 2).toInt(), (size.height + pad * 2).toInt()),
-                        filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+    // DebridStream-style backdrop: the hero's picture fills the whole page behind it, softly, fading down into the
+    // page colour. A small (w300) copy stretched to full screen is naturally soft and costs one image draw.
+    val ambient by animateFloatAsState(if (slot < 0) 1f else 0f, tween(if (slot < 0) 450 else 250), label = "ambient")
+    if (ambient > 0.01f) {
+        androidx.compose.animation.Crossfade(
+            targetState = heroTitle?.backdrop, animationSpec = tween(500), label = "ambientImage",
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = ambient
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+            },
+        ) { path ->
+            Box(Modifier.fillMaxSize()) {
+                if (path != null) AsyncImage(
+                    coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(path, "w300")).size(300, 169).build(),
+                    null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Bg.copy(alpha = 0.45f), 0.5f to Bg.copy(alpha = 0.62f), 0.85f to Bg.copy(alpha = 0.92f), 1f to Bg,
+                        )
                     )
-                }
-        )
+                )
+            }
+        }
     }
     Box(
         Modifier.fillMaxSize()
@@ -429,6 +399,7 @@ fun HomeScreen(app: AppState) {
                 if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN &&
                     code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return@onPreviewKeyEvent false
                 if (k.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent true
+                com.reel.tv.Perf.mark(when (code) { KeyEvent.KEYCODE_DPAD_UP -> "UP"; KeyEvent.KEYCODE_DPAD_DOWN -> "DOWN"; KeyEvent.KEYCODE_DPAD_LEFT -> "LEFT"; else -> "RIGHT" })
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
                         if (k.repeatCount > 0) return@onPreviewKeyEvent true

@@ -20,14 +20,19 @@ object Launcher {
         // Films and shows only use debrid links; IPTV lives entirely in the Live TV tab.
         val vodOn = false
         if (!Prefs.hasLinkSources && !vodOn) throw IllegalStateException("Turn on a link source in Settings")
-        val imdb = imdbFor(t)
-        Ranker.runtimeMin = runCatching { Tmdb.details(t.tmdbId, t.type).runtime }.getOrNull() ?: if (s != null) 50 else 120
+        val d = Tmdb.details(t.tmdbId, t.type)
+        val imdb = d.imdbId ?: throw IllegalStateException("No IMDb id for ${t.name}, so addons can't find it")
+        Ranker.runtimeMin = d.runtime ?: if (s != null) 50 else 120
         val streams = async { if (!Prefs.hasLinkSources) emptyList() else Addons.streams(t.type, imdb, s, e) }
         val vod = async { if (vodOn) runCatching { com.reel.tv.data.live.Vod.find(t, s, e) }.getOrDefault(emptyList()) else emptyList() }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }
         val ranked = Ranker.rank(Debrid.markCached(streams.await())) + vod.await()
         if (ranked.isEmpty()) throw IllegalStateException("No sources found")
-        Found(imdb, ranked, subs.await()).also { cache[key(t, s, e)] = System.currentTimeMillis() to it }
+        // Turn the top link into a playable address straight away, while the rest finishes.
+        Debrid.prewarm(ranked.firstOrNull(), s, e)
+        // Subtitles never hold up playback: whatever has arrived within half a second goes with it.
+        val subList = kotlinx.coroutines.withTimeoutOrNull(500) { subs.await() } ?: emptyList<Sub>().also { subs.cancel() }
+        Found(imdb, ranked, subList).also { cache[key(t, s, e)] = System.currentTimeMillis() to it }
     }
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Found>>()

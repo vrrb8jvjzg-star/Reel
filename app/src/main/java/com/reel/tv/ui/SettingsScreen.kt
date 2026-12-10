@@ -171,8 +171,7 @@ fun SettingsScreen(app: AppState) {
                     }
                     item { Header("Extra addons") }
                     item {
-                        KeyField("Extra addons (optional, one per line)", Prefs.addons, v, singleLine = false) { Prefs.addons = it }
-                        Text("Stremio addons (…/manifest.json) or a DebridStream scraper list. Every link is checked against your debrid account.", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                        KeyField("Extra addons", Prefs.addons, v, singleLine = false) { Prefs.addons = it }
                     }
                 }
                 SPage.DEBRID -> {
@@ -182,6 +181,7 @@ fun SettingsScreen(app: AppState) {
                             SettingRow(
                                 dp.label, if (Prefs.debridProvider == dp) "On" else "Off", switch = Prefs.debridProvider == dp,
                                 modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                                logoUrl = debridLogo(dp),
                             ) { Prefs.debridProvider = dp }
                         }
                     }
@@ -220,7 +220,6 @@ fun SettingsScreen(app: AppState) {
                     item { Toggle("Prefer HDR", Prefs.preferHDR, v) { Prefs.preferHDR = it } }
                     item { Toggle("Prefer 3D", Prefs.prefer3D, v) { Prefs.prefer3D = it } }
                     item { Cycle("Prefer link language", Prefs.linkLanguage, linkLanguages, v) { Prefs.linkLanguage = it } }
-                    item { Cycle("Source type", Prefs.preferRemux, listOf(true to "Remux / BluRay first", false to "Smaller WEB files first"), v) { Prefs.preferRemux = it } }
                 }
                 SPage.PLAYBACK -> {
                     item { Toggle("Autoplay next episode", Prefs.autoplayNext, v, Modifier.focusRequester(first)) { Prefs.autoplayNext = it } }
@@ -245,6 +244,16 @@ fun SettingsScreen(app: AppState) {
             }
         }
     }
+}
+
+/** Each service's own site icon, fetched from the web (shown on the Debrid Service page). */
+private fun debridLogo(dp: DebridProvider): String {
+    val domain = when (dp) {
+        DebridProvider.PREMIUMIZE -> "premiumize.me"
+        DebridProvider.REALDEBRID -> "real-debrid.com"
+        DebridProvider.TORBOX -> "torbox.app"
+    }
+    return "https://www.google.com/s2/favicons?domain=$domain&sz=128"
 }
 
 private fun pageIcon(p: SPage) = when (p) {
@@ -304,20 +313,40 @@ private fun KeyField(
     onSave: (String) -> Unit,
 ) {
     var text by remember(version) { mutableStateOf(value) }
-    TvTextField(
-        value = text,
-        onValueChange = { text = it; onSave(it) },
-        label = label,
-        singleLine = singleLine,
-        minLines = if (singleLine) 1 else 3,
-        modifier = modifier.fillMaxWidth(),
-    )
+    var editing by remember { mutableStateOf(false) }
+    var refocusRow by remember { mutableStateOf(false) }
+    val rowFocus = remember { FocusRequester() }
+    val fieldFocus = remember { FocusRequester() }
+    if (!editing) {
+        // Keys stay hidden behind a row: press OK to change them.
+        val shown = when {
+            text.isBlank() -> "Not added · press OK to add"
+            !singleLine -> "${text.lines().count { it.isNotBlank() }} added · press OK to edit"
+            else -> "Added · ••••${text.trim().takeLast(4)} · press OK to change"
+        }
+        SettingRow(label, shown, icon = Icons.Default.Edit, modifier = modifier.focusRequester(rowFocus)) { editing = true }
+        LaunchedEffect(refocusRow) { if (refocusRow) { delay(60); runCatching { rowFocus.requestFocus() }; refocusRow = false } }
+    } else {
+        var had by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { delay(60); runCatching { fieldFocus.requestFocus() } }
+        TvTextField(
+            value = text,
+            onValueChange = { text = it; onSave(it) },
+            label = label,
+            singleLine = singleLine,
+            minLines = 1,
+            modifier = modifier.fillMaxWidth().focusRequester(fieldFocus)
+                .onFocusChanged { if (it.hasFocus) had = true else if (had) editing = false },
+            onAction = { editing = false; refocusRow = true },
+        )
+    }
 }
 
 @Composable
 private fun SettingRow(
     label: String, value: String, switch: Boolean? = null,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null, modifier: Modifier = Modifier, onClick: () -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null, modifier: Modifier = Modifier,
+    logoUrl: String? = null, onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     Row(
@@ -330,7 +359,13 @@ private fun SettingRow(
             .padding(horizontal = 22.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        if (logoUrl != null) {
+            coil.compose.AsyncImage(
+                logoUrl, null,
+                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)).background(Color.White).padding(3.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+        } else if (icon != null) {
             Icon(icon, null, tint = if (focused) Color.Black else TextPrimary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(14.dp))
         }
@@ -341,9 +376,10 @@ private fun SettingRow(
         if (switch != null) {
             Box(
                 Modifier.size(40.dp, 22.dp).clip(RoundedCornerShape(11.dp))
-                    .background(if (switch) Accent else Color.White.copy(alpha = 0.2f)).padding(3.dp),
+                    .background(if (switch) Accent else if (focused) Color.Black.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.2f))
+                    .padding(3.dp),
                 contentAlignment = if (switch) Alignment.CenterEnd else Alignment.CenterStart,
-            ) { Box(Modifier.size(16.dp).clip(RoundedCornerShape(8.dp)).background(Color.White)) }
+            ) { Box(Modifier.size(16.dp).clip(RoundedCornerShape(8.dp)).background(if (!switch && focused) Color(0xFF6B6F7A) else Color.White)) }
         } else {
             Text("›", color = if (focused) Color.DarkGray else TextSecondary, fontSize = 20.sp)
         }

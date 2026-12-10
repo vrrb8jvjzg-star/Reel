@@ -141,9 +141,11 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     fun play(t: Title, s: Int?, e: Int?, episodeName: String?, chooseSource: Boolean = false) {
         job?.cancel()
         loading = if (s != null) "Finding sources for S${s}E$e…" else "Finding sources…"
+        com.reel.tv.Perf.playStart()
         job = scope.launch {
             try {
                 val found = Launcher.cached(t, s, e) ?: Launcher.find(t, s, e)
+                com.reel.tv.Perf.step("links")
                 loading = null
                 if (Prefs.autoplay && !chooseSource) Launcher.play(ctx, t, found, 0, s, e, episodeName)
                 else push(Screen.Sources(t, found, s, e, episodeName))

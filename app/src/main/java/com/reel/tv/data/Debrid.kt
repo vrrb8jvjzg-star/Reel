@@ -1,6 +1,7 @@
 package com.reel.tv.data
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -21,8 +22,36 @@ object Debrid {
     }
 
     /** A direct, seekable link for this source. Addon links are already resolved; bare hashes go to your debrid service. */
+    private val resolved = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<String>>()
+    private val warmScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private fun rkey(s: Source, season: Int?, episode: Int?) = "${s.infoHash}|${s.filename}|$season|$episode"
+
+    /** Starts turning the best link into a playable address in the background, so Play doesn't wait for it. */
+    fun prewarm(source: Source?, season: Int?, episode: Int?) {
+        if (source == null || source.url != null || source.infoHash == null || Prefs.debridKey.isBlank()) return
+        val k = rkey(source, season, episode)
+        if (resolved[k]?.let { System.currentTimeMillis() - it.first < 30 * 60_000 } == true) return
+        pending.computeIfAbsent(k) {
+            warmScope.async { resolveNow(source, season, episode) }.also { d -> d.invokeOnCompletion { pending.remove(k) } }
+        }
+    }
+
     suspend fun resolve(source: Source, season: Int?, episode: Int?): String {
         source.url?.let { return it }
+        val k = rkey(source, season, episode)
+        resolved[k]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000 }?.let { return it.second }
+        pending[k]?.let { d -> runCatching { return d.await() } }
+        return resolveNow(source, season, episode)
+    }
+
+    private suspend fun resolveNow(source: Source, season: Int?, episode: Int?): String {
+        val url = resolveHashed(source, season, episode)
+        resolved[rkey(source, season, episode)] = System.currentTimeMillis() to url
+        return url
+    }
+
+    private suspend fun resolveHashed(source: Source, season: Int?, episode: Int?): String {
         val hash = source.infoHash ?: throw IllegalStateException("Source has no link")
         if (Prefs.debridKey.isBlank()) throw IllegalStateException("Add your ${provider.label} API key in Settings")
         return when (provider) {
