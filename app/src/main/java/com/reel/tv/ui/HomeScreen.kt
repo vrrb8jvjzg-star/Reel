@@ -233,12 +233,16 @@ fun HomeScreen(app: AppState) {
     // Which slot is at the top: -1 = the hero, 0.. = rows. Rows loop going down (the index just keeps counting),
     // and each slot slides up out of view under the top bar, like DebridStream.
     var slot by remember { mutableIntStateOf(HomeMemory.slot) }
+    var keptSlot by remember { mutableIntStateOf(HomeMemory.slot) }
     val slotPos = remember { androidx.compose.animation.core.Animatable(HomeMemory.slot.toFloat()) }
     LaunchedEffect(slot) {
         HomeMemory.slot = slot
         withFrameNanos { } // let the frame that rebuilds the page for the new row finish before the slide starts
         // Even ease in and out: no fast jump followed by a slow creep at the end.
         slotPos.animateTo(slot.toFloat(), tween(300, easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0f, 0.58f, 1f)))
+        // Rows that have slid out of view are only taken down once everything is still, never on the slide's last frame.
+        delay(250)
+        keptSlot = slot
     }
     // Selected card in each visible row (by slot). Rows that leave the screen are put back to their first card.
     val targets = HomeMemory.targets
@@ -246,7 +250,9 @@ fun HomeScreen(app: AppState) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     // The trailer keeps playing until the hero has completely slid away, so nothing on it changes mid-move.
-    val heroVisible by remember { derivedStateOf { slot == -1 || slotPos.value < -0.02f } }
+    // The hero's trailer stops the moment you press down: that work lands in the frame before the slide starts,
+    // instead of on the slide's last frame (which showed as a little jump at the end, worst after a trailer).
+    val heroVisible = slot == -1
     val heroFocus = rememberRestoringFocus(app, screen, "hero", isDefault = false)
     // Opening Reel starts on the top bar (Home tab): trailers play, View Details stays hidden.
     LaunchedEffect(Unit) {
@@ -342,8 +348,8 @@ fun HomeScreen(app: AppState) {
     val n = rows.size
     fun rowCount(j: Int): Int = when (rows.getOrNull(((j % maxOf(n, 1)) + maxOf(n, 1)) % maxOf(n, 1))) {
         "cw" -> cw.size
-        "tm" -> trendingMovies.size.coerceAtMost(20)
-        "ts" -> trendingShows.size.coerceAtMost(20)
+        "tm" -> trendingMovies.size.coerceAtMost(30)
+        "ts" -> trendingShows.size.coerceAtMost(30)
         else -> 0
     }
     // Rows out of sight go back to their first card (never seen happening).
@@ -439,12 +445,16 @@ fun HomeScreen(app: AppState) {
         fun slotY(j: Float): Float = if (j <= 0f) (j + 1f) * HERO_SLOT else HERO_SLOT + j * ROW_SLOT
         // Only the set of slots is decided here (changes once per row); the sliding itself is applied while laying out,
         // so the page isn't rebuilt on every animation frame (that's what made moves jump then creep on the Fire TV).
-        val baseSlot by remember { derivedStateOf { kotlin.math.floor(slotPos.value).toInt() } }
+
         // Everything disappears as it slides up under the top bar. Slots move as GPU layers, so sliding doesn't
         // redraw their pictures every frame (the Fire TV was dropping frames, which looked like a jump then a creep).
         Box(Modifier.fillMaxSize().padding(top = PAGE_TOP.dp).clipToBounds()) {
-        val firstSlot = baseSlot - 1
-        for (j in firstSlot..firstSlot + 3) {
+        // Rows are built when you press (in the frame before the slide begins) and removed after it has settled, so
+        // nothing is built or thrown away while the page is moving.
+        val nearKept = kotlin.math.abs(slot - keptSlot) <= 2
+        val lo = (if (nearKept) minOf(slot, keptSlot) else slot) - 1
+        val hi = (if (nearKept) maxOf(slot, keptSlot) else slot) + 2
+        for (j in lo..hi) {
             if (j < -1 || (j >= 0 && n == 0)) continue
             val h = if (j < 0) HERO_SLOT else ROW_SLOT
             fun yNow(): Float = PAGE_TOP + slotY(j.toFloat()) - slotY(slotPos.value)
@@ -464,7 +474,7 @@ fun HomeScreen(app: AppState) {
                     onTrailerShowing = { trailerShowing = it },
                 )
                 HeroCopy(
-                    heroTitle, heroDetails, compact = trailerShowing,
+                    heroTitle, heroDetails, compact = trailerShowing && slot == -1,
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 36.dp, bottom = 34.dp),
                 ) {
                     // Only shows once you move down onto the hero.
@@ -496,7 +506,7 @@ fun HomeScreen(app: AppState) {
                         val target = (targets[j] ?: 0).coerceIn(0, maxOf(0, rowCount(j) - 1))
                         when (kind) {
                             "cw" -> ShelfRow(
-                                "Continue Watching", cw.size, allWide = false, target = target, active = active, visible = onScreen,
+                                "Continue Watching", cw.size, allWide = false, target = target, active = active, visible = { onScreen },
                                 info = { i -> cw.getOrNull(i)?.let { TrendingInfo(it.title) } },
                             ) { i, wide, near, settled ->
                                 TrendingShelfCard(cw[i].title, wide, near, settled)
@@ -506,7 +516,7 @@ fun HomeScreen(app: AppState) {
                                 val list = if (kind == "tm") trendingMovies else trendingShows
                                 ShelfRow(
                                     if (kind == "tm") "Trending Movies" else "Trending TV Shows", list.size.coerceAtMost(30), allWide = false,
-                                    target = target, active = active, visible = onScreen,
+                                    target = target, active = active, visible = { onScreen },
                                     info = { i -> list.getOrNull(i)?.let { TrendingInfo(it) } },
                                 ) { i, wide, near, settled -> TrendingShelfCard(list[i], wide, near, settled) }
                             }
@@ -1166,14 +1176,14 @@ private fun ShelfRow(
     allWide: Boolean,
     target: Int,
     active: Boolean,
-    visible: Boolean,
+    visible: () -> Boolean,
     info: (@Composable (Int) -> Unit)? = null,
     card: @Composable BoxScope.(i: Int, wideness: () -> Float, near: Boolean, settled: Boolean) -> Unit,
 ) {
     if (count == 0) return
     val pos = remember { androidx.compose.animation.core.Animatable(target.toFloat()) }
     LaunchedEffect(target) {
-        if (visible) pos.animateTo(target.toFloat(), tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        if (visible()) pos.animateTo(target.toFloat(), tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
         else pos.snapTo(target.toFloat())
     }
     val ring by animateFloatAsState(if (active) 1f else 0f, tween(160), label = "shelfRing")
