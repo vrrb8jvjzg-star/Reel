@@ -116,6 +116,7 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
             previous?.uncaughtException(t, e)
         }
         Prefs.init(this)
+        Thread { com.reel.tv.ui.HeroPreload.load(this) }.start()
         Schemes.load()
         Library.init(this)
         DeviceCaps.init(this)
@@ -265,6 +266,7 @@ private fun StartupSplash(app: AppState, top: Screen) {
         kotlinx.coroutines.delay(700)
         // Hold until Home's first picture is ready (it signals within 2.5s at most), so nothing pops in after.
         androidx.compose.runtime.snapshotFlow { app.homeReady || top != Screen.Home }.first { it }
+        while (!com.reel.tv.ui.HeroPreload.loaded) kotlinx.coroutines.delay(20)
         show = false
     }
     androidx.compose.animation.AnimatedVisibility(

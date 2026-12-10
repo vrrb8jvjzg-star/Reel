@@ -30,12 +30,14 @@ object Addons {
                     .getOrDefault(emptyList())
             }
         }
-        // Don't wait for the slowest link finder: after 1.8s use what's in (if there's a decent amount),
-        // otherwise give the rest up to 5s more. Late finders are dropped.
+        // Don't wait for the slowest link finder, but never at the cost of your preferences: after 1.5s, stop as
+        // soon as a link matching your top filter preferences is in (4K/HDR/audio as set). Otherwise keep waiting,
+        // up to 7s in all, for one to turn up; after that use the best of what's arrived.
         fun done() = jobs.filter { it.isCompleted }.flatMap { runCatching { it.getCompleted() }.getOrDefault(emptyList()) }
-        if (kotlinx.coroutines.withTimeoutOrNull(1_800) { jobs.awaitAll() } == null && done().size < 8) {
-            kotlinx.coroutines.withTimeoutOrNull(5_000) {
-                while (done().size < 8 && jobs.any { !it.isCompleted }) kotlinx.coroutines.delay(100)
+        fun goodEnough() = done().let { d -> d.any { Ranker.ideal(it) } }
+        if (kotlinx.coroutines.withTimeoutOrNull(1_500) { jobs.awaitAll() } == null && !goodEnough()) {
+            kotlinx.coroutines.withTimeoutOrNull(5_500) {
+                while (!goodEnough() && jobs.any { !it.isCompleted }) kotlinx.coroutines.delay(100)
             }
         }
         val got = done()

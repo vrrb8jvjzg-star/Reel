@@ -83,6 +83,32 @@ object Ranker {
         return score
     }
 
+    /**
+     * A link that already meets your top preferences: your maximum resolution (up to 4K), the HDR/Dolby Vision
+     * type you prefer, and lossless audio if you chose "best audio". Used to stop searching early only when the
+     * link you'd actually want is already in.
+     */
+    fun ideal(s: Source): Boolean {
+        val tags = s.tags
+        if ("CAM" in tags) return false
+        val want = minOf(Prefs.maxResolution, 2160)
+        if (s.resolution < want) return false
+        val capGb = Prefs.maxSizeGb
+        if (capGb > 0 && s.sizeBytes > capGb * 1_000_000_000L) return false
+        val hdrOk = when (Prefs.hdrPref) {
+            "SDR_ONLY" -> !("DV" in tags || "HDR" in tags || "HDR10+" in tags)
+            "PREFER_HDR10" -> "HDR" in tags || "HDR10+" in tags
+            "ANY" -> true
+            else -> if (DeviceCaps.dolbyVision) "DV" in tags else ("HDR" in tags || "HDR10+" in tags || "DV" in tags)
+        }
+        val audioOk = when (Prefs.audioPref) {
+            "BEST" -> "ATMOS" in tags || "TRUEHD" in tags || "DTS-HD" in tags
+            "SURROUND" -> listOf("ATMOS", "TRUEHD", "DTS-HD", "DD+", "DD", "5.1", "7.1").any { it in tags }
+            else -> true
+        }
+        return hdrOk && audioOk
+    }
+
     fun rank(list: List<Source>): List<Source> =
         list.sortedWith(compareByDescending<Source> { score(it) }.thenByDescending { it.sizeBytes })
 }

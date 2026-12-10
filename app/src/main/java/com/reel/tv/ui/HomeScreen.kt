@@ -160,6 +160,11 @@ fun HomeScreen(app: AppState) {
                 .putString("tm", org.json.JSONArray(trendingMovies.map { it.toJson() }).toString())
                 .putString("ts", org.json.JSONArray(trendingShows.map { it.toJson() }).toString())
                 .apply()
+            // Next launch's first hero (first trending film) gets its picture and logo saved ready to show.
+            (trendingMovies.firstOrNull() ?: trendingShows.firstOrNull())?.let { first ->
+                val d = runCatching { Tmdb.details(first.tmdbId, first.type) }.getOrNull()
+                HeroPreload.save(ctx, first, d?.logo)
+            }
         }
     }
 
@@ -272,6 +277,10 @@ fun HomeScreen(app: AppState) {
     // The first hero's picture and logo go into memory while the splash is up, so Home opens with them already there.
     LaunchedEffect(rotation.firstOrNull()?.key) {
         val t = rotation.firstOrNull() ?: return@LaunchedEffect
+        if (HeroPreload.key == null) scope.launch {
+            val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
+            HeroPreload.save(ctx, t, d?.logo)
+        }
         val loader = coil.Coil.imageLoader(ctx)
         val jobs = listOfNotNull(
             Tmdb.img(t.backdrop, "w1280"),
@@ -1127,6 +1136,12 @@ private fun TitleArt(
     var instant by remember(t.key) { mutableStateOf(false) }
     LaunchedEffect(t.key) { delay(1_500); waitedOut = true }
     d?.logo?.let { LogoCache.put(t.key, it) }
+    HeroPreload.logoFor(t.key)?.let { pre ->
+        Box(modifier.heightIn(min = minHeight), contentAlignment = Alignment.BottomStart) {
+            androidx.compose.foundation.Image(pre, t.name, modifier = logoModifier, alignment = Alignment.BottomStart, contentScale = ContentScale.Fit)
+        }
+        return
+    }
     val logo = (d?.logo ?: LogoCache.get(t.key))?.takeIf { !logoFailed }
     Box(modifier.heightIn(min = minHeight), contentAlignment = Alignment.BottomStart) {
         when {

@@ -1,5 +1,6 @@
 package com.reel.tv.ui
 
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.unit.Constraints
@@ -278,6 +279,10 @@ fun HeroBackground(
         Crossfade(targetState = title?.backdrop, label = "backdrop") { path ->
             // The smaller backdrop (usually already cached) shows straight away; the full-size one fades over it.
             Box(Modifier.fillMaxSize()) {
+                // On launch the first hero's picture is already decoded (saved last time), so it's there on frame one.
+                HeroPreload.backdropFor(title?.key)?.let {
+                    androidx.compose.foundation.Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
                 AsyncImage(model = Tmdb.img(path, "w1280"), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 AsyncImage(model = Tmdb.img(path, "original"), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
@@ -678,5 +683,55 @@ object TrailerPlayers {
     fun warm(ctx: android.content.Context) {
         val app = ctx.applicationContext
         handler.post { while (free.size < 2) free.addLast(build(app)) }
+    }
+}
+
+
+/**
+ * The first hero's backdrop and logo, saved to storage as ready-to-show pictures and read back the moment the app
+ * starts, so the hero is complete on the very first frame (even straight after an update or a force close).
+ */
+object HeroPreload {
+    @Volatile var key: String? = null; private set
+    @Volatile private var backdrop: androidx.compose.ui.graphics.ImageBitmap? = null
+    @Volatile private var logo: androidx.compose.ui.graphics.ImageBitmap? = null
+    @Volatile var loaded = false; private set
+
+    fun backdropFor(k: String?) = backdrop.takeIf { k != null && k == key }
+    fun logoFor(k: String?) = logo.takeIf { k != null && k == key }
+
+    /** Called at app start on a background thread. */
+    fun load(ctx: android.content.Context) {
+        runCatching {
+            val dir = java.io.File(ctx.filesDir, "hero")
+            val k = java.io.File(dir, "key").takeIf { it.exists() }?.readText()
+            if (k != null) {
+                val opts = android.graphics.BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }
+                backdrop = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "bd.jpg").path, opts)?.asImageBitmap()
+                logo = android.graphics.BitmapFactory.decodeFile(java.io.File(dir, "logo.png").path)?.asImageBitmap()
+                key = k
+            }
+        }
+        loaded = true
+    }
+
+    /** Saves [t]'s backdrop and logo for next launch (skipped if already saved). */
+    suspend fun save(ctx: android.content.Context, t: Title, logoPath: String?) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val dir = java.io.File(ctx.filesDir, "hero").apply { mkdirs() }
+            val keyFile = java.io.File(dir, "key")
+            if (keyFile.exists() && keyFile.readText() == t.key) return@runCatching
+            val loader = coil.Coil.imageLoader(ctx)
+            suspend fun fetch(url: String?): android.graphics.Bitmap? = url?.let {
+                (loader.execute(coil.request.ImageRequest.Builder(ctx).data(it).allowHardware(false).build()).drawable
+                    as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            }
+            val bd = fetch(Tmdb.img(t.backdrop, "w1280")) ?: return@runCatching
+            java.io.File(dir, "bd.jpg").outputStream().use { bd.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
+            val lg = fetch(logoPath?.let { Tmdb.img(it, "w500") })
+            val lf = java.io.File(dir, "logo.png")
+            if (lg != null) lf.outputStream().use { lg.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } else lf.delete()
+            keyFile.writeText(t.key)
+        }
     }
 }

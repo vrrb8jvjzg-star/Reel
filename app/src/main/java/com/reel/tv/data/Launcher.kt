@@ -17,9 +17,8 @@ object Launcher {
 
     /** Debrid links first (ranked by your preferences), then IPTV VOD matches as "other sources". */
     suspend fun find(t: Title, s: Int?, e: Int?): Found = coroutineScope {
-        // Only the IPTV film/series list is needed here, not channels or the TV guide (those are huge).
-        if (Prefs.vodOtherSources) withContext(Dispatchers.IO) { com.reel.tv.data.live.Vod.ensureLoaded(com.reel.tv.data.live.LiveStore.filesDirOrNull()) }
-        val vodOn = Prefs.vodOtherSources && com.reel.tv.data.live.Vod.hasCatalogue()
+        // Films and shows only use debrid links; IPTV lives entirely in the Live TV tab.
+        val vodOn = false
         if (!Prefs.hasLinkSources && !vodOn) throw IllegalStateException("Turn on a link source in Settings")
         val imdb = imdbFor(t)
         val streams = async { if (!Prefs.hasLinkSources) emptyList() else Addons.streams(t.type, imdb, s, e) }

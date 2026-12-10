@@ -158,7 +158,6 @@ fun SettingsScreen(app: AppState) {
         item { LivePlaylistsSection(app, v) }
         item { EpgSourcesSection(app) }
         item { HiddenLiveSection() }
-        item { Toggle("Use IPTV films & series as other sources", Prefs.vodOtherSources, v) { Prefs.vodOtherSources = it; LiveStore.refresh() } }
         item { Toggle("Open Live TV when the app starts", Prefs.startOnLive, v) { Prefs.startOnLive = it } }
         item { Toggle("Preview the highlighted channel", Prefs.livePreview, v) { Prefs.livePreview = it } }
         item {
