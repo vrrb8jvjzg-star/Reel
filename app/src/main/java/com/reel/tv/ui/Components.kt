@@ -262,6 +262,13 @@ fun LoadingOverlay(message: String) {
     }
 }
 
+/** Holds trailers back for a moment (e.g. straight after leaving playback, while the film's decoder is freed). */
+object TrailerGate {
+    @Volatile private var until = 0L
+    fun holdFor(ms: Long) { until = android.os.SystemClock.uptimeMillis() + ms }
+    suspend fun await() { while (android.os.SystemClock.uptimeMillis() < until) kotlinx.coroutines.delay(200) }
+}
+
 /** DebridReel's loading indicator: three small white dots pulsing in turn. */
 @Composable
 fun PulseDots(modifier: Modifier = Modifier) {
@@ -390,6 +397,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         player.run { stop(); clearMediaItems() }
         if (youtubeKey == null) return@LaunchedEffect
         delay(if (failed > 0) 300 else delayMs)
+        TrailerGate.await()
         val streams = Trailers.resolve(youtubeKey) ?: return@LaunchedEffect
         player.run {
             volume = 0f // sound comes up when the picture appears

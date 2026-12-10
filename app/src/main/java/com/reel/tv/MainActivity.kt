@@ -108,6 +108,14 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
         .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("image_cache")).maxSizeBytes(250L * 1024 * 1024).build() }
         .build()
 
+    /** When the TV says memory is getting short, let go of pictures held in memory (they reload from storage). */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // Keep the last crash so it can be shown (and sent to Claude) next time the app opens.

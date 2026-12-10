@@ -267,7 +267,7 @@ class PlayerActivity : ComponentActivity() {
         val load = DefaultLoadControl.Builder()
             // Start once 1s is buffered (was 2.5s); keep filling well ahead after that.
             .setBufferDurationsMs(30_000, 120_000, 1_000, 2_500)
-            .setTargetBufferBytes(96 * 1024 * 1024) // kept modest: this TV has little memory
+            .setTargetBufferBytes(64 * 1024 * 1024) // kept modest: this TV has little memory
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val dataSource = OkHttpDataSource.Factory(Http.client).setUserAgent(Http.UA)
@@ -1202,11 +1202,30 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- lifecycle
 
+    private var released = false
+
+    /** Frees the video player (its buffer and the 4K decoder) straight away instead of whenever Android gets round to it. */
+    private fun releaseNow() {
+        if (released) return
+        released = true
+        extJob?.cancel()
+        runCatching { player.removeListener(listener) }
+        runCatching { player.stop(); player.clearMediaItems() }
+        runCatching { player.release() }
+        runCatching { playerView.player = null }
+    }
+
     override fun onPause() {
         super.onPause()
         if (req != null && !switching) {
             saveProgress()
             scrobble("stop")
+        }
+        if (isFinishing) {
+            // Leaving playback: let go of everything now, and hold Home's trailers back a moment, so the TV never has
+            // a 4K film and a trailer decoding at once (that was running it out of memory).
+            com.reel.tv.ui.TrailerGate.holdFor(4_000)
+            releaseNow()
         }
     }
 
@@ -1217,7 +1236,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        player.release()
+        releaseNow()
         super.onDestroy()
     }
 }
