@@ -258,7 +258,8 @@ private fun App() {
         update?.let { UpdateDialog(it) }
         exitSel?.let { com.reel.tv.ui.ExitPrompt(it) }
         if (Prefs.perfOverlay) PerfMeter(Modifier.align(Alignment.BottomEnd))
-        CrashNotice()
+        // The update prompt comes first; any "closed unexpectedly" note waits until it's gone.
+        if (update == null) CrashNotice()
         StartupSplash(app, top)
     }
 }
@@ -456,6 +457,8 @@ private fun lastExitReason(ctx: android.content.Context): String? {
     if (android.os.Build.VERSION.SDK_INT < 30) return null
     val am = ctx.getSystemService(android.app.ActivityManager::class.java) ?: return null
     val info = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 1).firstOrNull() ?: return null
+    // Only when it was on screen at the time: the TV tidying the app away in the background is normal.
+    if (info.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) return null
     val sp = ctx.getSharedPreferences("exit_seen", android.content.Context.MODE_PRIVATE)
     if (info.timestamp <= sp.getLong("t", 0L)) return null
     sp.edit().putLong("t", info.timestamp).apply()
