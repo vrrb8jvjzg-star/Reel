@@ -262,6 +262,13 @@ fun LoadingOverlay(message: String) {
     }
 }
 
+/** Black-bar sizes already measured, per trailer. */
+private object BarCache {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Pair<Float, Float>>()
+    fun get(k: String) = map[k]
+    fun put(k: String, v: Pair<Float, Float>) { map[k] = v }
+}
+
 /** Holds trailers back for a moment (e.g. straight after leaving playback, while the film's decoder is freed). */
 object TrailerGate {
     @Volatile private var until = 0L
@@ -407,30 +414,31 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         }
     }
 
-    // Measure letterbox bars before showing: two matching bright frames in a row, or give up after ~2.5s.
+    // Measure letterbox bars before showing. Each look at the picture makes the TV's graphics chip stop and hand the
+    // frame back (that pause was showing up as freezes), so: at most four looks, spaced out, and the answer is
+    // remembered per trailer so it's never measured twice.
     LaunchedEffect(showing, youtubeKey) {
         if (!showing || measured) return@LaunchedEffect
+        val key = youtubeKey ?: return@LaunchedEffect
+        BarCache.get(key)?.let { (t, b) -> barTop = t; barBottom = b; measured = true; return@LaunchedEffect }
         var last: Pair<Float, Float>? = null
-        var waited = 0L
-        // Reading the picture back is costly on this TV, so it's a tiny frame, reused, a few times a second.
-        // Narrow but tall, so the bar edges are measured precisely (a short frame left a sliver of bar showing).
         val probe = android.graphics.Bitmap.createBitmap(32, 120, android.graphics.Bitmap.Config.ARGB_8888)
-        while (waited < 2_000L) {
-            delay(200L); waited += 200L
+        fun pad(b: Float) = if (b > 0.02f) b + 0.012f else b // a hair past each soft bar edge
+        for (attempt in 0 until 4) {
+            delay(if (attempt == 0) 250L else 450L)
             val bmp = runCatching { texture?.getBitmap(probe) }.getOrNull() ?: continue
-            val bars = letterbox(bmp)
-            if (bars == null) { last = null; continue }
+            val bars = letterbox(bmp) ?: continue
             val prev = last
-            if (prev != null && kotlin.math.abs(prev.first - bars.first) < 0.03f && kotlin.math.abs(prev.second - bars.second) < 0.03f) {
-                // A hair extra past each bar's edge (edges are soft), so not even a sliver of black shows.
-                fun pad(b: Float) = if (b > 0.02f) b + 0.012f else b
-                barTop = pad(minOf(prev.first, bars.first)); barBottom = pad(minOf(prev.second, bars.second))
+            if ((prev != null && kotlin.math.abs(prev.first - bars.first) < 0.03f && kotlin.math.abs(prev.second - bars.second) < 0.03f) || attempt == 3) {
+                val t = pad(if (prev != null) minOf(prev.first, bars.first) else bars.first)
+                val bt = pad(if (prev != null) minOf(prev.second, bars.second) else bars.second)
+                barTop = t; barBottom = bt; BarCache.put(key, t to bt)
                 measured = true
                 return@LaunchedEffect
             }
             last = bars
         }
-        barTop = 0f; barBottom = 0f
+        last?.let { (t, b) -> barTop = pad(t); barBottom = pad(b); BarCache.put(key, barTop to barBottom) }
         measured = true
     }
 
