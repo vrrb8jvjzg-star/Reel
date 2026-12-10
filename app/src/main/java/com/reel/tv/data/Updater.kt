@@ -46,7 +46,7 @@ object Updater {
         val asset = o.optJSONArray("assets")?.objects()?.firstOrNull { it.optString("name").endsWith(".apk") }
             ?: return "The latest release has no APK yet"
         available.value = Update(
-            version = tag.removePrefix("v"),
+            version = tag.removePrefix("v").split('.').take(3).joinToString("."),
             code = code,
             apkUrl = asset.getString("browser_download_url"),
             sizeBytes = asset.optLong("size"),

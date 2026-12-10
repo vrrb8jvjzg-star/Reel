@@ -17,7 +17,8 @@ android {
         minSdk = 25
         targetSdk = 34
         versionCode = buildNumber
-        versionName = "1.0.$buildNumber"
+        // Shown to you: a plain count of releases (1.1.1, 1.1.2, …). The hidden build number above keeps rising for updates.
+        versionName = "1.1.${System.getenv("VERSION_SEQ") ?: "0"}"
         // owner/repo of the GitHub repo that builds this app, so it can check for updates.
         buildConfigField("String", "GITHUB_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
     }
