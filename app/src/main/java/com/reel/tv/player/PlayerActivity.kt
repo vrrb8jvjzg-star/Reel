@@ -978,7 +978,6 @@ class PlayerActivity : ComponentActivity() {
     private val exitGate by lazy { com.reel.tv.ui.PlayerExitGate(this, exitSel) }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (exitGate.handle(event)) return true
         if (req == null) return super.dispatchKeyEvent(event)
         val o = overlay.value
         val code = event.keyCode
@@ -1033,7 +1032,14 @@ class PlayerActivity : ComponentActivity() {
 
         when (h.zone) {
             HudZone.HIDDEN -> {
-                if (!down) return code != KeyEvent.KEYCODE_BACK || super.dispatchKeyEvent(event)
+                if (!down) {
+                    if (code != KeyEvent.KEYCODE_BACK) return true
+                    // Back once: "Press back again to exit"; again within 2 seconds: leave the player.
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackPress < 2_000) { finish() } else { lastBackPress = now; flash("Press back again to exit", 2_000) }
+                    return true
+                }
+                if (code == KeyEvent.KEYCODE_BACK) return true
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { showHud(HudZone.SEEK); scrub(-10_000) }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { showHud(HudZone.SEEK); scrub(30_000) }
@@ -1071,11 +1077,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun setStatus(s: String?) { overlay.value = overlay.value.copy(status = s) }
 
-    private fun flash(msg: String) {
+    private var lastBackPress = 0L
+
+    private fun flash(msg: String, ms: Long = 4000) {
         overlay.value = overlay.value.copy(message = msg)
         messageJob?.cancel()
         messageJob = lifecycleScope.launch {
-            delay(4000)
+            delay(ms)
             if (overlay.value.message == msg) overlay.value = overlay.value.copy(message = null)
         }
     }

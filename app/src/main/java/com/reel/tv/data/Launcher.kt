@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import com.reel.tv.player.PlayerActivity
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 
 /** Finds sources + subtitles for a title/episode and opens the player. */
@@ -15,7 +17,8 @@ object Launcher {
 
     /** Debrid links first (ranked by your preferences), then IPTV VOD matches as "other sources". */
     suspend fun find(t: Title, s: Int?, e: Int?): Found = coroutineScope {
-        if (Prefs.vodOtherSources) com.reel.tv.data.live.LiveStore.ensureLoaded().join()
+        // Only the IPTV film/series list is needed here, not channels or the TV guide (those are huge).
+        if (Prefs.vodOtherSources) withContext(Dispatchers.IO) { com.reel.tv.data.live.Vod.ensureLoaded(com.reel.tv.data.live.LiveStore.filesDirOrNull()) }
         val vodOn = Prefs.vodOtherSources && com.reel.tv.data.live.Vod.hasCatalogue()
         if (!Prefs.hasLinkSources && !vodOn) throw IllegalStateException("Turn on a link source in Settings")
         val imdb = imdbFor(t)

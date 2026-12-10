@@ -80,6 +80,7 @@ object LiveStore {
     }
 
     private var filesDir: java.io.File? = null
+    fun filesDirOrNull(): java.io.File? = filesDir
     private var loadJob: kotlinx.coroutines.Job? = null
 
     /**

@@ -54,9 +54,19 @@ object Vod {
 
     fun init(dir: File) {
         file = File(dir, "vod.json")
-        runCatching {
-            items = JSONArray(file!!.readText()).objects().map { Item.fromJson(it) }
-        }
+        ensureLoaded()
+    }
+
+    private var loaded = false
+
+    /** Loads just the film/series list (not channels or the TV guide), once. */
+    @Synchronized
+    fun ensureLoaded(dir: File? = null) {
+        if (loaded) return
+        if (file == null && dir != null) file = File(dir, "vod.json")
+        val f = file ?: return
+        runCatching { items = JSONArray(f.readText()).objects().map { Item.fromJson(it) } }
+        loaded = true
     }
 
     fun hasCatalogue() = items.isNotEmpty()
