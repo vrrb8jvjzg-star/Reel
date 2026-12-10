@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import com.reel.tv.player.PlayerActivity
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -36,6 +37,27 @@ object Launcher {
     }
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Found>>()
+    private val inflight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Found>>()
+    private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Links for a title/episode: from the last 10 minutes if looked up already, or by joining a lookup that's
+     * already running (e.g. the info page or a Continue Watching tile started it), so Play never searches twice.
+     */
+    suspend fun get(t: Title, s: Int?, e: Int?): Found {
+        cached(t, s, e)?.let { return it }
+        val k = key(t, s, e)
+        val d = inflight.computeIfAbsent(k) {
+            bg.async { find(t, s, e) }.also { job -> job.invokeOnCompletion { inflight.remove(k) } }
+        }
+        return d.await()
+    }
+
+    /** Starts looking up links in the background (and readies the best one) before Play is pressed. */
+    fun prefetch(t: Title, s: Int?, e: Int?) {
+        if (cached(t, s, e) != null) return
+        bg.launch { runCatching { get(t, s, e) } }
+    }
     private fun key(t: Title, s: Int?, e: Int?) = "${t.key}:$s:$e"
 
     /** Sources found in the last 10 minutes (the info page looks them up in advance so Play is instant). */

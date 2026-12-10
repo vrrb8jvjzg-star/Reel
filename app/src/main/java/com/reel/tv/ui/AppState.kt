@@ -151,7 +151,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         loading = ""
         job = scope.launch {
             try {
-                val found = Launcher.cached(t, s, e) ?: Launcher.find(t, s, e)
+                val found = Launcher.get(t, s, e)
                 com.reel.tv.Perf.step("links")
                 loading = null
                 if (Prefs.autoplay && !chooseSource) Launcher.play(ctx, t, found, 0, s, e, episodeName)

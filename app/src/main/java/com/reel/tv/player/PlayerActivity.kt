@@ -211,7 +211,7 @@ class PlayerActivity : ComponentActivity() {
             setStatus(r.displayTitle)
             lifecycleScope.launch {
                 val found = try {
-                    Launcher.cached(r.title, r.season, r.episode) ?: Launcher.find(r.title, r.season, r.episode)
+                    Launcher.get(r.title, r.season, r.episode)
                 } catch (c: CancellationException) {
                     throw c
                 } catch (e: Exception) {

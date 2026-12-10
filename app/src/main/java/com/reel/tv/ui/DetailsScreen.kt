@@ -132,11 +132,11 @@ fun DetailsScreen(app: AppState, title: Title) {
     var best by remember { mutableStateOf<com.reel.tv.data.Source?>(null) }
     LaunchedEffect(target?.season, target?.episode, details?.imdbId) {
         if (details?.imdbId == null) return@LaunchedEffect
-        delay(900) // only once you've settled on an episode
+        if (isTv) delay(600) // only once you've settled on an episode; films start straight away
         best = null
         val s = if (isTv) target?.season else null
         val e = if (isTv) target?.episode else null
-        best = runCatching { Launcher.cached(title, s, e) ?: Launcher.find(title, s, e) }.getOrNull()?.sources?.firstOrNull()
+        best = runCatching { Launcher.get(title, s, e) }.getOrNull()?.sources?.firstOrNull()
     }
 
     val playFocus = remember { FocusRequesterHolder() }.requester

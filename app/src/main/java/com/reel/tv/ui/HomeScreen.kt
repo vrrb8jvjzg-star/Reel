@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.reel.tv.data.ConfigServer
+import com.reel.tv.data.Launcher
 import com.reel.tv.data.Library
 import com.reel.tv.data.MediaType
 import com.reel.tv.data.Prefs
@@ -135,6 +136,13 @@ fun HomeScreen(app: AppState) {
     }.getOrDefault(emptyList())
     var trendingMovies by remember { mutableStateOf(loadCached("tm")) }
     var trendingShows by remember { mutableStateOf(loadCached("ts")) }
+    // Back from playing something: it has moved to the front of Continue Watching, so that row goes back to its
+    // first tile (the one you just watched).
+    LaunchedEffect(cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }) {
+        if (cw.isEmpty()) return@LaunchedEffect
+        val rowsN = 1 + (if (trendingMovies.isNotEmpty()) 1 else 0) + (if (trendingShows.isNotEmpty()) 1 else 0)
+        HomeMemory.targets.keys.toList().forEach { j -> if (j >= 0 && j % rowsN == 0) HomeMemory.targets[j] = 0 }
+    }
     var error by remember { mutableStateOf<String?>(null) }
 
     // Trakt trending when a Trakt app is set up, TMDB trending otherwise. Movies and shows load side by side.
@@ -473,7 +481,8 @@ fun HomeScreen(app: AppState) {
             ) {
                 HeroBackground(
                     heroTitle, heroDetails, trailerDelayMs = 600,
-                    playTrailer = heroVisible,
+                    // Only while the hero itself is selected: moving up to the top bar stops it.
+                    playTrailer = heroVisible && pageFocused,
                     onTrailerShowing = { trailerShowing = it },
                 )
                 HeroCopy(
@@ -512,6 +521,10 @@ fun HomeScreen(app: AppState) {
                                 "Continue Watching", cw.size, allWide = false, target = target, active = active, visible = { onScreen },
                                 info = { i -> cw.getOrNull(i)?.let { TrendingInfo(it.title) } },
                             ) { i, wide, near, settled ->
+                                // Resting on a Continue Watching tile looks its link up ahead, so Play starts quicker.
+                                if (settled) LaunchedEffect(cw[i].title.key, cw[i].season, cw[i].episode) {
+                                    delay(500); Launcher.prefetch(cw[i].title, cw[i].season, cw[i].episode)
+                                }
                                 TrendingShelfCard(cw[i].title, wide, near, settled)
                                 ContinueOverlay(cw[i], wide)
                             }
