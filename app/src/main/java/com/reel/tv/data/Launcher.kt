@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 
 /** Finds sources + subtitles for a title/episode and opens the player. */
+/** Nothing that meets your link preferences was found. */
+class NoStreamException : IllegalStateException("No Stream Available")
+
 object Launcher {
     data class Found(val imdb: String, val sources: List<Source>, val subs: List<Sub>)
 
@@ -33,7 +36,7 @@ object Launcher {
         // The cache check never holds things up for long: unknown links just stay unknown.
         val checked = kotlinx.coroutines.withTimeoutOrNull(900) { Debrid.markCached(raw) } ?: raw
         val ranked = Ranker.rank(checked) + vod.await()
-        if (ranked.isEmpty()) throw IllegalStateException("No sources found")
+        if (ranked.isEmpty()) throw NoStreamException()
         // Turn the top link into a playable address straight away, while the rest finishes.
         Debrid.prewarm(ranked.firstOrNull(), s, e)
         // Subtitles never hold up playback: whatever has arrived within half a second goes with it.

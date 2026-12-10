@@ -133,6 +133,8 @@ class PlayerActivity : ComponentActivity() {
         val upNext: UpNext? = null,
         val message: String? = null,
         val buffering: Boolean = false,
+        /** "No Stream Available" with a single Exit button. */
+        val noStream: Boolean = false,
         /** A foreign-parts-only line from OpenSubtitles, drawn by us (no restart of the video needed). */
         val subtitle: String? = null,
     )
@@ -218,8 +220,8 @@ class PlayerActivity : ComponentActivity() {
                     throw c
                 } catch (e: Exception) {
                     setStatus(null)
-                    flash(e.message ?: "Couldn't find a link")
-                    delay(3500); finish(); return@launch
+                    showNoStream()
+                    return@launch
                 }
                 com.reel.tv.Perf.step("links")
                 val full = r.copy(imdbId = found.imdb, sources = found.sources.take(60), subs = found.subs, startIndex = 0)
@@ -389,8 +391,7 @@ class PlayerActivity : ComponentActivity() {
             playSource(next, if (playedOnThisSource) lastPos else startPos)
         } else {
             setStatus(null)
-            flash("Couldn't play this: $reason")
-            lifecycleScope.launch { delay(4000); finish() }
+            showNoStream()
         }
     }
 
@@ -1076,7 +1077,19 @@ class PlayerActivity : ComponentActivity() {
     private val exitSel = androidx.compose.runtime.mutableStateOf<Int?>(null)
     private val exitGate by lazy { com.reel.tv.ui.PlayerExitGate(this, exitSel) }
 
+    private fun showNoStream() {
+        runCatching { player.stop() }
+        overlay.value = OverlayState(noStream = true)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (overlay.value.noStream) {
+            // Only one choice: Exit (OK or Back) returns to where you were.
+            val c = event.keyCode
+            if (event.action == KeyEvent.ACTION_UP && (c == KeyEvent.KEYCODE_DPAD_CENTER || c == KeyEvent.KEYCODE_ENTER ||
+                    c == KeyEvent.KEYCODE_NUMPAD_ENTER || c == KeyEvent.KEYCODE_BACK)) finish()
+            return true
+        }
         if (req == null) return super.dispatchKeyEvent(event)
         val o = overlay.value
         val code = event.keyCode
@@ -1251,6 +1264,22 @@ private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
                     color = Accent,
                     trackColor = Color.White.copy(alpha = 0.2f),
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (s.noStream) {
+            Column(
+                Modifier.align(Alignment.Center)
+                    .clip(RoundedCornerShape(12.dp)).background(Color(0xFF16181D))
+                    .border(1.dp, Color.White.copy(alpha = 0.27f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 26.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("No Stream Available", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Exit", color = Color(0xFF111111), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 30.dp, vertical = 6.dp),
                 )
             }
         }

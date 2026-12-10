@@ -118,7 +118,8 @@ object Ranker {
 
     /** Your filters applied (if they'd remove everything, all links are kept so something can still play), best first. */
     fun rank(list: List<Source>): List<Source> {
-        val shown = list.filter { visible(it) }.ifEmpty { list }
+        // Never anything outside your preferences (and never a cinema recording): if nothing fits, nothing is offered.
+        val shown = list.filter { visible(it) && "CAM" !in it.tags }
         return shown.sortedWith(compareByDescending<Source> { score(it) }.thenByDescending { it.sizeBytes })
     }
 
