@@ -628,8 +628,9 @@ fun TvTextField(
     idleBorder: Color = TextSecondary,
     keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
     onAction: (() -> Unit)? = null,
+    startEditing: Boolean = false,
 ) {
-    var editing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(startEditing) }
     var restFocused by remember { mutableStateOf(false) }
     val typing = remember { FocusRequester() }
     val colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
@@ -656,7 +657,8 @@ fun TvTextField(
         }
     } else {
         var had by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { runCatching { typing.requestFocus() } }
+        val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        LaunchedEffect(Unit) { runCatching { typing.requestFocus() }; kotlinx.coroutines.delay(80); kb?.show() }
         androidx.compose.material3.OutlinedTextField(
             value = value, onValueChange = onValueChange, singleLine = singleLine, minLines = minLines,
             placeholder = ph, label = lb, shape = shape, colors = colors,

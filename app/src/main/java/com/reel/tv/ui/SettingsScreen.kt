@@ -326,11 +326,11 @@ private fun KeyField(
     if (!editing) {
         // Keys stay hidden behind a row: press OK to change them.
         val shown = when {
-            text.isBlank() -> "Not added · press OK to add"
-            !singleLine -> "${text.lines().count { it.isNotBlank() }} added · press OK to edit"
-            reveal -> "${text.trim()} · press OK to change"
-            hideAll -> "Added · press OK to change"
-            else -> "Added · ••••${text.trim().takeLast(4)} · press OK to change"
+            text.isBlank() -> "Not Added · Press OK To Add"
+            !singleLine -> "${text.lines().count { it.isNotBlank() }} Added · Press OK To Edit"
+            reveal -> "${text.trim()} · Press OK To Change"
+            hideAll -> "Added · Press OK To Change"
+            else -> "Added · ••••${text.trim().takeLast(4)} · Press OK To Change"
         }
         SettingRow(label, shown, icon = Icons.Default.Edit, modifier = modifier.focusRequester(rowFocus)) { editing = true }
         LaunchedEffect(refocusRow) { if (refocusRow) { delay(60); runCatching { rowFocus.requestFocus() }; refocusRow = false } }
@@ -346,6 +346,7 @@ private fun KeyField(
             modifier = modifier.fillMaxWidth().focusRequester(fieldFocus)
                 .onFocusChanged { if (it.hasFocus) had = true else if (had) editing = false },
             onAction = { editing = false; refocusRow = true },
+            startEditing = true,
         )
     }
 }
