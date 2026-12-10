@@ -1154,7 +1154,7 @@ private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
     Box(Modifier.fillMaxSize()) {
         // Loading: one plain white spinner, nothing else.
         if (s.status != null || s.buffering) {
-            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.align(Alignment.Center).size(52.dp))
+            com.reel.tv.ui.PulseDots(Modifier.align(Alignment.Center))
         }
         s.skip?.let { seg ->
             Row(

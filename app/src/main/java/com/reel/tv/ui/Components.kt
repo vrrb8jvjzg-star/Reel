@@ -257,7 +257,32 @@ fun Badge(text: String, color: Color = Color.White.copy(alpha = 0.18f)) {
 fun LoadingOverlay(message: String) {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
         // Just the one white spinner, no text (Back still cancels).
-        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
+        PulseDots()
+    }
+}
+
+/** DebridReel's loading indicator: three small white dots pulsing in turn. */
+@Composable
+fun PulseDots(modifier: Modifier = Modifier) {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "dots")
+    val phase by t.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(1200, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "dotsPhase",
+    )
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (i in 0 until 3) {
+            Box(
+                Modifier.size(10.dp).graphicsLayer {
+                    // Each dot peaks in turn (0.15s apart), like a soft wave.
+                    val p = ((phase - i * 0.125f) % 1f + 1f) % 1f
+                    val k = if (p < 0.4f) 1f - kotlin.math.abs(p - 0.2f) / 0.2f else 0f
+                    alpha = 0.25f + 0.75f * k
+                    val sc = 0.8f + 0.2f * k
+                    scaleX = sc; scaleY = sc
+                }.clip(androidx.compose.foundation.shape.CircleShape).background(Color.White)
+            )
+        }
     }
 }
 
