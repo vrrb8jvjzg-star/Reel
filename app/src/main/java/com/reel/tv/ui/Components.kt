@@ -256,12 +256,8 @@ fun Badge(text: String, color: Color = Color.White.copy(alpha = 0.18f)) {
 @Composable
 fun LoadingOverlay(message: String) {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(color = Accent)
-            Spacer(Modifier.height(16.dp))
-            Text(message, color = TextPrimary, fontSize = 18.sp)
-            Text("Back to cancel", color = TextSecondary, fontSize = 13.sp)
-        }
+        // Just the one white spinner, no text (Back still cancels).
+        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
     }
 }
 

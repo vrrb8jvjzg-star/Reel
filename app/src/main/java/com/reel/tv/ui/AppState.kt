@@ -140,7 +140,6 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     // ---- playback ----
     fun play(t: Title, s: Int?, e: Int?, episodeName: String?, chooseSource: Boolean = false) {
         job?.cancel()
-        loading = if (s != null) "Finding sources for S${s}E$e…" else "Finding sources…"
         com.reel.tv.Perf.playStart()
         if (Prefs.autoplay && !chooseSource) {
             // Straight into the player (DebridStream-style); it finds the link behind its own spinner.
@@ -149,6 +148,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
             else Launcher.play(ctx, t, Launcher.Found("", emptyList(), emptyList()), 0, s, e, episodeName)
             return
         }
+        loading = ""
         job = scope.launch {
             try {
                 val found = Launcher.cached(t, s, e) ?: Launcher.find(t, s, e)
