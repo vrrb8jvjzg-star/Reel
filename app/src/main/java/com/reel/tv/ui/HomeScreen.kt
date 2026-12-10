@@ -361,31 +361,38 @@ fun HomeScreen(app: AppState) {
             "ts" -> trendingShows.getOrNull(i)?.let { app.openDetails(it) }
         }
     }
-    // DebridStream-style backdrop: the hero's picture fills the whole page behind it, softly, fading down into the
-    // page colour. A small (w300) copy stretched to full screen is naturally soft and costs one image draw.
+    // DebridStream-style backdrop: no picture, just a soft wash of the hero's own colour spreading across the whole
+    // page behind it and fading out into the page colour. One gradient draw per frame.
+    var washColor by remember { mutableStateOf(Color(0xFF6A5ACD)) }
+    LaunchedEffect(heroTitle?.backdrop) {
+        val path = heroTitle?.backdrop ?: return@LaunchedEffect
+        val bmp = runCatching {
+            val r = coil.Coil.imageLoader(ctx).execute(
+                coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(path, "w300")).size(24, 14).allowHardware(false).build()
+            )
+            (r.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        }.getOrNull() ?: return@LaunchedEffect
+        washColor = vividAverage(bmp)
+    }
+    val wash by androidx.compose.animation.animateColorAsState(washColor, tween(600), label = "heroWash")
     val ambient by animateFloatAsState(if (slot < 0) 1f else 0f, tween(if (slot < 0) 450 else 250), label = "ambient")
     if (ambient > 0.01f) {
-        androidx.compose.animation.Crossfade(
-            targetState = heroTitle?.backdrop, animationSpec = tween(500), label = "ambientImage",
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                alpha = ambient
-                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-            },
-        ) { path ->
-            Box(Modifier.fillMaxSize()) {
-                if (path != null) AsyncImage(
-                    coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(path, "w300")).size(300, 169).build(),
-                    null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                )
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0f to Bg.copy(alpha = 0.45f), 0.5f to Bg.copy(alpha = 0.62f), 0.85f to Bg.copy(alpha = 0.92f), 1f to Bg,
-                        )
+        Box(
+            Modifier.fillMaxSize().drawBehind {
+                val cx = size.width / 2f
+                val cy = (PAGE_TOP + HERO_H / 2f).dp.toPx()
+                drawRect(
+                    Brush.radialGradient(
+                        0f to wash.copy(alpha = 0.62f * ambient),
+                        0.45f to wash.copy(alpha = 0.34f * ambient),
+                        0.8f to wash.copy(alpha = 0.1f * ambient),
+                        1f to Color.Transparent,
+                        center = androidx.compose.ui.geometry.Offset(cx, cy),
+                        radius = size.width * 0.72f,
                     )
                 )
             }
-        }
+        )
     }
     Box(
         Modifier.fillMaxSize()

@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -203,11 +204,32 @@ class PlayerActivity : ComponentActivity() {
         }
 
         val r = runCatching { PlayRequest.fromJson(intent.getStringExtra(EXTRA_REQUEST)!!) }.getOrNull()
-        if (r == null || r.sources.isEmpty()) { finish(); return }
-        req = r
+        if (r == null) { finish(); return }
         player.addListener(listener)
-        loadExtras()
-        playSource(r.startIndex.coerceIn(0, r.sources.lastIndex), r.resumeMs)
+        if (r.sources.isEmpty()) {
+            // Opened straight from Continue Watching / Play (DebridStream-style): find the links here, behind the spinner.
+            setStatus(r.displayTitle)
+            lifecycleScope.launch {
+                val found = try {
+                    Launcher.cached(r.title, r.season, r.episode) ?: Launcher.find(r.title, r.season, r.episode)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Exception) {
+                    setStatus(null)
+                    flash(e.message ?: "Couldn't find a link")
+                    delay(3500); finish(); return@launch
+                }
+                com.reel.tv.Perf.step("links")
+                val full = r.copy(imdbId = found.imdb, sources = found.sources.take(60), subs = found.subs, startIndex = 0)
+                req = full
+                loadExtras()
+                playSource(0, full.resumeMs)
+            }
+        } else {
+            req = r
+            loadExtras()
+            playSource(r.startIndex.coerceIn(0, r.sources.lastIndex), r.resumeMs)
+        }
         lifecycleScope.launch {
             while (isActive) { delay(500); tick() }
         }
@@ -276,6 +298,10 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                com.reel.tv.Perf.step("playing")
+                if (Prefs.perfOverlay) com.reel.tv.Perf.playSummary()?.let { flash("Play timings: $it", 8000) }
+            }
             if (isPlaying) { playedOnThisSource = true; attempts = 0 }
             if (isPlaying) scrobble("start") else if (scrobbling && player.playbackState == Player.STATE_READY) scrobble("pause")
             // "Rewind after pause": back 5 s when you resume after a break of more than 10 s.
@@ -304,10 +330,10 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onRenderedFirstFrame() {
             com.reel.tv.Perf.step("picture")
-            if (Prefs.perfOverlay) com.reel.tv.Perf.playSummary()?.let { flash("Play timings: $it", 8000) }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            com.reel.tv.Perf.step("tracks")
             player.videoFormat?.frameRate?.let { matchFrameRate(it) }
             reapplySubtitleChoice()
         }
@@ -616,6 +642,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 .maxByOrNull { it.refreshRate }
             if (best != null && best.modeId != cur.modeId) {
+                com.reel.tv.Perf.step("refresh-rate switch")
                 window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
             }
         }
@@ -1173,10 +1200,11 @@ private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
                 color = TextPrimary,
                 fontSize = 15.sp,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 36.dp)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 90.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.75f))
+                    .background(Color(0xFF16181D))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             )
         }

@@ -2,6 +2,7 @@ package com.reel.tv.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +48,8 @@ fun UpdateDialog(u: Updater.Update) {
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.width(440.dp).clip(RoundedCornerShape(18.dp)).background(Surface2).padding(28.dp),
+            Modifier.width(440.dp).clip(RoundedCornerShape(18.dp)).background(Surface2)
+                .border(1.5.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("UPDATE AVAILABLE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -62,9 +64,12 @@ fun UpdateDialog(u: Updater.Update) {
             }
             status?.let { Text(it, color = TextSecondary, fontSize = 12.sp) }
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TvButton("Update now", focusRequester = fr) { scope.launch { Updater.downloadAndInstall(ctx) } }
-                TvButton("Later") { Updater.dismiss() }
+            // Once the download starts the buttons fall away; they come back only if it needs pressing again.
+            if (status == null || status?.contains("again") == true || status?.startsWith("Download failed") == true) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvButton("Update now", focusRequester = fr) { scope.launch { Updater.downloadAndInstall(ctx) } }
+                    TvButton("Later") { Updater.dismiss() }
+                }
             }
             Text("Installs over this version. Your settings are kept.", color = TextSecondary, fontSize = 11.sp)
         }
