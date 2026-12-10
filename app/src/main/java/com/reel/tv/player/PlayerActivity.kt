@@ -470,6 +470,10 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         val key = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
         if (extFor == key || !com.reel.tv.data.OpenSubs.enabled || r.imdbId.isBlank()) return
+        // Releases marked as having subtitles burned into the picture (HC / hardsub) never get ours on top.
+        val src = r.sources.getOrNull(sourceIndex)
+        val name = listOfNotNull(src?.title, src?.filename, src?.name).joinToString(" ")
+        if (Regex("""(?i)\bHC\b|hard.?sub|hard.?coded|burned.?in""").containsMatchIn(name)) return
         extFor = key
         extCues = emptyList()
         extJob?.cancel()
