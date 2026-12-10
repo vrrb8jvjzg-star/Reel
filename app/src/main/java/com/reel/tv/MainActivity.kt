@@ -228,7 +228,7 @@ private fun App() {
             Box(
                 Modifier.graphicsLayer { alpha = 1f - hide; translationY = -hide * 60.dp.toPx() }
             ) {
-                Box(Modifier.fillMaxWidth().height(46.dp).background(Brush.verticalGradient(listOf(Bg, Bg.copy(alpha = 0.85f), Color.Transparent))))
+                // No strip of its own behind the bar: Home's backdrop runs right up behind the bar and the logo.
                 TopNav(app, top)
             }
         }

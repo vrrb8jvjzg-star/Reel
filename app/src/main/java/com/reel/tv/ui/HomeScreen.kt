@@ -390,11 +390,13 @@ fun HomeScreen(app: AppState) {
                 alpha = ambient
                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
             }.drawBehind {
-                val bright = androidx.compose.ui.graphics.lerp(wash, Color.White, 0.08f)
-                val mid = androidx.compose.ui.graphics.lerp(wash, Color.Black, 0.45f)
-                val deep = androidx.compose.ui.graphics.lerp(wash, Color.Black, 0.82f)
-                drawRect(Brush.verticalGradient(0f to bright, 0.45f to mid, 1f to deep))
-                drawRect(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.28f), 0.35f to Color.Transparent))
+                // As in DebridStream's: full, bright colour across the top (behind the bar and logo), deepening to a dark
+                // shade of the same colour at the bottom.
+                val bright = androidx.compose.ui.graphics.lerp(wash, Color.White, 0.06f)
+                val mid = androidx.compose.ui.graphics.lerp(wash, Color.Black, 0.3f)
+                val deep = androidx.compose.ui.graphics.lerp(wash, Color.Black, 0.72f)
+                drawRect(Brush.verticalGradient(0f to bright, 0.5f to mid, 1f to deep))
+                drawRect(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.18f), 0.3f to Color.Transparent))
             }
         )
     }
@@ -451,10 +453,11 @@ fun HomeScreen(app: AppState) {
         Box(Modifier.fillMaxSize().padding(top = PAGE_TOP.dp).clipToBounds()) {
         // Rows are built when you press (in the frame before the slide begins) and removed after it has settled, so
         // nothing is built or thrown away while the page is moving.
-        val nearKept = kotlin.math.abs(slot - keptSlot) <= 2
-        val lo = (if (nearKept) minOf(slot, keptSlot) else slot) - 1
-        val hi = (if (nearKept) maxOf(slot, keptSlot) else slot) + 2
-        for (j in lo..hi) {
+        // Pressing quickly: whatever is passing across the screen right now is built too (never a blank page).
+        val posSlot by remember { derivedStateOf { kotlin.math.floor(slotPos.value).toInt() } }
+        val slotsNow = (((slot - 1)..(slot + 2)) + ((keptSlot - 1)..(keptSlot + 2)) + ((posSlot - 1)..(posSlot + 2)))
+            .distinct().sorted()
+        for (j in slotsNow) {
             if (j < -1 || (j >= 0 && n == 0)) continue
             val h = if (j < 0) HERO_SLOT else ROW_SLOT
             fun yNow(): Float = PAGE_TOP + slotY(j.toFloat()) - slotY(slotPos.value)
