@@ -524,14 +524,24 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     private var released = false
     private var vw = 0; private var vh = 0; private var ox = 0; private var oy = 0
 
-    init { clipChildren = true; addView(tv) }
+    private var awaitingFirst = false
+
+    init {
+        clipChildren = true
+        addView(tv)
+        // Hooked up before the picture surface exists, so the player is handed it the moment it's created.
+        ensurePlayer()
+    }
 
     private fun ensurePlayer(): TrailerHandle {
         handle?.let { return it }
         val h = TrailerPlayers.acquire(context)
         h.attach(tv)
         val l = object : Player.Listener {
-            override fun onRenderedFirstFrame() { post { if (!released) measureThenShow() } }
+            override fun onRenderedFirstFrame() {
+                // Only for the trailer we just asked for (never a late frame from the previous one).
+                post { if (!released && awaitingFirst) { awaitingFirst = false; measureThenShow() } }
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) post { if (!released) hide(900) }
             }
@@ -562,6 +572,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
             val st = Trailers.resolve(k) ?: return@launch
             if (key != k || released) return@launch
             measuredBars = false
+            awaitingFirst = true
             val h = ensurePlayer()
             h.run {
                 volume = 0f
@@ -618,6 +629,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
 
     fun stop() {
         job?.cancel()
+        awaitingFirst = false
         if (tv.alpha > 0f) hide(150)
         handle?.run { stop(); clearMediaItems() }
         key = null
@@ -756,15 +768,23 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
     }
 
     private fun setBackdrop(t: Title, animate: Boolean) {
+        val pre = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val iv = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        HeroPreload.backdropFor(t.key)?.let { iv.setImageBitmap(it.asAndroidBitmap()); markFirst() }
         val big = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        val layer = FrameLayout(context).apply { addView(iv, LayoutParams(-1, -1)); addView(big, LayoutParams(-1, -1)) }
-        iv.load(Tmdb.img(t.backdrop, "w1280")) {
-            crossfade(false)
-            listener(onSuccess = { _, _ -> markFirst() })
+        val layer = FrameLayout(context).apply {
+            addView(pre, LayoutParams(-1, -1)); addView(iv, LayoutParams(-1, -1)); addView(big, LayoutParams(-1, -1))
         }
-        big.load(Tmdb.img(t.backdrop, "original")) { crossfade(200) }
+        // Last session's saved picture first (shown on frame one), then the w1280, then full size once that's up.
+        fun usePreload(): Boolean = HeroPreload.backdropFor(t.key)?.let { pre.setImageBitmap(it.asAndroidBitmap()); markFirst(); true } ?: false
+        if (!usePreload() && !HeroPreload.loaded) scope.launch { while (!HeroPreload.loaded) delay(40); usePreload() }
+        iv.load(Tmdb.img(t.backdrop, "w1280")) {
+            size(1280, 720)
+            crossfade(false)
+            listener(onSuccess = { _, _ ->
+                markFirst()
+                big.load(Tmdb.img(t.backdrop, "original")) { size(1720, 860); crossfade(200) }
+            })
+        }
         val old = (0 until backdrops.childCount).map { backdrops.getChildAt(it) }
         backdrops.addView(layer, LayoutParams(-1, -1))
         if (animate && old.isNotEmpty()) {
