@@ -323,7 +323,7 @@ fun HomeScreen(app: AppState) {
         val soon = (cw.take(4).flatMap { listOf(Tmdb.img(it.title.poster, "w500"), Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280")) } +
             (trendingMovies.take(5) + trendingShows.take(5)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) })
         soon.filterNotNull().distinct().forEach {
-            one(coil.request.ImageRequest.Builder(ctx).data(it).size(coil.size.Size.ORIGINAL).build())
+            one(coil.request.ImageRequest.Builder(ctx).data(it).size(if ("/w500/" in it) POSTER_PX else WIDE_PX).build())
         }
         // ...and the rest just downloaded to storage, so they open instantly without using up memory.
         // Held back a few seconds so they never compete with the hero's first picture and trailer.
@@ -1295,7 +1295,7 @@ private fun ShelfRow(
 @Composable
 private fun BoxScope.TrendingShelfCard(t: Title, wideness: () -> Float, near: Boolean, settled: Boolean) {
     val selected = settled
-    AsyncImage(fullImage(Tmdb.img(t.poster, "w500")), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    AsyncImage(sizedImage(Tmdb.img(t.poster, "w500"), POSTER_PX), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     // The wide picture (backdrop + logo) is built, invisibly, for the cards either side as well, so it's already
     // loaded when the card opens out: no fade-in or swap once you land on it.
     if (near) {
@@ -1311,7 +1311,7 @@ private fun BoxScope.TrendingShelfCard(t: Title, wideness: () -> Float, near: Bo
             details?.trailerKeys?.firstOrNull()?.let { runCatching { com.reel.tv.data.Trailers.resolve(it) } }
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = wideness() }) {
-            AsyncImage(fullImage(Tmdb.img(t.backdrop ?: t.poster, "w1280")), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(sizedImage(Tmdb.img(t.backdrop ?: t.poster, "w1280"), WIDE_PX), t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (armed && Prefs.trailerAutoplay) TrailerLayer(details?.trailerKeys?.firstOrNull(), delayMs = 150)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
             TitleArt(
@@ -1374,6 +1374,14 @@ private fun BoxScope.ContinueOverlay(item: com.reel.tv.data.ContinueItem, widene
     }
 }
 
+
+/** Card pictures at about the size they're shown (half the memory and graphics work of full-size files). */
+private val POSTER_PX = coil.size.Size(360, 540)
+private val WIDE_PX = coil.size.Size(1000, 563)
+
+@Composable
+private fun sizedImage(url: String?, size: coil.size.Size): coil.request.ImageRequest =
+    coil.request.ImageRequest.Builder(LocalContext.current).data(url).size(size).crossfade(false).build()
 
 /** Image request at the file's own size, matching the preloads, so the cached picture is reused at any card width. */
 @Composable
