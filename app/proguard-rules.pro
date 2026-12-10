@@ -31,3 +31,6 @@
 -dontwarn edu.umd.cs.findbugs.annotations.**
 -dontwarn javax.annotation.**
 -dontwarn org.jetbrains.annotations.**
+
+# Keep file names and line numbers in stack traces (for the smoothness meter and crash reports).
+-keepattributes SourceFile,LineNumberTable

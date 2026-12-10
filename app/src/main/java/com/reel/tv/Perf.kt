@@ -55,8 +55,10 @@ object Perf {
                     Thread.sleep(10)
                     val waited = SystemClock.uptimeMillis() - t0
                     if (!captured && waited > 150) {
-                        captured = true
                         val st = android.os.Looper.getMainLooper().thread.stackTrace
+                        // Waiting for work isn't a freeze (this checker itself was just running late).
+                        if (st.firstOrNull()?.methodName == "nativePollOnce") continue
+                        captured = true
                         val top = st.firstOrNull()?.let { "${it.className.substringAfterLast('.')}.${it.methodName}" } ?: "?"
                         val ours = st.firstOrNull { it.className.startsWith("com.reel.tv") }
                             ?.let { "${it.fileName}:${it.lineNumber}" } ?: "-"
