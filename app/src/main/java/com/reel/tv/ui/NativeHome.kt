@@ -141,6 +141,8 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     private val page = FrameLayout(ctx).apply { clipChildren = true; clipToPadding = true }
     private var hero: HeroView? = null
     private val rowViews = HashMap<Int, RowView>()
+    private val sigs = HashMap<String, String>()
+    private var lastRows: List<String> = emptyList()
 
     init {
         isFocusable = true
@@ -165,9 +167,18 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
             }
         }
         hero?.setRotation(rotation)
-        // Rows whose content changed are rebuilt (only happens on a quiet refresh or after playback).
-        rowViews.values.forEach { page.removeView(it); it.release() }
-        rowViews.clear()
+        // Only rows whose content actually changed are rebuilt (a quiet refresh or coming back from playback).
+        val sig = mapOf(
+            "cw" to cw.joinToString { "${it.title.key}:${it.season}:${it.episode}:${(it.fraction * 100).toInt()}" },
+            "tm" to movies.take(30).joinToString { it.key },
+            "ts" to shows.take(30).joinToString { it.key },
+        )
+        val changedKinds = sig.filter { (k, v) -> sigs[k] != v }.keys
+        val rowsChanged = rows != lastRows
+        sigs.clear(); sigs.putAll(sig); lastRows = rows
+        rowViews.keys.filter { j -> rowsChanged || kindAt(j) in changedKinds }.forEach { j ->
+            rowViews.remove(j)?.let { page.removeView(it); it.release() }
+        }
         syncSlots()
         applyPositions()
         updateStates()
