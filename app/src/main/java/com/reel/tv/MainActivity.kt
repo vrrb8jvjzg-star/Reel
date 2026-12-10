@@ -122,6 +122,8 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // The screen's own thread gets the same high priority Android gives its drawing thread.
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
         // Keep the last crash so it can be shown (and sent to Claude) next time the app opens.
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->

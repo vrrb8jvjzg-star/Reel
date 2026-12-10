@@ -702,7 +702,8 @@ class TrailerHandle internal constructor() {
 
 /** A few reusable trailer players on their own thread (creating, stopping and releasing them never blocks the screen). */
 object TrailerPlayers {
-    private val thread = android.os.HandlerThread("trailers").apply { start() }
+    // Slightly below the screen, so trailer work never gets ahead of scrolling.
+    private val thread = android.os.HandlerThread("trailers", android.os.Process.THREAD_PRIORITY_DEFAULT + 2).apply { start() }
     val handler = android.os.Handler(thread.looper)
     private val free = ArrayDeque<ExoPlayer>()
 
