@@ -870,7 +870,7 @@ class PlayerActivity : ComponentActivity() {
             HudPanel.EPISODES -> {
                 hud.value = hud.value.copy(panel = p, items = emptyList(), panelIndex = 0)
                 hideJob?.cancel()
-                loadEpisodes(hud.value.season ?: req?.season ?: 1)
+                loadEpisodes(req?.season ?: hud.value.season ?: 1) // always opens on what's playing
                 return
             }
         }
@@ -1061,9 +1061,12 @@ class PlayerActivity : ComponentActivity() {
                 val current = ep.season == r.season && ep.number == r.episode
                 PanelItem(
                     "${ep.number}. ${ep.name}",
-                    sub = listOfNotNull(ep.runtime?.let { "${it}m" }, ep.airDate).joinToString(" · ") +
-                        (if (ep.overview.isNotBlank()) "\n${ep.overview}" else ""),
-                    image = Tmdb.img(ep.still, "w300"),
+                    sub = listOfNotNull(
+                        ep.runtime?.let { "${it}m" },
+                        ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")) }.getOrDefault(d) },
+                        if (current) "Now Playing" else null,
+                    ).joinToString(" · "),
+                    image = Tmdb.img(ep.still, "w780"),
                     checked = current,
                     action = { if (!current) switchEpisode(ep.season, ep.number, ep.name) else hud.value = hud.value.copy(panel = null) },
                 )

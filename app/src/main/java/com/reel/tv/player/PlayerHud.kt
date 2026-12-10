@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -213,7 +215,7 @@ private fun Controls(h: HudState) {
 private fun SidePanel(h: HudState) {
     val panel = h.panel ?: return
     val state = rememberLazyListState()
-    LaunchedEffect(h.panelIndex, h.items.size) { state.animateScrollToItem((h.panelIndex - 3).coerceAtLeast(0)) }
+    LaunchedEffect(h.panelIndex, h.items.size) { state.animateScrollToItem((h.panelIndex - if (panel == HudPanel.EPISODES) 1 else 3).coerceAtLeast(0)) }
     Column(
         Modifier.width(420.dp).fillMaxHeight().background(Color(0xF20E0E14)).padding(start = 20.dp, end = 20.dp, top = 26.dp),
     ) {
@@ -221,29 +223,51 @@ private fun SidePanel(h: HudState) {
             Text(panel.title, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             if (panel == HudPanel.LINKS) Text("   ${h.items.count { !it.header }} Sources", color = TextSecondary, fontSize = 12.sp)
         }
-        if (panel == HudPanel.EPISODES && h.seasons.isNotEmpty()) {
-            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                h.seasons.forEach { s ->
-                    val sel = s == h.season
-                    Text(
-                        if (sel) "Season $s" else "$s",
-                        color = if (sel) Color.Black else TextPrimary, fontSize = 12.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(if (sel) Color.White else Color.Transparent)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
-                }
+        if (panel == HudPanel.EPISODES && h.season != null) {
+            // ◀ ▶ still change season; no prompt on screen.
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Season ${h.season}", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (h.items.isNotEmpty()) Text("${h.items.size} Episodes", color = TextSecondary, fontSize = 12.sp)
             }
-            Text("◀ ▶ Change Season", color = TextSecondary.copy(alpha = 0.6f), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
         }
         Spacer(Modifier.height(10.dp))
         LazyColumn(state = state, contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(h.items) { i, item ->
                 if (item.header) {
                     Text(item.label, color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp, start = 6.dp))
+                } else if (panel == HudPanel.EPISODES) {
+                    EpisodeRow(item, i == h.panelIndex)
                 } else {
                     PanelRow(item, i == h.panelIndex)
                 }
             }
+        }
+    }
+}
+
+/** Episodes: the selected one opens into a card with a big still; the rest are a single tidy line. */
+@Composable
+private fun EpisodeRow(item: PanelItem, focused: Boolean) {
+    if (focused) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                .border(2.dp, Color.White, RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(10.dp)).background(Color(0xFF1C2330)),
+        ) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF2A3342))) {
+                item.image?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+            }
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                Text(item.label, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                item.sub?.let { Text(it, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)) }
+            }
+        }
+    } else {
+        val runtime = item.sub?.substringBefore(" · ")?.takeIf { it.endsWith("m") }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(item.label, color = TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            runtime?.let { Text("  ·  $it", color = TextSecondary, fontSize = 12.sp) }
+            if (item.checked) Text("  ·  Now Playing", color = TextSecondary, fontSize = 12.sp)
         }
     }
 }
