@@ -348,7 +348,8 @@ private fun NavPill(
     val requesters = remember(items.size) { List(items.size) { FocusRequester() } }
     androidx.compose.runtime.SideEffect { onRequesters(requesters.getOrNull(selected)) }
     val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
-    val target = if (focusedIndex >= 0) focusedIndex else selected
+    // White = where you are on the bar (only while the bar is selected); grey = the tab that's open.
+    val target = focusedIndex
     val b = bounds[target]
     val anim = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.86f, stiffness = 520f)
     // Glides between neighbouring tabs; when the highlight (re)appears, e.g. coming across from Settings, it starts
@@ -365,6 +366,16 @@ private fun NavPill(
     val w = aw.value
     val density = androidx.compose.ui.platform.LocalDensity.current
     Box(Modifier.glass(RoundedCornerShape(50)).padding(3.dp)) {
+        bounds[selected]?.let { sb ->
+            if (selected >= 0) Box(
+                Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset(sb.first.toInt(), 0) }
+                    .width(with(density) { sb.second.toDp() })
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.22f))
+            )
+        }
         if (b != null && target >= 0 && shown) {
             Box(
                 Modifier
@@ -372,7 +383,7 @@ private fun NavPill(
                     .width(with(density) { w.toDp() })
                     .height(24.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(if (focusedIndex >= 0) Color.White else Color.White.copy(alpha = 0.92f))
+                    .background(Color.White)
             )
         }
         Row(
