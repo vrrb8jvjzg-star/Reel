@@ -407,11 +407,12 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- subtitle picker (English SRT + SDH only)
 
-    private data class SubOption(val label: String, val group: Tracks.Group?, val trackIndex: Int, val sdh: Boolean)
-    private enum class SubChoice { OFF, ENGLISH, SDH }
+    private data class SubOption(val label: String, val group: Tracks.Group?, val trackIndex: Int, val sdh: Boolean, val forced: Boolean = false)
+    /** FORCED (the default): only the "foreign parts" subtitles a file carries, shown when non-English is spoken. */
+    private enum class SubChoice { OFF, FORCED, ENGLISH, SDH }
 
     private var subOptions: List<SubOption> = emptyList()
-    private var subChoice = SubChoice.OFF
+    private var subChoice = SubChoice.FORCED
     private var subAppliedFor: String? = null
     private val sdhLabel = Regex("""(?i)\b(sdh|hi|cc|hearing)\b""")
 
@@ -436,7 +437,25 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         return listOf(SubOption("Off", null, -1, false)) +
+            listOfNotNull(forcedOption()) +
             inFile.sortedBy { it.sdh } + online.sortedBy { it.sdh }
+    }
+
+    /** The file's "forced" English track (subtitles for the non-English parts only), if it has one. */
+    private fun forcedOption(): SubOption? {
+        player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                val f = g.getTrackFormat(i)
+                val lang = f.language?.lowercase()
+                if (lang != null && lang != "en" && lang != "eng" && !lang.startsWith("en-") && lang != "und") continue
+                val label = f.label ?: ""
+                val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 ||
+                    label.contains("forced", ignoreCase = true) || label.contains("foreign", ignoreCase = true)
+                if (forced) return SubOption("Foreign parts only", g, i, sdh = false, forced = true)
+            }
+        }
+        return null
     }
 
     private fun applySub(o: SubOption) {
@@ -448,7 +467,7 @@ class PlayerActivity : ComponentActivity() {
                 .setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, o.trackIndex))
         }
         player.trackSelectionParameters = b.build()
-        subChoice = when { o.group == null -> SubChoice.OFF; o.sdh -> SubChoice.SDH; else -> SubChoice.ENGLISH }
+        subChoice = when { o.group == null -> SubChoice.OFF; o.forced -> SubChoice.FORCED; o.sdh -> SubChoice.SDH; else -> SubChoice.ENGLISH }
         subAppliedFor = player.currentMediaItem?.localConfiguration?.uri?.toString()
     }
 
@@ -457,7 +476,12 @@ class PlayerActivity : ComponentActivity() {
         if (subChoice == SubChoice.OFF) return
         val key = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
         if (key == subAppliedFor) return
-        val opts = subtitleOptions().filter { it.group != null }
+        if (subChoice == SubChoice.FORCED) {
+            // Automatic: subtitles only for the non-English parts, when the file has them.
+            forcedOption()?.let { applySub(it) }
+            return
+        }
+        val opts = subtitleOptions().filter { it.group != null && !it.forced }
         if (opts.isEmpty()) return
         val pick = opts.firstOrNull { it.sdh == (subChoice == SubChoice.SDH) } ?: opts.first()
         val keep = subChoice

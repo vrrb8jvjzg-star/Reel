@@ -416,16 +416,13 @@ private fun TitlePage(
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             MoreInfoPanel(title, details) {
+                // Straight to Play as the panel closes (focus moves first, so nothing else lights up on the way).
+                runCatching { playFocus.requestFocus() }
                 showInfo = false
             }
         }
-        if (showInfo) BackHandler { showInfo = false }
-        // Back from the panel lands on the description again (not when the page first opens: that starts on Play).
-        var wasOpen by remember { mutableStateOf(false) }
-        LaunchedEffect(showInfo) {
-            if (showInfo) wasOpen = true
-            else if (wasOpen) { delay(60); runCatching { descFocus.requestFocus() } }
-        }
+        if (showInfo) BackHandler { runCatching { playFocus.requestFocus() }; showInfo = false }
+
     }
 }
 
