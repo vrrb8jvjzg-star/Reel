@@ -374,10 +374,12 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         if (!showing || measured) return@LaunchedEffect
         var last: Pair<Float, Float>? = null
         var waited = 0L
-        while (waited < 2_500L) {
-            delay(100L); waited += 100L
-            val bmp = runCatching { texture?.getBitmap(96, 54) }.getOrNull() ?: continue
-            val bars = letterbox(bmp); bmp.recycle()
+        // Reading the picture back is costly on this TV, so it's a tiny frame, reused, a few times a second.
+        val probe = android.graphics.Bitmap.createBitmap(48, 27, android.graphics.Bitmap.Config.ARGB_8888)
+        while (waited < 2_000L) {
+            delay(200L); waited += 200L
+            val bmp = runCatching { texture?.getBitmap(probe) }.getOrNull() ?: continue
+            val bars = letterbox(bmp)
             if (bars == null) { last = null; continue }
             val prev = last
             if (prev != null && kotlin.math.abs(prev.first - bars.first) < 0.03f && kotlin.math.abs(prev.second - bars.second) < 0.03f) {
@@ -658,7 +660,13 @@ object TrailerPlayers {
     private fun build(ctx: android.content.Context): ExoPlayer =
         // Start as soon as half a second is buffered (ExoPlayer's default waits for 2.5s).
         ExoPlayer.Builder(ctx.applicationContext).setLooper(thread.looper).setLoadControl(
-            androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(3_000, 12_000, 500, 1_500).build()
+            // Small buffer (a few MB): less memory to fill and then throw away each time a trailer stops, which was
+            // showing up as stutters just after a trailer ended.
+            androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_500, 8_000, 500, 1_500)
+                .setTargetBufferBytes(6 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
         ).build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
             // Never show subtitles on trailers.

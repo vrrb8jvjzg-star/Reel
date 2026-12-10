@@ -382,7 +382,7 @@ class PlayerActivity : ComponentActivity() {
         attempts++
         val next = sourceIndex + 1
         if (attempts <= MAX_FALLBACKS && next < r.sources.size) {
-            flash("That source didn't play ($reason). Trying the next one…")
+            // Quietly move on to the next link: the spinner just keeps going.
             playSource(next, if (playedOnThisSource) lastPos else startPos)
         } else {
             setStatus(null)

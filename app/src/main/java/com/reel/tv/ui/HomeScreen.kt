@@ -204,19 +204,6 @@ fun HomeScreen(app: AppState) {
     var hero by remember { mutableStateOf<Hero>(Hero.Rotate) }
     var rotateIndex by remember { mutableIntStateOf(0) }
     var trailerShowing by remember { mutableStateOf(false) }
-    // Trending rotation: each title plays its trailer (with sound) and moves on when it ends;
-    // titles without a trailer stay ~9 seconds.
-    LaunchedEffect(hero, rotation, rotateIndex) {
-        if (hero != Hero.Rotate || rotation.isEmpty()) return@LaunchedEffect
-        delay(4_000)
-        var waited = 0L
-        while (!trailerShowing && waited < 10_000) { delay(250); waited += 250 }
-        if (trailerShowing) {
-            var played = 0L
-            while (trailerShowing && played < 150_000) { delay(500); played += 500 }
-        }
-        rotateIndex = (rotateIndex + 1) % rotation.size
-    }
 
     val heroTitle: Title? = when (val h = hero) {
         is Hero.ForTitle -> h.title
@@ -255,6 +242,21 @@ fun HomeScreen(app: AppState) {
     // Selected card in each visible row (by slot). Rows that leave the screen are put back to their first card.
     val targets = HomeMemory.targets
     var pageFocused by remember { mutableStateOf(false) }
+    // Trending rotation: each title plays its trailer (with sound) and moves on when it ends;
+    // titles without a trailer stay ~9 seconds.
+    // Paused while the hero isn't selected (e.g. you've gone up to the top bar): it stays on the same title.
+    val heroActive = slot == -1 && pageFocused
+    LaunchedEffect(hero, rotation, rotateIndex, heroActive) {
+        if (hero != Hero.Rotate || rotation.isEmpty() || !heroActive) return@LaunchedEffect
+        delay(4_000)
+        var waited = 0L
+        while (!trailerShowing && waited < 10_000) { delay(250); waited += 250 }
+        if (trailerShowing) {
+            var played = 0L
+            while (trailerShowing && played < 150_000) { delay(500); played += 500 }
+        }
+        rotateIndex = (rotateIndex + 1) % rotation.size
+    }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     // The trailer keeps playing until the hero has completely slid away, so nothing on it changes mid-move.
