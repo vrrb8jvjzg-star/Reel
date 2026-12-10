@@ -598,6 +598,9 @@ val SubtitlesIcon: ImageVector by lazy {
 val MusicIcon: ImageVector by lazy {
     vectorIcon("Music", "M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z")
 }
+val SkipForwardIcon: ImageVector by lazy {
+    vectorIcon("Skip", "M4,18l8.5,-6L4,6v12zM13,6v12l8.5,-6L13,6z")
+}
 val EpisodesIcon: ImageVector by lazy {
     vectorIcon("Episodes", "M4,6H2v14c0,1.1 0.9,2 2,2h14v-2H4V6zM20,2H8c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM12,14.5v-9l6,4.5 -6,4.5z")
 }

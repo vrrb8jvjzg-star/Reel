@@ -13,6 +13,8 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -126,7 +128,7 @@ class PlayerActivity : ComponentActivity() {
         private const val MAX_FALLBACKS = 8
     }
 
-    data class UpNext(val label: String, val secondsLeft: Int)
+    data class UpNext(val code: String, val name: String, val still: String?, val secondsLeft: Int)
     data class OverlayState(
         val status: String? = null,
         val skip: Segment? = null,
@@ -575,7 +577,7 @@ class PlayerActivity : ComponentActivity() {
                     if (upNextShownAt == 0L) upNextShownAt = SystemClock.elapsedRealtime()
                     val left = UP_NEXT_SECONDS - ((SystemClock.elapsedRealtime() - upNextShownAt) / 1000).toInt()
                     if (left <= 0) { playNext(); return }
-                    upNext = UpNext("S${n.season}:E${n.number} · ${n.name}", left)
+                    upNext = UpNext("S${n.season}:E${n.number}", n.name, n.still, left)
                 }
             } else upNextShownAt = 0L
         }
@@ -1242,6 +1244,8 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
+private const val UP_NEXT_TOTAL = 10f
+
 @Composable
 private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
     Box(Modifier.fillMaxSize()) {
@@ -1249,42 +1253,60 @@ private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
         if (s.status != null || s.buffering) {
             com.reel.tv.ui.PulseDots(Modifier.align(Alignment.Center))
         }
+        // Skip Intro / Recap / Credits: a small white button with black text.
         s.skip?.let { seg ->
             Row(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 48.dp, bottom = 110.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .padding(end = 48.dp, bottom = 96.dp)
+                    .border(2.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(Color.White)
-                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(seg.kind.label, color = Color.Black, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("   OK", color = Color.Gray, fontSize = 13.sp)
+                androidx.compose.material3.Icon(com.reel.tv.ui.SkipForwardIcon, null, tint = Color(0xFF111111), modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(seg.kind.label, color = Color(0xFF111111), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+        // Next Episode tile: the episode's still, its full name, and a white Play Now button.
+        // The white line under the still runs down with the countdown.
         s.upNext?.let { u ->
+            val target = 1f - (u.secondsLeft - 1).coerceAtLeast(0) / UP_NEXT_TOTAL
+            val frac by androidx.compose.animation.core.animateFloatAsState(
+                target, androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.LinearEasing), label = "upnext",
+            )
             Column(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 48.dp, bottom = 110.dp)
-                    .width(360.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Surface2.copy(alpha = 0.95f))
-                    .padding(18.dp),
+                    .padding(end = 40.dp, bottom = 80.dp)
+                    .width(290.dp)
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xF2101520)),
             ) {
-                Text("UP NEXT", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(u.label, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(6.dp))
-                Text("Playing in ${u.secondsLeft}s  ·  OK to play now  ·  Back to cancel", color = TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { 1f - u.secondsLeft / 10f },
-                    color = Accent,
-                    trackColor = Color.White.copy(alpha = 0.2f),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF1E2633))) {
+                    if (u.still != null) {
+                        coil.compose.AsyncImage(
+                            model = com.reel.tv.data.Tmdb.img(u.still, "w780"), contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(frac.coerceIn(0f, 1f)).height(3.dp).background(Color.White))
+                }
+                Column(Modifier.padding(start = 13.dp, end = 13.dp, top = 10.dp, bottom = 12.dp)) {
+                    Text("Next Episode · ${u.code}", color = Color(0xFFAAB3C2), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    // The full name, wrapping onto more lines if needed (the tile grows to fit).
+                    Text(u.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp,
+                        modifier = Modifier.padding(top = 2.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color.White).padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Play Now", color = Color(0xFF111111), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                }
             }
         }
         if (s.noStream) {
