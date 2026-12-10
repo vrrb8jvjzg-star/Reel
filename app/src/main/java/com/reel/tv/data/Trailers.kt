@@ -51,7 +51,7 @@ object Trailers {
     }
 
     /** Starts the YouTube extractor in the background at launch, so the first hero trailer isn't waiting on it. */
-    fun warmUp() { Thread { runCatching { ensureInit() } }.start() }
+    fun warmUp() { Thread { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); runCatching { ensureInit() } }.start() }
 
     /** Best progressive video-only stream ≤1080p (plus audio), or a muxed fallback. */
     /** Other trailers for the same title, tried in order if one won't load. */
@@ -73,7 +73,7 @@ object Trailers {
         return null
     }
 
-    private suspend fun resolveOne(youtubeKey: String): Streams? = withContext(Dispatchers.IO) {
+    private suspend fun resolveOne(youtubeKey: String): Streams? = withContext(com.reel.tv.Bg.work) {
         cache[youtubeKey]?.let { return@withContext it }
         runCatching {
             ensureInit()

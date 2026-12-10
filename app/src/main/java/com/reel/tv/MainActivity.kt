@@ -103,6 +103,9 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
      * half-size colour format, and only a modest slice of memory is kept for pictures (the rest stay on disk).
      */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        // Fetching and decoding pictures on low-priority threads: the screen comes first.
+        .fetcherDispatcher(com.reel.tv.Bg.images)
+        .decoderDispatcher(com.reel.tv.Bg.images)
         .allowRgb565(true)
         .crossfade(false)
         .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.12).build() }
