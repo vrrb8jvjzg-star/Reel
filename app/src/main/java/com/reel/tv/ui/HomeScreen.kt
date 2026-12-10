@@ -782,7 +782,7 @@ private fun FeatureCard(app: AppState, screen: String, t: Title, rank: Int?, row
                 if (focused) Column {
                     MetaLine(t, details, fontSize = 11.5.sp)
                     Spacer(Modifier.height(4.dp))
-                    Text(t.overview, color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(shortText(t.overview), color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1048,7 +1048,7 @@ private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Mo
                     Spacer(Modifier.height(9.dp))
                     MetaLine(t, d?.takeIf { it.title.key == t.key }, fontSize = 11.5.sp)
                     Spacer(Modifier.height(7.dp))
-                    Text(t.overview, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(shortText(t.overview), color = TextSecondary, fontSize = 11.sp, lineHeight = 15.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.height(13.dp))
@@ -1321,7 +1321,7 @@ private fun TrendingInfo(t: Title) {
     Column {
         MetaLine(t, d, fontSize = 11.5.sp)
         Spacer(Modifier.height(4.dp))
-        Text(t.overview, color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(shortText(t.overview), color = TextSecondary, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1416,3 +1416,11 @@ private fun vividAverage(b: android.graphics.Bitmap): Color {
 
 
 private class GlowCache { var value: androidx.compose.ui.graphics.ImageBitmap? = null; var key: Any? = null }
+
+
+/**
+ * Only as much of a description as three lines can show. Measuring a whole long description just to cut it off
+ * with "…" took up to a third of a second on this TV.
+ */
+internal fun shortText(s: String, max: Int = 240): String =
+    if (s.length <= max) s else s.substring(0, s.lastIndexOf(' ', max).takeIf { it > max / 2 } ?: max).trimEnd(',', '.', ' ') + "…"

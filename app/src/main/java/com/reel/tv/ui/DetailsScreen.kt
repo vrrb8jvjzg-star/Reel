@@ -378,7 +378,7 @@ private fun TitlePage(
             // Three lines at most; select it and press OK for the full story, cast and crew in a side panel.
             var descFocused by remember { mutableStateOf(false) }
             Text(
-                overviewOf(title, details),
+                shortText(overviewOf(title, details), 300),
                 color = Color(0xFFD9D9DE), fontSize = 14.5.sp, lineHeight = 22.sp, maxLines = 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x8C000000), blurRadius = 12f)),
