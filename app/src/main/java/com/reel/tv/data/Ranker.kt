@@ -96,14 +96,10 @@ object Ranker {
             }
         }
 
-        // Quick to start: among links that meet your preferences, a lighter file wins over a huge remux
-        // (a 70 GB remux takes far longer to buffer). Never enough to drop below a better resolution.
+        // Bitrate is what quality comes down to, so higher wins among links that meet your preferences.
+        // Use Max bitrate in Link Filtering to cap it if a link is too heavy to start quickly.
         val mbps = bitrate(s)
-        if (mbps != null) when {
-            mbps > 60 -> score -= 90
-            mbps > 40 -> score -= 45
-            mbps < 4 && s.resolution >= 2160 -> score -= 60 // suspiciously starved 4K
-        }
+        if (mbps != null && mbps < 4 && s.resolution >= 2160) score -= 60 // suspiciously starved 4K
 
         val capGb = Prefs.maxSizeGb
         if (capGb > 0 && s.sizeBytes > capGb * 1_000_000_000L) score -= 2000
@@ -123,7 +119,7 @@ object Ranker {
     /** Your filters applied (if they'd remove everything, all links are kept so something can still play), best first. */
     fun rank(list: List<Source>): List<Source> {
         val shown = list.filter { visible(it) }.ifEmpty { list }
-        return shown.sortedWith(compareByDescending<Source> { score(it) }.thenBy { if (it.sizeBytes <= 0) Long.MAX_VALUE else it.sizeBytes })
+        return shown.sortedWith(compareByDescending<Source> { score(it) }.thenByDescending { it.sizeBytes })
     }
 
 }
