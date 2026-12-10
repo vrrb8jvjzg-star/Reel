@@ -550,6 +550,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun tick() {
+        if (released) return
         val r = req ?: return
         if (switching) return
         val dur = player.duration
@@ -1232,7 +1233,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        player.pause()
+        if (!released) player.pause()
     }
 
     override fun onDestroy() {
