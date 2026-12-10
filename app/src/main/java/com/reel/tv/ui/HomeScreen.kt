@@ -310,15 +310,20 @@ fun HomeScreen(app: AppState) {
     // Warm the image cache so artwork and logos are ready before you reach them.
     LaunchedEffect(trendingMovies, trendingShows, cw) {
         val loader = coil.Coil.imageLoader(ctx)
+        // Only once the first hero is on screen, and one picture at a time: firing them all at once (as after a
+        // crash, when nothing is in memory) briefly used a lot of memory and made the first scrolls crawl.
+        while (!app.homeReady) delay(100)
+        delay(600)
+        suspend fun one(req: coil.request.ImageRequest) { runCatching { loader.execute(req) } }
         // Hero backdrops at screen size (the "original" files can be 4K, far too big to hold in memory).
         rotation.take(4).mapNotNull { Tmdb.img(it.backdrop, "original") }.forEach {
-            loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build())
+            one(coil.request.ImageRequest.Builder(ctx).data(it).build())
         }
         // The first few cards of each row decoded and ready in memory (same size the cards ask for)...
-        val soon = (trendingMovies.take(5) + trendingShows.take(5)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) } +
-            cw.take(4).map { Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280") }
+        val soon = (cw.take(4).flatMap { listOf(Tmdb.img(it.title.poster, "w500"), Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280")) } +
+            (trendingMovies.take(5) + trendingShows.take(5)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) })
         soon.filterNotNull().distinct().forEach {
-            loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(it).size(coil.size.Size.ORIGINAL).build())
+            one(coil.request.ImageRequest.Builder(ctx).data(it).size(coil.size.Size.ORIGINAL).build())
         }
         // ...and the rest just downloaded to storage, so they open instantly without using up memory.
         // Held back a few seconds so they never compete with the hero's first picture and trailer.

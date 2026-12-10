@@ -433,13 +433,40 @@ private fun NavPill(
 
 
 /** If DebridReel crashed last time, shows the error once so it can be photographed and shared. OK/Back closes it. */
+/**
+ * Closes the app can't catch itself (the TV shutting it for memory, a freeze, a crash in the video decoder):
+ * Android keeps a note of why, which is shown once on the next start. Android 11+ only.
+ */
+private fun lastExitReason(ctx: android.content.Context): String? {
+    if (android.os.Build.VERSION.SDK_INT < 30) return null
+    val am = ctx.getSystemService(android.app.ActivityManager::class.java) ?: return null
+    val info = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 1).firstOrNull() ?: return null
+    val sp = ctx.getSharedPreferences("exit_seen", android.content.Context.MODE_PRIVATE)
+    if (info.timestamp <= sp.getLong("t", 0L)) return null
+    sp.edit().putLong("t", info.timestamp).apply()
+    val why = when (info.reason) {
+        android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "The TV closed DebridReel because it ran out of memory."
+        android.app.ApplicationExitInfo.REASON_ANR -> "DebridReel froze and the TV closed it (not responding)."
+        android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "DebridReel crashed in a system part (video/picture decoder)."
+        android.app.ApplicationExitInfo.REASON_CRASH -> "DebridReel crashed."
+        android.app.ApplicationExitInfo.REASON_SIGNALED -> "The TV stopped DebridReel (signal ${info.status}) — usually to free memory."
+        android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "The TV closed DebridReel for using too much of the processor."
+        else -> return null
+    }
+    val mem = "Memory when it closed: ${info.pss / 1024}MB (RSS ${info.rss / 1024}MB)"
+    val trace = runCatching {
+        info.traceInputStream?.bufferedReader()?.useLines { l -> l.filter { it.isNotBlank() }.take(14).joinToString("\n") }
+    }.getOrNull()
+    return listOfNotNull(java.util.Date(info.timestamp).toString(), why, info.description, mem, trace).joinToString("\n")
+}
+
 @Composable
 private fun CrashNotice() {
     val ctx = LocalContext.current
     var text by remember {
         mutableStateOf(runCatching {
             val f = java.io.File(ctx.filesDir, "last_crash.txt")
-            if (f.exists()) f.readText().also { f.delete() } else null
+            if (f.exists()) f.readText().also { f.delete() } else lastExitReason(ctx)
         }.getOrNull())
     }
     val t = text ?: return
