@@ -46,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.draw.clip
@@ -364,8 +365,6 @@ private fun NavPill(
         if (!shown) { ax.snapTo(b.first); aw.snapTo(b.second); shown = true }
         else { kotlinx.coroutines.coroutineScope { launch { ax.animateTo(b.first, anim) }; aw.animateTo(b.second, anim) } }
     }
-    val x = ax.value
-    val w = aw.value
     val density = androidx.compose.ui.platform.LocalDensity.current
     Box(Modifier.glass(RoundedCornerShape(50)).padding(3.dp)) {
         bounds[selected]?.let { sb ->
@@ -379,13 +378,18 @@ private fun NavPill(
             )
         }
         if (b != null && target >= 0 && shown) {
+            // The white highlight is only redrawn as it glides (read while drawing), so moving along the bar
+            // doesn't rebuild the bar on every frame.
             Box(
-                Modifier
-                    .offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }
-                    .width(with(density) { w.toDp() })
-                    .height(24.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White)
+                Modifier.matchParentSize().drawBehind {
+                    val h = 24.dp.toPx()
+                    drawRoundRect(
+                        Color.White,
+                        topLeft = androidx.compose.ui.geometry.Offset(ax.value, (size.height - h) / 2f),
+                        size = androidx.compose.ui.geometry.Size(aw.value, h),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f, h / 2f),
+                    )
+                }
             )
         }
         Row(
@@ -399,7 +403,10 @@ private fun NavPill(
                 val lit = i == target
                 Box(
                     Modifier
-                        .onGloballyPositioned { bounds[i] = it.positionInParent().x to it.size.width.toFloat() }
+                        .onGloballyPositioned {
+                            val v = it.positionInParent().x to it.size.width.toFloat()
+                            if (bounds[i] != v) bounds[i] = v
+                        }
                         .focusRequester(requesters[i])
                         .onFocusChanged {
                             if (it.isFocused) {
