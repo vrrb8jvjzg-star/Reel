@@ -1246,14 +1246,21 @@ private fun ShelfRow(
                     val shape = RoundedCornerShape(10.dp)
                     Box(
                         Modifier
+                            // Width is set while laying out (only the two cards widening/narrowing change); the slide
+                            // itself is a GPU move, so cards' positions never change in layout every frame (Compose
+                            // was spending up to a quarter of a second per move re-tracking every card's position).
                             .layout { m, _ ->
-                                val (x, w) = geo(i)
+                                val w = geo(i).second
                                 val wpx = w.dp.roundToPx()
                                 val hpx = SHELF_H.dp.roundToPx()
                                 val pl = m.measure(androidx.compose.ui.unit.Constraints.fixed(wpx, hpx))
-                                layout(wpx, hpx) { pl.place(x.dp.roundToPx(), 0) }
+                                layout(wpx, hpx) { pl.place(0, 0) }
                             }
-                            .graphicsLayer { val x = geo(i).first; alpha = if (x < 0f) (1f + x / 70f).coerceIn(0f, 1f) else 1f }
+                            .graphicsLayer {
+                                val x = geo(i).first
+                                translationX = x.dp.toPx()
+                                alpha = if (x < 0f) (1f + x / 70f).coerceIn(0f, 1f) else 1f
+                            }
                             .drawBehind {
                                 val a = if (selected) ring else 0f
                                 if (a > 0f) {
