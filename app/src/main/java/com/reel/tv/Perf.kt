@@ -1,7 +1,5 @@
 package com.reel.tv
 
-import kotlinx.coroutines.asCoroutineDispatcher
-
 import android.os.SystemClock
 
 /**
@@ -77,20 +75,4 @@ object Perf {
     }
 
     fun stopWatchdog() { watching = false }
-}
-
-/**
- * Background work (trailer look-ups, picture decoding, title details) runs on low-priority threads, so the TV's few
- * slow processor cores always serve the screen first. Without this, a trailer being looked up could starve the
- * screen for half a second at a time.
- */
-object Bg {
-    private fun pool(n: Int, name: String) = java.util.concurrent.Executors.newFixedThreadPool(n) { r ->
-        Thread({
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            r.run()
-        }, name).apply { isDaemon = true }
-    }
-    val work: kotlinx.coroutines.CoroutineDispatcher = pool(3, "bg-work").asCoroutineDispatcher()
-    val images: kotlinx.coroutines.CoroutineDispatcher = pool(2, "bg-images").asCoroutineDispatcher()
 }

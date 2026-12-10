@@ -68,7 +68,7 @@ object Tmdb {
     fun cachedDetails(id: Int, type: MediaType): TitleDetails? = detailsCache["${type.tmdb}:$id"]
 
     suspend fun details(id: Int, type: MediaType): TitleDetails =
-        cachedDetails(id, type) ?: kotlinx.coroutines.withContext(com.reel.tv.Bg.work) {
+        cachedDetails(id, type) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             fetchDetails(id, type)
         }.also { detailsCache["${type.tmdb}:$id"] = it }
 
