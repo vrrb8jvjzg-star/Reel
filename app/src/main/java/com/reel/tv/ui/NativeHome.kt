@@ -45,6 +45,7 @@ import com.reel.tv.Perf
 import com.reel.tv.R
 import com.reel.tv.data.ContinueItem
 import com.reel.tv.data.Launcher
+import com.reel.tv.data.Library
 import com.reel.tv.data.MediaType
 import com.reel.tv.data.Prefs
 import com.reel.tv.data.Title
@@ -289,9 +290,24 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         val ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+        menu?.let { m ->
+            // While the menu is open it takes every key; Back closes it.
+            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) { if (event.action == KeyEvent.ACTION_UP) closeMenu(); return true }
+            if (ok && event.action == KeyEvent.ACTION_UP && okSwallowUp) { okSwallowUp = false; return true }
+            if (event.action == KeyEvent.ACTION_DOWN) when {
+                code == KeyEvent.KEYCODE_DPAD_UP -> m.move(-1)
+                code == KeyEvent.KEYCODE_DPAD_DOWN -> m.move(1)
+                ok && event.repeatCount == 0 -> m.pick()
+            }
+            return true
+        }
         if (ok) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) okDownAt = SystemClock.uptimeMillis()
-            if (event.action == KeyEvent.ACTION_UP) pressOk(SystemClock.uptimeMillis() - okDownAt > 600)
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { okDownAt = SystemClock.uptimeMillis(); longFired = false }
+            // A long hold fires while still held (like DebridStream), so the menu appears without letting go.
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && !longFired && SystemClock.uptimeMillis() - okDownAt > 600) {
+                longFired = true; pressOk(true)
+            }
+            if (event.action == KeyEvent.ACTION_UP) { if (!longFired) pressOk(SystemClock.uptimeMillis() - okDownAt > 600); longFired = false }
             return true
         }
         if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN &&
@@ -325,13 +341,48 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     }
 
     private var okDownAt = 0L
+    private var longFired = false
+
+    // ---- Continue Watching menu (hold OK): View Details · Remove · Close
+    private var menu: CwMenuView? = null
+    private var okSwallowUp = false
+
+    private fun showCwMenu(i: Int, item: ContinueItem) {
+        closeMenu()
+        okSwallowUp = true // the release of the hold that opened it mustn't pick an option
+        val row = slot
+        val m = CwMenuView(context, listOf("View Details", "Remove", "Close")) { pick ->
+            closeMenu()
+            when (pick) {
+                0 -> app.openDetails(item.title)
+                1 -> {
+                    // Stay on the neighbouring card; the row rebuilds without this one.
+                    HomeMemory.targets[row] = i.coerceAtMost(cw.size - 2).coerceAtLeast(0)
+                    Library.forget(item.title)
+                }
+            }
+        }
+        menu = m
+        val w = dpi(280f)
+        addView(m, LayoutParams(w, -2).apply {
+            leftMargin = dpi(24f + N_WIDE) - w / 2
+            topMargin = dpi(N_PAGE_TOP + 25f + N_SHELF_H / 2) - dpi(95f)
+        })
+        m.alpha = 0f
+        m.animate().alpha(1f).setDuration(120).start()
+    }
+
+    private fun closeMenu() {
+        menu?.let { removeView(it) }
+        menu = null
+    }
 
     private fun pressOk(long: Boolean) {
         if (slot < 0) { if (!long) hero?.current()?.let { app.openDetails(it) }; return }
         val rv = rowViews[slot] ?: return
         val i = rv.target
         when (rv.kind) {
-            "cw" -> cw.getOrNull(i)?.let { if (long) app.openDetails(it.title) else app.playContinue(it) }
+            "cw" -> cw.getOrNull(i)?.let { if (long) showCwMenu(i, it) else app.playContinue(it) }
             else -> rv.titleAt(i)?.let { app.openDetails(it) }
         }
     }
@@ -1275,5 +1326,50 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
         job?.cancel()
         trailer?.release()
         trailer = null
+    }
+}
+
+/** DebridStream-style pop-up: a soft rounded panel with stacked options; the chosen one has a white outline. */
+@SuppressLint("ViewConstructor")
+private class CwMenuView(ctx: Context, labels: List<String>, private val onPick: (Int) -> Unit) : LinearLayout(ctx) {
+    private val items = ArrayList<TextView>()
+    private var sel = 0
+
+    init {
+        orientation = VERTICAL
+        setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(10f))
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(16f)
+            setColor(0xF0747DA6.toInt())
+            setStroke(dpi(1.5f), 0x66FFFFFF)
+        }
+        elevation = dp(12f)
+        labels.forEach { l ->
+            val tv = TextView(ctx).apply {
+                style(15f, 0xFFFFFFFF.toInt(), bold = true)
+                text = l
+                gravity = android.view.Gravity.CENTER
+            }
+            items += tv
+            addView(tv, LayoutParams(LayoutParams.MATCH_PARENT, dpi(52f)).apply { topMargin = if (items.size > 1) dpi(4f) else 0 })
+        }
+        paint()
+    }
+
+    fun move(step: Int) {
+        val n = (sel + step).coerceIn(0, items.size - 1)
+        if (n != sel) { sel = n; paint() }
+    }
+
+    fun pick() = onPick(sel)
+
+    private fun paint() {
+        items.forEachIndexed { i, tv ->
+            tv.background = if (i == sel) android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(12f)
+                setColor(0x22FFFFFF)
+                setStroke(dpi(2.5f), 0xFFFFFFFF.toInt())
+            } else null
+        }
     }
 }

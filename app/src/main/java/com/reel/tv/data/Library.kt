@@ -190,6 +190,17 @@ object Library {
         persist()
     }
 
+    /** Removes a title from Continue Watching and wipes all of its watch history, here and on Trakt. */
+    fun forget(t: Title) {
+        continueWatching.value = continueWatching.value.filterNot { it.title.key == t.key }
+        progress.keys.removeAll { it == t.key || it.startsWith(t.key + ":") }
+        traktResume.keys.removeAll { it == t.key || it.startsWith(t.key + ":") }
+        traktWatched.value = traktWatched.value - t.key
+        persist()
+        Trakt.removePlayback(t)
+        Trakt.removeHistory(t)
+    }
+
     fun removeContinue(t: Title) {
         continueWatching.value = continueWatching.value.filterNot { it.title.key == t.key }
         persist()

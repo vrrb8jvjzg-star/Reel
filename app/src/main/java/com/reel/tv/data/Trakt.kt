@@ -241,6 +241,15 @@ object Trakt {
         }
     }
 
+    /** Removes every play of a film or show (all its episodes) from Trakt's watch history. */
+    fun removeHistory(t: Title) {
+        if (!Prefs.traktLinked) return
+        scope.launch {
+            val key = if (t.type == MediaType.MOVIE) "movies" else "shows"
+            runCatching { call("POST", "/sync/history/remove", JSONObject().put(key, JSONArray().put(ids(t)))) }
+        }
+    }
+
     /** Removes a title from Trakt's continue-watching (playback) list. */
     fun removePlayback(t: Title) {
         if (!Prefs.traktLinked) return
