@@ -324,6 +324,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
     // The trailer stays hidden (and silent) until its black bars have been measured, so the zoom is already set
     // when it fades in and never jumps on screen.
     var measured by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(0) }
     val visible = showing && measured
     LaunchedEffect(visible) { onShowing(visible) }
     LaunchedEffect(visible) { player.run { volume = if (visible) 1f else 0f } }
@@ -334,6 +335,7 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         val l = object : Player.Listener {
             override fun onRenderedFirstFrame() { showing = true; com.reel.tv.Perf.mark("trailer shown") }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) showing = false }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed++ }
             override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
                 if (v.height > 0 && v.width > 0) ratio = v.width * v.pixelWidthHeightRatio / v.height
             }
@@ -352,12 +354,16 @@ fun TrailerLayer(youtubeKey: String?, delayMs: Long, onShowing: (Boolean) -> Uni
         onDispose { lifecycle.removeObserver(obs) }
     }
 
-    LaunchedEffect(youtubeKey) {
+    LaunchedEffect(youtubeKey) { failed = 0 }
+    // A trailer link that stops working (YouTube links expire) is looked up afresh, up to twice.
+    LaunchedEffect(youtubeKey, failed.coerceAtMost(3)) {
+        if (failed > 2) return@LaunchedEffect
+        if (failed > 0) youtubeKey?.let { Trailers.invalidate(it) }
         showing = false
         measured = false
         player.run { stop(); clearMediaItems() }
         if (youtubeKey == null) return@LaunchedEffect
-        delay(delayMs)
+        delay(if (failed > 0) 300 else delayMs)
         val streams = Trailers.resolve(youtubeKey) ?: return@LaunchedEffect
         player.run {
             volume = 0f // sound comes up when the picture appears

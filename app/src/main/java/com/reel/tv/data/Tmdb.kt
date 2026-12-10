@@ -99,6 +99,7 @@ object Tmdb {
                     .thenByDescending { it.optInt("size") }
             )
             .mapNotNull { it.str("key") }
+            .also { Trailers.registerAlternates(it) }
 
         val seasons = o.optJSONArray("seasons")?.objects().orEmpty()
             .filter { it.optInt("season_number") > 0 && it.optInt("episode_count") > 0 }

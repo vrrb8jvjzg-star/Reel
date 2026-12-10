@@ -146,13 +146,13 @@ fun HomeScreen(app: AppState) {
         kotlinx.coroutines.coroutineScope {
             val m = async {
                 runCatching {
-                    if (Trakt.hasApp) Trakt.trending(MediaType.MOVIE) else Tmdb.list("/trending/movie/week", MediaType.MOVIE)
-                }.getOrElse { e -> error = e.message; runCatching { Tmdb.list("/trending/movie/week", MediaType.MOVIE) }.getOrDefault(emptyList()) }
+                    if (Trakt.hasApp) Trakt.trending(MediaType.MOVIE, 30) else tmdb30("/trending/movie/week", MediaType.MOVIE)
+                }.getOrElse { e -> error = e.message; runCatching { tmdb30("/trending/movie/week", MediaType.MOVIE) }.getOrDefault(emptyList()) }
             }
             val sh = async {
                 runCatching {
-                    if (Trakt.hasApp) Trakt.trending(MediaType.TV) else Tmdb.list("/trending/tv/week", MediaType.TV)
-                }.getOrElse { runCatching { Tmdb.list("/trending/tv/week", MediaType.TV) }.getOrDefault(emptyList()) }
+                    if (Trakt.hasApp) Trakt.trending(MediaType.TV, 30) else tmdb30("/trending/tv/week", MediaType.TV)
+                }.getOrElse { runCatching { tmdb30("/trending/tv/week", MediaType.TV) }.getOrDefault(emptyList()) }
             }
             val (mv, tv) = m.await() to sh.await()
             if (mv.isNotEmpty()) trendingMovies = mv
@@ -377,20 +377,18 @@ fun HomeScreen(app: AppState) {
     val wash by androidx.compose.animation.animateColorAsState(washColor, tween(600), label = "heroWash")
     val ambient by animateFloatAsState(if (slot < 0) 1f else 0f, tween(if (slot < 0) 450 else 250), label = "ambient")
     if (ambient > 0.01f) {
+        // Like DebridStream: the whole page takes on the hero's colour, brightest at the top, deepening towards the
+        // bottom, with a gentle darker sweep from the left. Two gradient draws, no pictures.
         Box(
-            Modifier.fillMaxSize().drawBehind {
-                val cx = size.width / 2f
-                val cy = (PAGE_TOP + HERO_H / 2f).dp.toPx()
-                drawRect(
-                    Brush.radialGradient(
-                        0f to wash.copy(alpha = 0.62f * ambient),
-                        0.45f to wash.copy(alpha = 0.34f * ambient),
-                        0.8f to wash.copy(alpha = 0.1f * ambient),
-                        1f to Color.Transparent,
-                        center = androidx.compose.ui.geometry.Offset(cx, cy),
-                        radius = size.width * 0.72f,
-                    )
-                )
+            Modifier.fillMaxSize().graphicsLayer {
+                alpha = ambient
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+            }.drawBehind {
+                val bright = androidx.compose.ui.graphics.lerp(wash, Color.White, 0.08f)
+                val mid = androidx.compose.ui.graphics.lerp(wash, Color.Black, 0.45f)
+                val deep = androidx.compose.ui.graphics.lerp(wash, Color.Black, 0.82f)
+                drawRect(Brush.verticalGradient(0f to bright, 0.45f to mid, 1f to deep))
+                drawRect(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.28f), 0.35f to Color.Transparent))
             }
         )
     }
@@ -497,13 +495,17 @@ fun HomeScreen(app: AppState) {
                         val active = pageFocused && slot == j
                         val target = (targets[j] ?: 0).coerceIn(0, maxOf(0, rowCount(j) - 1))
                         when (kind) {
-                            "cw" -> ShelfRow("Continue Watching", cw.size, allWide = true, target = target, active = active, visible = onScreen) { i, _, _, _ ->
-                                ContinueShelfCard(cw[i])
+                            "cw" -> ShelfRow(
+                                "Continue Watching", cw.size, allWide = false, target = target, active = active, visible = onScreen,
+                                info = { i -> cw.getOrNull(i)?.let { TrendingInfo(it.title) } },
+                            ) { i, wide, near, settled ->
+                                TrendingShelfCard(cw[i].title, wide, near, settled)
+                                ContinueOverlay(cw[i], wide)
                             }
                             else -> {
                                 val list = if (kind == "tm") trendingMovies else trendingShows
                                 ShelfRow(
-                                    if (kind == "tm") "Trending Movies" else "Trending TV Shows", list.size.coerceAtMost(20), allWide = false,
+                                    if (kind == "tm") "Trending Movies" else "Trending TV Shows", list.size.coerceAtMost(30), allWide = false,
                                     target = target, active = active, visible = onScreen,
                                     info = { i -> list.getOrNull(i)?.let { TrendingInfo(it) } },
                                 ) { i, wide, near, settled -> TrendingShelfCard(list[i], wide, near, settled) }
@@ -519,6 +521,10 @@ fun HomeScreen(app: AppState) {
         }
     }
 }
+
+/** TMDB gives 20 a page: two pages, 30 titles. */
+private suspend fun tmdb30(path: String, type: MediaType): List<Title> =
+    (Tmdb.list(path, type) + runCatching { Tmdb.list(path, type, page = 2) }.getOrDefault(emptyList())).distinctBy { it.key }.take(30)
 
 private const val PAGE_TOP = 50f
 private const val HERO_H = 430f
@@ -1304,6 +1310,21 @@ private fun BoxScope.ContinueShelfCard(item: com.reel.tv.data.ContinueItem) {
             modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 6.dp, vertical = 3.dp),
         )
     }
+    if (item.fraction > 0.01f) {
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(item.fraction).background(Accent))
+        }
+    }
+}
+
+/** Progress bar (always) and episode flag (once the card opens out) over a Continue Watching card. */
+@Composable
+private fun BoxScope.ContinueOverlay(item: com.reel.tv.data.ContinueItem, wideness: () -> Float) {
+    if (item.season != null) Text(
+        "S${item.season}:E${item.episode}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).graphicsLayer { alpha = wideness() }
+            .clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 6.dp, vertical = 3.dp),
+    )
     if (item.fraction > 0.01f) {
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(item.fraction).background(Accent))
