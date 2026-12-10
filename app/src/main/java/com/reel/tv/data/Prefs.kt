@@ -131,6 +131,17 @@ object Prefs {
         set(v) = putInt("max_size_gb", v)
 
     /** ANY, PREFER_DV, PREFER_HDR10, SDR_ONLY */
+    // ---- OpenSubtitles.com (foreign-parts-only subtitles)
+    var osApiKey: String
+        get() = str("os_key", "")
+        set(v) = putStr("os_key", v)
+    var osUser: String
+        get() = str("os_user", "")
+        set(v) = putStr("os_user", v)
+    var osPass: String
+        get() = str("os_pass", "")
+        set(v) = putStr("os_pass", v)
+
     // ---- Link filtering (DebridStream-style)
     /** Qualities you've switched off: REMUX, DV, DV-P5, DV-P7, HDR, UPSCALE, AV1, HEVC, 1080P, 4K, ATMOS, TRUEHD, DTS-HD, DTS. */
     var hiddenQualities: Set<String>

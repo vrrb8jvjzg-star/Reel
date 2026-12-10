@@ -133,6 +133,8 @@ class PlayerActivity : ComponentActivity() {
         val upNext: UpNext? = null,
         val message: String? = null,
         val buffering: Boolean = false,
+        /** A foreign-parts-only line from OpenSubtitles, drawn by us (no restart of the video needed). */
+        val subtitle: String? = null,
     )
 
     private lateinit var player: ExoPlayer
@@ -298,6 +300,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) maybeLoadForeignParts()
             if (isPlaying) {
                 com.reel.tv.Perf.step("playing")
                 if (Prefs.perfOverlay) com.reel.tv.Perf.playSummary()?.let { flash("Play timings: $it", 8000) }
@@ -456,6 +459,35 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         return null
+    }
+
+    // ---- OpenSubtitles foreign parts: fetched only once the video is playing, and only if the file has no forced track.
+    private var extCues: List<com.reel.tv.data.OpenSubs.Cue> = emptyList()
+    private var extFor: String? = null
+    private var extJob: kotlinx.coroutines.Job? = null
+
+    private fun maybeLoadForeignParts() {
+        val r = req ?: return
+        val key = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+        if (extFor == key || !com.reel.tv.data.OpenSubs.enabled || r.imdbId.isBlank()) return
+        extFor = key
+        extCues = emptyList()
+        extJob?.cancel()
+        extJob = lifecycleScope.launch {
+            delay(1500) // let playback settle first
+            if (subChoice != SubChoice.FORCED || forcedOption() != null) return@launch
+            val cues = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.reel.tv.data.OpenSubs.foreignParts(r.imdbId, r.season, r.episode) }.getOrNull()
+            } ?: return@launch
+            extCues = cues
+            while (isActive) {
+                val show = subChoice == SubChoice.FORCED && forcedOption() == null
+                val pos = player.currentPosition
+                val line = if (show) extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs }?.text else null
+                if (overlay.value.subtitle != line) overlay.value = overlay.value.copy(subtitle = line)
+                delay(120)
+            }
+        }
     }
 
     private fun applySub(o: SubOption) {
@@ -1217,6 +1249,15 @@ private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+        s.subtitle?.let { line ->
+            Text(
+                line, color = Color.White, fontSize = 22.sp, lineHeight = 28.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 8f)),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 46.dp, start = 120.dp, end = 120.dp)
+                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
         }
         s.message?.let { m ->
             Text(

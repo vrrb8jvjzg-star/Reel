@@ -225,7 +225,11 @@ fun SettingsScreen(app: AppState) {
                     item { Toggle("Autoplay next episode", Prefs.autoplayNext, v, Modifier.focusRequester(first)) { Prefs.autoplayNext = it } }
                     item { Cycle("Skip intro & recap", Prefs.autoSkipIntro, listOf(false to "Show a Skip button", true to "Skip automatically"), v) { Prefs.autoSkipIntro = it } }
                     item { Toggle("Match frame rate (smooth 24p films)", Prefs.matchFrameRate, v) { Prefs.matchFrameRate = it } }
-                    item { InfoRow("Subtitles", "Off by default. ☰ Menu during playback shows English SRT and English SDH only (from the file or OpenSubtitles).") }
+                    item { InfoRow("Subtitles", "Foreign parts only by default: English subtitles appear only when non-English is spoken. ☰ Menu during playback for full English or SDH.") }
+                    item { Header("OpenSubtitles (foreign parts)") }
+                    item { KeyField("OpenSubtitles API key (opensubtitles.com/consumers)", Prefs.osApiKey, v) { Prefs.osApiKey = it } }
+                    item { KeyField("OpenSubtitles username (optional, more downloads a day)", Prefs.osUser, v, reveal = true) { Prefs.osUser = it } }
+                    item { KeyField("OpenSubtitles password (optional)", Prefs.osPass, v, hideAll = true) { Prefs.osPass = it } }
                 }
                 SPage.TRAILERS -> {
                     item { Toggle("Autoplay trailers when browsing", Prefs.trailerAutoplay, v, Modifier.focusRequester(first)) { Prefs.trailerAutoplay = it } }
@@ -310,6 +314,8 @@ private fun KeyField(
     version: Int,
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
+    reveal: Boolean = false,
+    hideAll: Boolean = false,
     onSave: (String) -> Unit,
 ) {
     var text by remember(version) { mutableStateOf(value) }
@@ -322,6 +328,8 @@ private fun KeyField(
         val shown = when {
             text.isBlank() -> "Not added · press OK to add"
             !singleLine -> "${text.lines().count { it.isNotBlank() }} added · press OK to edit"
+            reveal -> "${text.trim()} · press OK to change"
+            hideAll -> "Added · press OK to change"
             else -> "Added · ••••${text.trim().takeLast(4)} · press OK to change"
         }
         SettingRow(label, shown, icon = Icons.Default.Edit, modifier = modifier.focusRequester(rowFocus)) { editing = true }
