@@ -3,6 +3,9 @@ package com.reel.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
@@ -63,176 +66,222 @@ private val subLanguages = listOf(
     "tr" to "Turkish", "hi" to "Hindi", "sv" to "Swedish", "no" to "Norwegian", "da" to "Danish",
 )
 
+private enum class SPage(val title: String) {
+    MAIN("Settings"), TRAKT("Trakt"), TMDB("TMDB"), FINDERS("Link Finders"), DEBRID("Debrid Service"),
+    FILTER("Link Filtering"), PLAYBACK("Playback"), TRAILERS("Trailers"), APPEARANCE("Appearance"), LIVE("Live TV"),
+}
+
+private val qualityNames = listOf(
+    "REMUX" to "Remux", "DV" to "Dolby Vision", "DV-P5" to "Dolby Vision P5", "DV-P7" to "Dolby Vision P7",
+    "HDR" to "HDR", "UPSCALE" to "AI Upscale", "AV1" to "AV1", "HEVC" to "HEVC", "1080P" to "1080p", "4K" to "4K",
+)
+private val audioNames = listOf("ATMOS" to "Atmos", "TRUEHD" to "TrueHD", "DTS-HD" to "DTS-HD", "DTS" to "DTS")
+private val linkLanguages = listOf("en" to "English", "any" to "Any language", "fr" to "French", "de" to "German", "es" to "Spanish", "it" to "Italian", "pt" to "Portuguese", "hi" to "Hindi", "ru" to "Russian")
+
+/**
+ * DebridStream-style settings: a title panel on the left and a list of rounded rows on the right. The main list
+ * opens sub-pages (Back returns to it). Every row, including Connect/Test actions, is a full-width row, so moving
+ * up and down always lands on it.
+ */
 @Composable
 fun SettingsScreen(app: AppState) {
-    // Re-read when the phone setup page saves something.
     val v by Prefs.version.collectAsState()
-    val scope = rememberCoroutineScope()
-    var pmStatus by remember { mutableStateOf<String?>(null) }
-    var tmdbStatus by remember { mutableStateOf<String?>(null) }
+    var page by rememberSaveable { mutableStateOf(SPage.MAIN) }
+    val first = remember(page) { FocusRequester() }
+    val mainRows = remember { SPage.values().associateWith { FocusRequester() } }
+    var cameFrom by remember { mutableStateOf<SPage?>(null) }
+    LaunchedEffect(page) {
+        delay(120)
+        if (app.browsingNav) return@LaunchedEffect
+        val back = cameFrom
+        if (page == SPage.MAIN && back != null) { runCatching { mainRows[back]?.requestFocus() }; cameFrom = null }
+        else runCatching { first.requestFocus() }
+    }
+    if (page != SPage.MAIN) BackHandler { cameFrom = page; page = SPage.MAIN }
+    fun open(p: SPage) { page = p }
     val url = remember { ConfigServer.url() }
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(120); if (!app.browsingNav) runCatching { first.requestFocus() } }
 
     Row(Modifier.fillMaxSize()) {
-    Column(
-        Modifier.weight(0.3f).fillMaxHeight().padding(start = 32.dp, top = 120.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(Icons.Default.Settings, null, tint = TextPrimary, modifier = Modifier.size(48.dp))
-        Text("Settings", color = TextPrimary, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-        if (url != null) {
-            Text("Set up from your phone", color = TextSecondary, fontSize = 13.sp)
-            Text(url.removePrefix("http://"), color = Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-    LazyColumn(
-        Modifier.weight(0.7f).fillMaxHeight().padding(end = 40.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-
-        item { Header("Accounts") }
-        item { TraktSection(app, v, Modifier.focusRequester(first)) }
-        item {
-            Cycle(
-                "Debrid service", Prefs.debridProvider,
-                DebridProvider.values().map { it to it.label }, v,
-            ) { Prefs.debridProvider = it; pmStatus = null }
-        }
-        item {
-            when (Prefs.debridProvider) {
-                DebridProvider.PREMIUMIZE -> KeyField("Premiumize API key", Prefs.premiumizeKey, v) { Prefs.premiumizeKey = it }
-                DebridProvider.REALDEBRID -> KeyField("Real-Debrid API token (real-debrid.com/apitoken)", Prefs.realDebridKey, v) { Prefs.realDebridKey = it }
-                DebridProvider.TORBOX -> KeyField("TorBox API key (torbox.app/settings)", Prefs.torboxKey, v) { Prefs.torboxKey = it }
+        Column(
+            Modifier.weight(0.34f).fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(pageIcon(page), null, tint = TextPrimary, modifier = Modifier.size(44.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(page.title, color = TextPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            if (page == SPage.MAIN && url != null) {
+                Spacer(Modifier.height(10.dp))
+                Text("Set up from your phone", color = TextSecondary, fontSize = 12.sp)
+                Text(url.removePrefix("http://"), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvButton("Test ${Prefs.debridProvider.label}") {
-                    pmStatus = "Checking…"
-                    scope.launch { pmStatus = runCatching { Debrid.accountStatus() }.getOrElse { "Failed: ${it.message}" } }
-                }
-                pmStatus?.let { Text(it, color = TextSecondary, fontSize = 14.sp) }
-            }
-        }
-        item { KeyField("TMDB API key (v3 key or read access token)", Prefs.tmdbKey, v) { Prefs.tmdbKey = it } }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvButton("Test TMDB") {
-                    tmdbStatus = "Checking…"
-                    scope.launch {
-                        tmdbStatus = runCatching { "OK · ${Tmdb.list("/trending/movie/week", MediaType.MOVIE).size} trending titles" }
-                            .getOrElse { "Failed: ${it.message}" }
+        LazyColumn(
+            Modifier.weight(0.66f).fillMaxHeight().padding(end = 40.dp),
+            contentPadding = PaddingValues(top = 60.dp, bottom = 80.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            when (page) {
+                SPage.MAIN -> {
+                    item { Header("Account") }
+                    item {
+                        SettingRow(
+                            "Trakt", if (Prefs.traktLinked) "Connected as ${Prefs.traktUser.ifBlank { "you" }}" else "Not connected",
+                            icon = Icons.Default.Person, modifier = Modifier.focusRequester(first).focusRequester(mainRows.getValue(SPage.TRAKT)),
+                        ) { open(SPage.TRAKT) }
+                    }
+                    item { SettingRow("TMDB", if (Prefs.tmdbKey.isBlank()) "No API key" else "API key added", icon = Icons.Default.Info, modifier = Modifier.focusRequester(mainRows.getValue(SPage.TMDB))) { open(SPage.TMDB) } }
+                    item { Header("Add-ons") }
+                    item {
+                        val names = remember(v) { Scrapers.builtIn.filter { Scrapers.enabled(it.id) }.joinToString(", ") { it.name } }
+                        SettingRow("Link Finders", names.ifBlank { "None switched on" }, icon = Icons.Default.Search, modifier = Modifier.focusRequester(mainRows.getValue(SPage.FINDERS))) { open(SPage.FINDERS) }
+                    }
+                    item { Header("Debrid service") }
+                    item { SettingRow("Choose Debrid Service", Prefs.debridProvider.label, icon = Icons.Default.Share, modifier = Modifier.focusRequester(mainRows.getValue(SPage.DEBRID))) { open(SPage.DEBRID) } }
+                    item { Header("Link filtering") }
+                    item { SettingRow("Filter Sources", filterSummary(), icon = Icons.Default.List, modifier = Modifier.focusRequester(mainRows.getValue(SPage.FILTER))) { open(SPage.FILTER) } }
+                    item { Header("Player") }
+                    item { SettingRow("Playback", "Next episode, skip intro, frame rate", icon = Icons.Default.PlayArrow, modifier = Modifier.focusRequester(mainRows.getValue(SPage.PLAYBACK))) { open(SPage.PLAYBACK) } }
+                    item { SettingRow("Trailers", if (Prefs.trailerAutoplay) "Autoplay on" else "Autoplay off", icon = Icons.Default.Star, modifier = Modifier.focusRequester(mainRows.getValue(SPage.TRAILERS))) { open(SPage.TRAILERS) } }
+                    item { Header("App") }
+                    item { SettingRow("Appearance", "Colours", icon = Icons.Default.Face, modifier = Modifier.focusRequester(mainRows.getValue(SPage.APPEARANCE))) { open(SPage.APPEARANCE) } }
+                    item { SettingRow("Live TV", "Playlists, guide, hidden channels", icon = Icons.Default.DateRange, modifier = Modifier.focusRequester(mainRows.getValue(SPage.LIVE))) { open(SPage.LIVE) } }
+                    item { UpdatesRow(app) }
+                    item {
+                        Spacer(Modifier.height(12.dp))
+                        Text("DebridReel ${appVersion(app)} · keys are stored only on this TV", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp))
                     }
                 }
-                tmdbStatus?.let { Text(it, color = TextSecondary, fontSize = 14.sp) }
+                SPage.TRAKT -> item { TraktSection(app, v, Modifier.focusRequester(first)) }
+                SPage.TMDB -> {
+                    item { KeyField("TMDB API key (v3 key or read access token)", Prefs.tmdbKey, v, Modifier.focusRequester(first)) { Prefs.tmdbKey = it } }
+                    item { TestRow("Test TMDB") { runCatching { "OK · ${Tmdb.list("/trending/movie/week", MediaType.MOVIE).size} trending titles" }.getOrElse { "Failed: ${it.message}" } } }
+                }
+                SPage.FINDERS -> {
+                    item { Header("Built-in link finders") }
+                    items(Scrapers.builtIn, key = { "scraper:" + it.id }) { sc ->
+                        val on = remember(v) { Scrapers.enabled(sc.id) }
+                        val h = Scrapers.health[sc.name]
+                        val last = when { h == null -> null; h.error != null -> "Last search failed"; else -> "Last search: ${h.count} links" }
+                        SettingRow(
+                            sc.name, listOfNotNull(sc.about, last).joinToString(" · "), switch = on,
+                            modifier = if (sc == Scrapers.builtIn.first()) Modifier.focusRequester(first) else Modifier,
+                        ) { Scrapers.setEnabled(sc.id, !on) }
+                    }
+                    item { Header("Extra addons") }
+                    item {
+                        KeyField("Extra addons (optional, one per line)", Prefs.addons, v, singleLine = false) { Prefs.addons = it }
+                        Text("Stremio addons (…/manifest.json) or a DebridStream scraper list. Every link is checked against your debrid account.", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                    }
+                }
+                SPage.DEBRID -> {
+                    item { Header("Services") }
+                    DebridProvider.values().forEachIndexed { i, dp ->
+                        item {
+                            SettingRow(
+                                dp.label, if (Prefs.debridProvider == dp) "On" else "Off", switch = Prefs.debridProvider == dp,
+                                modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                            ) { Prefs.debridProvider = dp }
+                        }
+                    }
+                    item { Header("${Prefs.debridProvider.label} key") }
+                    item {
+                        when (Prefs.debridProvider) {
+                            DebridProvider.PREMIUMIZE -> KeyField("Premiumize API key", Prefs.premiumizeKey, v) { Prefs.premiumizeKey = it }
+                            DebridProvider.REALDEBRID -> KeyField("Real-Debrid API token (real-debrid.com/apitoken)", Prefs.realDebridKey, v) { Prefs.realDebridKey = it }
+                            DebridProvider.TORBOX -> KeyField("TorBox API key (torbox.app/settings)", Prefs.torboxKey, v) { Prefs.torboxKey = it }
+                        }
+                    }
+                    item { TestRow("Test ${Prefs.debridProvider.label}") { runCatching { Debrid.accountStatus() }.getOrElse { "Failed: ${it.message}" } } }
+                }
+                SPage.FILTER -> {
+                    item {
+                        Cycle(
+                            "Max bitrate", Prefs.maxBitrate,
+                            listOf(0 to "No limit", 80 to "80 Mbps", 60 to "60 Mbps", 40 to "40 Mbps", 25 to "25 Mbps", 15 to "15 Mbps", 8 to "8 Mbps"), v,
+                            Modifier.focusRequester(first),
+                        ) { Prefs.maxBitrate = it }
+                    }
+                    item {
+                        Cycle(
+                            "Max file size", Prefs.maxSizeGb,
+                            listOf(0 to "No limit", 5 to "5 GB", 10 to "10 GB", 20 to "20 GB", 40 to "40 GB", 60 to "60 GB", 80 to "80 GB"), v,
+                        ) { Prefs.maxSizeGb = it }
+                    }
+                    item { Header("Show video quality") }
+                    qualityNames.forEach { (k, label) -> item { QualityToggle(k, label, v) } }
+                    item { Header("Show audio quality") }
+                    audioNames.forEach { (k, label) -> item { QualityToggle(k, label, v) } }
+                    item { Header("Auto link select") }
+                    item { Toggle("Auto link select (OK plays the best link)", Prefs.autoplay, v) { Prefs.autoplay = it } }
+                    item { Toggle("Prefer Atmos", Prefs.preferAtmos, v) { Prefs.preferAtmos = it } }
+                    item { Toggle("Prefer Dolby Vision", Prefs.preferDV, v) { Prefs.preferDV = it } }
+                    item { Toggle("Prefer HDR", Prefs.preferHDR, v) { Prefs.preferHDR = it } }
+                    item { Toggle("Prefer 3D", Prefs.prefer3D, v) { Prefs.prefer3D = it } }
+                    item { Cycle("Prefer link language", Prefs.linkLanguage, linkLanguages, v) { Prefs.linkLanguage = it } }
+                    item { Cycle("Source type", Prefs.preferRemux, listOf(true to "Remux / BluRay first", false to "Smaller WEB files first"), v) { Prefs.preferRemux = it } }
+                }
+                SPage.PLAYBACK -> {
+                    item { Toggle("Autoplay next episode", Prefs.autoplayNext, v, Modifier.focusRequester(first)) { Prefs.autoplayNext = it } }
+                    item { Cycle("Skip intro & recap", Prefs.autoSkipIntro, listOf(false to "Show a Skip button", true to "Skip automatically"), v) { Prefs.autoSkipIntro = it } }
+                    item { Toggle("Match frame rate (smooth 24p films)", Prefs.matchFrameRate, v) { Prefs.matchFrameRate = it } }
+                    item { InfoRow("Subtitles", "Off by default. ☰ Menu during playback shows English SRT and English SDH only (from the file or OpenSubtitles).") }
+                }
+                SPage.TRAILERS -> {
+                    item { Toggle("Autoplay trailers when browsing", Prefs.trailerAutoplay, v, Modifier.focusRequester(first)) { Prefs.trailerAutoplay = it } }
+                    item { Toggle("Trailer sound when browsing", Prefs.trailerSound, v) { Prefs.trailerSound = it } }
+                    item { Toggle("Show smoothness meter (for troubleshooting)", Prefs.perfOverlay, v) { Prefs.perfOverlay = it } }
+                }
+                SPage.APPEARANCE -> item { Box(Modifier.focusRequester(first)) { SchemePicker() } }
+                SPage.LIVE -> {
+                    item { Box(Modifier.focusRequester(first)) { LivePlaylistsSection(app, v) } }
+                    item { EpgSourcesSection(app) }
+                    item { HiddenLiveSection() }
+                    item { Toggle("Open Live TV when the app starts", Prefs.startOnLive, v) { Prefs.startOnLive = it } }
+                    item { Toggle("Preview the highlighted channel", Prefs.livePreview, v) { Prefs.livePreview = it } }
+                    item { Cycle("Xtream stream format", Prefs.liveHls, listOf(false to "MPEG-TS (recommended)", true to "HLS (m3u8)"), v) { Prefs.liveHls = it; LiveStore.refresh() } }
+                }
             }
-        }
-        item { Header("Link sources") }
-        items(Scrapers.builtIn, key = { "scraper:" + it.id }) { sc ->
-            val on = remember(v) { Scrapers.enabled(sc.id) }
-            val h = Scrapers.health[sc.name]
-            val last = when {
-                h == null -> null
-                h.error != null -> "Last search failed"
-                else -> "Last search: ${h.count} links"
-            }
-            SettingRow(sc.name, listOfNotNull(sc.about, last).joinToString(" · "), switch = on) { Scrapers.setEnabled(sc.id, !on) }
-        }
-        item {
-            KeyField("Extra addons (optional, one per line)", Prefs.addons, v, singleLine = false) { Prefs.addons = it }
-            Text(
-                "Built in above, so nothing else is needed. You can still add Stremio addons (…/manifest.json) or a DebridStream scraper list. Every link is checked against your debrid account to see if it's cached.",
-                color = TextSecondary, fontSize = 12.sp,
-            )
-        }
-
-        item { Header("App") }
-        item { UpdatesRow(app) }
-        item { Header("Appearance") }
-        item { SchemePicker() }
-
-        item { Header("Live TV") }
-        item { LivePlaylistsSection(app, v) }
-        item { EpgSourcesSection(app) }
-        item { HiddenLiveSection() }
-        item { Toggle("Open Live TV when the app starts", Prefs.startOnLive, v) { Prefs.startOnLive = it } }
-        item { Toggle("Preview the highlighted channel", Prefs.livePreview, v) { Prefs.livePreview = it } }
-        item {
-            Cycle(
-                "Xtream stream format", Prefs.liveHls,
-                listOf(false to "MPEG-TS (recommended)", true to "HLS (m3u8)"), v,
-            ) { Prefs.liveHls = it; LiveStore.refresh() }
-        }
-
-        item { Header("Playback") }
-        item { Toggle("Auto link select (OK plays the best link)", Prefs.autoplay, v) { Prefs.autoplay = it } }
-        item {
-            Cycle(
-                "Video quality", Prefs.maxResolution,
-                listOf(2160 to "4K, then lower", 1080 to "1080p max", 720 to "720p max"), v,
-            ) { Prefs.maxResolution = it }
-        }
-        item {
-            Cycle(
-                "HDR", Prefs.hdrPref,
-                listOf("PREFER_DV" to "Prefer Dolby Vision", "PREFER_HDR10" to "Prefer HDR10", "ANY" to "No preference", "SDR_ONLY" to "SDR only"), v,
-            ) { Prefs.hdrPref = it }
-        }
-        item {
-            Cycle(
-                "Source type", Prefs.preferRemux,
-                listOf(true to "REMUX / BluRay first", false to "Smaller WEB files first"), v,
-            ) { Prefs.preferRemux = it }
-        }
-        item {
-            Cycle(
-                "Audio quality", Prefs.audioPref,
-                listOf("BEST" to "Atmos / TrueHD / DTS-HD first", "SURROUND" to "5.1 surround is fine", "STEREO" to "Stereo (TV speakers)", "ANY" to "No preference"), v,
-            ) { Prefs.audioPref = it }
-        }
-        item {
-            Cycle(
-                "Max file size", Prefs.maxSizeGb,
-                listOf(0 to "No limit", 5 to "5 GB", 10 to "10 GB", 20 to "20 GB", 40 to "40 GB", 60 to "60 GB", 80 to "80 GB"), v,
-            ) { Prefs.maxSizeGb = it }
-        }
-        item { Toggle("Autoplay next episode", Prefs.autoplayNext, v) { Prefs.autoplayNext = it } }
-        item {
-            Cycle(
-                "Skip intro & recap", Prefs.autoSkipIntro,
-                listOf(false to "Show a Skip button", true to "Skip automatically"), v,
-            ) { Prefs.autoSkipIntro = it }
-        }
-        item { Toggle("Match frame rate (smooth 24p films)", Prefs.matchFrameRate, v) { Prefs.matchFrameRate = it } }
-
-        item { Header("Player & subtitles") }
-        item {
-            InfoRow(
-                "Player",
-                "DebridReel's built-in player (ExoPlayer): Dolby Vision, HDR10, 4K remux, Atmos/TrueHD passthrough",
-            )
-        }
-        item {
-            InfoRow(
-                "Subtitles",
-                "Off by default. ☰ Menu during playback shows English SRT and English SDH only (from the file or OpenSubtitles).",
-            )
-        }
-
-        item { Header("Trailers") }
-        item { Toggle("Autoplay trailers when browsing", Prefs.trailerAutoplay, v) { Prefs.trailerAutoplay = it } }
-        item { Toggle("Trailer sound when browsing", Prefs.trailerSound, v) { Prefs.trailerSound = it } }
-        item { Toggle("Show smoothness meter (for troubleshooting)", Prefs.perfOverlay, v) { Prefs.perfOverlay = it } }
-
-        item {
-            Spacer(Modifier.height(16.dp))
-            Text("DebridReel ${appVersion(app)} · keys are stored only on this TV", color = TextSecondary, fontSize = 12.sp)
         }
     }
 }
+
+private fun pageIcon(p: SPage) = when (p) {
+    SPage.MAIN -> Icons.Default.Settings
+    SPage.TRAKT -> Icons.Default.Person
+    SPage.TMDB -> Icons.Default.Info
+    SPage.FINDERS -> Icons.Default.Search
+    SPage.DEBRID -> Icons.Default.Share
+    SPage.FILTER -> Icons.Default.List
+    SPage.PLAYBACK -> Icons.Default.PlayArrow
+    SPage.TRAILERS -> Icons.Default.Star
+    SPage.APPEARANCE -> Icons.Default.Face
+    SPage.LIVE -> Icons.Default.DateRange
+}
+
+private fun filterSummary(): String {
+    val hidden = Prefs.hiddenQualities
+    val shown = (qualityNames + audioNames).filter { it.first !in hidden }.joinToString(", ") { it.second }
+    val br = if (Prefs.maxBitrate > 0) "Max ${Prefs.maxBitrate} Mbps" else "Any bitrate"
+    return "$br, $shown"
+}
+
+@Composable
+private fun QualityToggle(key: String, label: String, version: Int) {
+    Toggle(label, key !in Prefs.hiddenQualities, version) { on ->
+        Prefs.hiddenQualities = if (on) Prefs.hiddenQualities - key else Prefs.hiddenQualities + key
+    }
+}
+
+/** A full-width action row that runs a check and shows the result underneath. */
+@Composable
+private fun TestRow(label: String, check: suspend () -> String) {
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<String?>(null) }
+    SettingRow(label, status ?: "Press OK to check", icon = Icons.Default.Check) {
+        status = "Checking…"
+        scope.launch { status = check() }
+    }
 }
 
 private fun appVersion(app: AppState): String = runCatching {
@@ -241,7 +290,7 @@ private fun appVersion(app: AppState): String = runCatching {
 
 @Composable
 private fun Header(text: String) {
-    Text(text.uppercase(), color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(top = 16.dp, start = 8.dp))
+    Text(text.uppercase(), color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp, modifier = Modifier.padding(top = 14.dp, start = 10.dp, bottom = 2.dp))
 }
 
 @Composable
@@ -265,10 +314,13 @@ private fun KeyField(
 }
 
 @Composable
-private fun SettingRow(label: String, value: String, switch: Boolean? = null, onClick: () -> Unit) {
+private fun SettingRow(
+    label: String, value: String, switch: Boolean? = null,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null, modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
             .clip(RoundedCornerShape(28.dp))
@@ -277,6 +329,10 @@ private fun SettingRow(label: String, value: String, switch: Boolean? = null, on
             .padding(horizontal = 22.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            Icon(icon, null, tint = if (focused) Color.Black else TextPrimary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(14.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(label, color = if (focused) Color.Black else TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (value.isNotBlank()) Text(value, color = if (focused) Color.DarkGray else TextSecondary, fontSize = 12.sp, maxLines = 1)
@@ -294,16 +350,16 @@ private fun SettingRow(label: String, value: String, switch: Boolean? = null, on
 }
 
 @Composable
-private fun Toggle(label: String, value: Boolean, version: Int, onChange: (Boolean) -> Unit) {
+private fun Toggle(label: String, value: Boolean, version: Int, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     var on by remember(version) { mutableStateOf(value) }
-    SettingRow(label, if (on) "On" else "Off", switch = on) { on = !on; onChange(on) }
+    SettingRow(label, if (on) "On" else "Off", switch = on, modifier = modifier) { on = !on; onChange(on) }
 }
 
 @Composable
-private fun <T> Cycle(label: String, value: T, options: List<Pair<T, String>>, version: Int, onChange: (T) -> Unit) {
+private fun <T> Cycle(label: String, value: T, options: List<Pair<T, String>>, version: Int, modifier: Modifier = Modifier, onChange: (T) -> Unit) {
     var current by remember(version) { mutableStateOf(value) }
     val idx = options.indexOfFirst { it.first == current }.coerceAtLeast(0)
-    SettingRow(label, options[idx].second) {
+    SettingRow(label, options[idx].second, modifier = modifier) {
         val next = options[(idx + 1) % options.size].first
         current = next
         onChange(next)
@@ -414,11 +470,10 @@ private fun TraktSection(app: AppState, version: Int, firstFocus: Modifier) {
     var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (Prefs.traktLinked) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Trakt: connected as ${Prefs.traktUser.ifBlank { "you" }}", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                TvButton("Sync now") { Trakt.syncNow(); app.showToast("Syncing with Trakt…") }
-                TvButton("Disconnect") { Trakt.signOut() }
+            SettingRow("Connected as ${Prefs.traktUser.ifBlank { "you" }}", "Press OK to sync now", icon = Icons.Default.Refresh, modifier = firstFocus) {
+                Trakt.syncNow(); app.showToast("Syncing with Trakt…")
             }
+            SettingRow("Disconnect Trakt", "", icon = Icons.Default.Close) { Trakt.signOut() }
             Text("Watching, progress, watched episodes and your watchlist sync to your Trakt account.", color = TextSecondary, fontSize = 12.sp)
         } else {
             Text(
@@ -432,8 +487,8 @@ private fun TraktSection(app: AppState, version: Int, firstFocus: Modifier) {
                 Text("On your phone go to ${c.verificationUrl} and enter", color = TextSecondary, fontSize = 14.sp)
                 Text(c.userCode, color = Accent, fontSize = 34.sp, fontWeight = FontWeight.Bold)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvButton(if (c == null) "Connect Trakt" else "Get a new code") {
+            run {
+                SettingRow(if (c == null) "Connect Trakt" else "Get a new code", status ?: "Press OK, then approve on your phone", icon = Icons.Default.Person) {
                     job?.cancel()
                     status = "Contacting Trakt…"
                     job = scope.launch {
@@ -452,7 +507,6 @@ private fun TraktSection(app: AppState, version: Int, firstFocus: Modifier) {
                         }
                     }
                 }
-                status?.let { Text(it, color = TextSecondary, fontSize = 14.sp) }
             }
         }
     }

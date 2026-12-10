@@ -28,10 +28,39 @@ object DeviceCaps {
 
 /** Orders sources so the first one is the one we'd autoplay. */
 object Ranker {
+    /** Film/episode length in minutes, for the max-bitrate filter (set before ranking). */
+    @Volatile var runtimeMin: Int = 0
+
+    private fun allowedMaxRes(): Int {
+        val hidden = Prefs.hiddenQualities
+        return when {
+            "4K" !in hidden -> 2160
+            "1080P" !in hidden -> 1080
+            else -> 720
+        }
+    }
+
+    /** False if the link has a quality you've switched off in Link Filtering. */
+    fun visible(s: Source): Boolean {
+        val hidden = Prefs.hiddenQualities
+        if (hidden.isEmpty() && Prefs.maxBitrate <= 0) return true
+        if ("4K" in hidden && s.resolution >= 2160) return false
+        if ("1080P" in hidden && s.resolution in 1080..1440) return false
+        for (q in listOf("REMUX", "DV", "DV-P5", "DV-P7", "HDR", "UPSCALE", "AV1", "HEVC", "ATMOS", "TRUEHD", "DTS-HD", "DTS")) {
+            if (q in hidden && (q in s.tags || (q == "HDR" && "HDR10+" in s.tags))) return false
+        }
+        val mbps = bitrate(s)
+        if (Prefs.maxBitrate > 0 && mbps != null && mbps > Prefs.maxBitrate) return false
+        return true
+    }
+
+    private fun bitrate(s: Source): Double? =
+        if (runtimeMin > 0 && s.sizeBytes > 0) s.sizeBytes * 8.0 / (runtimeMin * 60.0) / 1_000_000.0 else null
+
     fun score(s: Source): Int {
         var score = 0
         val tags = s.tags
-        val maxRes = Prefs.maxResolution
+        val maxRes = allowedMaxRes()
 
         if ("CAM" in tags) score -= 5000
         if (s.resolution > maxRes) score -= 3000
@@ -43,29 +72,28 @@ object Ranker {
             null -> {}
         }
 
-        // ---- HDR preference
+        // ---- Picture: Dolby Vision / HDR preferences (only what this TV can show)
         val dvOnly = "DV" in tags && "HDR" !in tags && "HDR10+" !in tags
-        val hdr = "DV" in tags || "HDR" in tags || "HDR10+" in tags
-        when (Prefs.hdrPref) {
-            "SDR_ONLY" -> if (hdr) score -= 2500
-            "PREFER_HDR10" -> {
-                if ("HDR10+" in tags || "HDR" in tags) score += if (DeviceCaps.hdr10) 50 else -20
-                if (dvOnly) score -= 800
-            }
-            "ANY" -> if (dvOnly && !DeviceCaps.dolbyVision) score -= 800
-            else -> { // PREFER_DV
-                if ("DV" in tags) score += if (DeviceCaps.dolbyVision) 50 else if (dvOnly) -800 else 0
-                if ("HDR10+" in tags || "HDR" in tags) score += if (DeviceCaps.hdr10) 30 else -20
-            }
-        }
+        if (dvOnly && !DeviceCaps.dolbyVision) score -= 800
+        if (Prefs.preferDV && "DV" in tags && DeviceCaps.dolbyVision) score += 60
+        if (Prefs.preferHDR && ("HDR" in tags || "HDR10+" in tags)) score += if (DeviceCaps.hdr10) 40 else -20
 
-        // ---- Audio preference
-        val lossless = "ATMOS" in tags || "TRUEHD" in tags || "DTS-HD" in tags
-        val surround = lossless || "DD+" in tags || "DD" in tags || "5.1" in tags || "7.1" in tags
-        when (Prefs.audioPref) {
-            "BEST" -> { if (lossless) score += 45; if ("ATMOS" in tags) score += 15; if ("STEREO" in tags && !surround) score -= 40 }
-            "SURROUND" -> { if (surround) score += 35; if ("STEREO" in tags && !surround) score -= 60 }
-            "STEREO" -> { if (lossless) score -= 30 } // e.g. TV speakers: smaller files, no passthrough needed
+        // ---- Sound
+        if (Prefs.preferAtmos && "ATMOS" in tags) score += 60
+        if ("TRUEHD" in tags || "DTS-HD" in tags) score += 25
+        if ("STEREO" in tags && listOf("ATMOS", "TRUEHD", "DTS-HD", "DD+", "DD", "5.1", "7.1").none { it in tags }) score -= 40
+
+        // ---- 3D: only when asked for
+        if ("3D" in tags) score += if (Prefs.prefer3D) 150 else -600
+
+        // ---- Language
+        val lang = Prefs.linkLanguage
+        if (lang != "any") {
+            val langs = tags.filter { it.startsWith("L:") }.map { it.removePrefix("L:") }
+            when {
+                lang in langs || "multi" in langs -> score += 80
+                langs.isNotEmpty() -> score -= 400 // another language only
+            }
         }
 
         if (Prefs.preferRemux) {
@@ -83,32 +111,18 @@ object Ranker {
         return score
     }
 
-    /**
-     * A link that already meets your top preferences: your maximum resolution (up to 4K), the HDR/Dolby Vision
-     * type you prefer, and lossless audio if you chose "best audio". Used to stop searching early only when the
-     * link you'd actually want is already in.
-     */
+    /** A link at the best resolution you allow, with the picture/sound you prefer: good enough to stop searching. */
     fun ideal(s: Source): Boolean {
-        val tags = s.tags
-        if ("CAM" in tags) return false
-        val want = minOf(Prefs.maxResolution, 2160)
-        if (s.resolution < want) return false
-        val capGb = Prefs.maxSizeGb
-        if (capGb > 0 && s.sizeBytes > capGb * 1_000_000_000L) return false
-        val hdrOk = when (Prefs.hdrPref) {
-            "SDR_ONLY" -> !("DV" in tags || "HDR" in tags || "HDR10+" in tags)
-            "PREFER_HDR10" -> "HDR" in tags || "HDR10+" in tags
-            "ANY" -> true
-            else -> if (DeviceCaps.dolbyVision) "DV" in tags else ("HDR" in tags || "HDR10+" in tags || "DV" in tags)
-        }
-        val audioOk = when (Prefs.audioPref) {
-            "BEST" -> "ATMOS" in tags || "TRUEHD" in tags || "DTS-HD" in tags
-            "SURROUND" -> listOf("ATMOS", "TRUEHD", "DTS-HD", "DD+", "DD", "5.1", "7.1").any { it in tags }
-            else -> true
-        }
-        return hdrOk && audioOk
+        if (!visible(s) || "CAM" in s.tags) return false
+        if (s.resolution < allowedMaxRes()) return false
+        val hdrOk = !(Prefs.preferDV || Prefs.preferHDR) || "DV" in s.tags || "HDR" in s.tags || "HDR10+" in s.tags
+        return hdrOk
     }
 
-    fun rank(list: List<Source>): List<Source> =
-        list.sortedWith(compareByDescending<Source> { score(it) }.thenByDescending { it.sizeBytes })
+    /** Your filters applied (if they'd remove everything, all links are kept so something can still play), best first. */
+    fun rank(list: List<Source>): List<Source> {
+        val shown = list.filter { visible(it) }.ifEmpty { list }
+        return shown.sortedWith(compareByDescending<Source> { score(it) }.thenByDescending { it.sizeBytes })
+    }
+
 }

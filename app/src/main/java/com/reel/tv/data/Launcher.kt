@@ -21,6 +21,7 @@ object Launcher {
         val vodOn = false
         if (!Prefs.hasLinkSources && !vodOn) throw IllegalStateException("Turn on a link source in Settings")
         val imdb = imdbFor(t)
+        Ranker.runtimeMin = runCatching { Tmdb.details(t.tmdbId, t.type).runtime }.getOrNull() ?: if (s != null) 50 else 120
         val streams = async { if (!Prefs.hasLinkSources) emptyList() else Addons.streams(t.type, imdb, s, e) }
         val vod = async { if (vodOn) runCatching { com.reel.tv.data.live.Vod.find(t, s, e) }.getOrDefault(emptyList()) else emptyList() }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }

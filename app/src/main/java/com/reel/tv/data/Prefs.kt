@@ -131,6 +131,32 @@ object Prefs {
         set(v) = putInt("max_size_gb", v)
 
     /** ANY, PREFER_DV, PREFER_HDR10, SDR_ONLY */
+    // ---- Link filtering (DebridStream-style)
+    /** Qualities you've switched off: REMUX, DV, DV-P5, DV-P7, HDR, UPSCALE, AV1, HEVC, 1080P, 4K, ATMOS, TRUEHD, DTS-HD, DTS. */
+    var hiddenQualities: Set<String>
+        get() = str("hide_q", "").split(',').filter { it.isNotBlank() }.toSet()
+        set(v) = putStr("hide_q", v.joinToString(","))
+    var preferAtmos: Boolean
+        get() = bool("pref_atmos", true)
+        set(v) = putBool("pref_atmos", v)
+    var preferDV: Boolean
+        get() = bool("pref_dv", true)
+        set(v) = putBool("pref_dv", v)
+    var preferHDR: Boolean
+        get() = bool("pref_hdr", true)
+        set(v) = putBool("pref_hdr", v)
+    var prefer3D: Boolean
+        get() = bool("pref_3d", false)
+        set(v) = putBool("pref_3d", v)
+    /** "en", "any", etc. */
+    var linkLanguage: String
+        get() = str("link_lang", "en")
+        set(v) = putStr("link_lang", v)
+    /** Mbit/s, 0 = no limit. */
+    var maxBitrate: Int
+        get() = str("max_bitrate", "0").toIntOrNull() ?: 0
+        set(v) = putStr("max_bitrate", v.toString())
+
     var hdrPref: String
         get() = str("hdr_pref", "PREFER_DV")
         set(v) = putStr("hdr_pref", v)

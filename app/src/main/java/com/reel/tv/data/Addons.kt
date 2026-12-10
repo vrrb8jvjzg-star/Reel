@@ -34,10 +34,15 @@ object Addons {
         // soon as a link matching your top filter preferences is in (4K/HDR/audio as set). Otherwise keep waiting,
         // up to 7s in all, for one to turn up; after that use the best of what's arrived.
         fun done() = jobs.filter { it.isCompleted }.flatMap { runCatching { it.getCompleted() }.getOrDefault(emptyList()) }
-        fun goodEnough() = done().let { d -> d.any { Ranker.ideal(it) } }
-        if (kotlinx.coroutines.withTimeoutOrNull(1_500) { jobs.awaitAll() } == null && !goodEnough()) {
-            kotlinx.coroutines.withTimeoutOrNull(5_500) {
-                while (!goodEnough() && jobs.any { !it.isCompleted }) kotlinx.coroutines.delay(100)
+        // Timing: stop at 1.2s if a link at your best allowed quality is in; otherwise at 2s with whatever
+        // matches your filters (a show that's only 1080p doesn't wait for a 4K that will never come); only if
+        // nothing at all has arrived does it keep waiting for the first link.
+        fun anyVisible() = done().any { Ranker.visible(it) }
+        if (kotlinx.coroutines.withTimeoutOrNull(1_200) { jobs.awaitAll() } == null && !done().any { Ranker.ideal(it) }) {
+            if (kotlinx.coroutines.withTimeoutOrNull(800) { jobs.awaitAll() } == null && !anyVisible()) {
+                kotlinx.coroutines.withTimeoutOrNull(8_000) {
+                    while (!anyVisible() && jobs.any { !it.isCompleted }) kotlinx.coroutines.delay(100)
+                }
             }
         }
         val got = done()
@@ -148,6 +153,23 @@ object SourceParser {
         if (Regex("""\bCAM\b|HDCAM|\bTS\b|TELESYNC|\bSCR\b|SCREENER|HDTS""").containsMatchIn(t)) tags += "CAM"
         if (Regex("""\bHEVC\b|X265|H\.?265""").containsMatchIn(t)) tags += "HEVC"
         if (Regex("""\bAV1\b""").containsMatchIn(t)) tags += "AV1"
+        if (Regex("""(DV|DOVI|DOLBY.?VISION).{0,6}P(ROFILE)?[ .]?5\b""").containsMatchIn(t)) tags += "DV-P5"
+        if (Regex("""(DV|DOVI|DOLBY.?VISION).{0,6}P(ROFILE)?[ .]?7\b""").containsMatchIn(t)) tags += "DV-P7"
+        if (Regex("""UPSCAL|\bAI\b""").containsMatchIn(t)) tags += "UPSCALE"
+        if (Regex("""\b3D\b|\bHSBS\b|\bHOU\b""").containsMatchIn(t)) tags += "3D"
+        if (Regex("""\bDTS\b""").containsMatchIn(t) && !Regex("""DTS.?HD|DTS.?X\b""").containsMatchIn(t)) tags += "DTS"
+        // Languages, from words and Torrentio-style flags.
+        val langs = linkedSetOf<String>()
+        if (Regex("""\bMULTI\b|\bDUAL\b""").containsMatchIn(t)) langs += "multi"
+        if (Regex("""\bENG\b|ENGLISH""").containsMatchIn(t) || "🇬🇧" in raw || "🇺🇸" in raw) langs += "en"
+        if (Regex("""\bITA\b|ITALIAN""").containsMatchIn(t) || "🇮🇹" in raw) langs += "it"
+        if (Regex("""\bFRE\b|FRENCH|TRUEFRENCH|\bVFF\b|\bVF2?\b""").containsMatchIn(t) || "🇫🇷" in raw) langs += "fr"
+        if (Regex("""\bGER\b|GERMAN""").containsMatchIn(t) || "🇩🇪" in raw) langs += "de"
+        if (Regex("""\bSPA\b|SPANISH|LATINO|\bESP\b|CASTELLANO""").containsMatchIn(t) || "🇪🇸" in raw || "🇲🇽" in raw) langs += "es"
+        if (Regex("""\bRUS\b|RUSSIAN""").containsMatchIn(t) || "🇷🇺" in raw) langs += "ru"
+        if (Regex("""\bHIN\b|HINDI""").containsMatchIn(t) || "🇮🇳" in raw) langs += "hi"
+        if (Regex("""\bPOR\b|PORTUGUESE""").containsMatchIn(t) || "🇵🇹" in raw || "🇧🇷" in raw) langs += "pt"
+        langs.forEach { tags += "L:$it" }
 
         val size = sizeRe.findAll(t).map { m ->
             val n = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: 0.0
