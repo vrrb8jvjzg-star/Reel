@@ -198,15 +198,27 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     private fun slotY(j: Float): Float = if (j <= 0f) (j + 1f) * N_HERO_SLOT else N_HERO_SLOT + j * N_ROW_SLOT
 
     /** Rows built when you press (before the slide), removed after it has settled — never mid-slide. */
-    private fun syncSlots() {
+    private fun syncSlots(onlyVisible: Boolean = false) {
         if (n == 0) return
         val p = floor(pos).toInt()
-        val wanted = (((slot - 1)..(slot + 2)) + ((keptSlot - 1)..(keptSlot + 2)) + ((p - 1)..(p + 2)))
+        // While moving, only what can be seen during the slide is built; the rest waits until it has settled.
+        val wanted = (if (onlyVisible) (((slot - 1)..(slot + 1)) + ((p - 1)..(p + 1)))
+            else (((slot - 1)..(slot + 2)) + ((keptSlot - 1)..(keptSlot + 2)) + ((p - 1)..(p + 2))))
             .filter { it >= 0 }.toSet()
+        if (onlyVisible) {
+            for (j in wanted) if (!rowViews.containsKey(j)) addRow(j)
+            applyPositions()
+            return
+        }
         rowViews.keys.filter { it !in wanted }.forEach { j -> rowViews.remove(j)?.let { page.removeView(it); it.release() } }
-        for (j in wanted) {
-            if (rowViews.containsKey(j)) continue
-            val kind = kindAt(j) ?: continue
+        for (j in wanted) if (!rowViews.containsKey(j)) addRow(j)
+        // Every new row is put in its place straight away (otherwise it showed for a frame at the top, over the hero).
+        applyPositions()
+    }
+
+    private fun addRow(j: Int) {
+        run {
+            val kind = kindAt(j) ?: return
             val title = when (kind) { "cw" -> "Continue Watching"; "tm" -> "Trending Movies"; else -> "Trending TV Shows" }
             val rv = RowView(context, kind, title, scope, app,
                 movies = if (kind == "tm") movies.take(30) else if (kind == "ts") shows.take(30) else emptyList(),
@@ -214,6 +226,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
                 target = (HomeMemory.targets[j] ?: 0).coerceIn(0, maxOf(0, countFor(kind) - 1)),
             )
             rowViews[j] = rv
+            rv.translationY = dp(slotY(j.toFloat()) - slotY(pos))
             page.addView(rv, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_ROW_SLOT)))
         }
     }
@@ -228,7 +241,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     private fun moveTo(newSlot: Int) {
         slot = newSlot
         HomeMemory.slot = slot
-        syncSlots()
+        syncSlots(onlyVisible = true)
         updateStates()
         slotAnim?.cancel()
         keepJob?.cancel()
