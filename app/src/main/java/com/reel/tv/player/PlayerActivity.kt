@@ -974,16 +974,20 @@ class PlayerActivity : ComponentActivity() {
 
     private fun applySubtitleStyle() {
         val sv = playerView.subtitleView ?: return
-        val scale = listOf(0.8f, 1f, 1.25f, 1.55f)[Prefs.subtitleSize.coerceIn(0, 3)]
+        // Streaming-service look: clean white medium-weight text (Jost, an open-licence font in the Futura style),
+        // a soft shadow, a little smaller than Android's default and sitting low in the picture.
+        val scale = listOf(0.7f, 0.85f, 1.05f, 1.3f)[Prefs.subtitleSize.coerceIn(0, 3)]
         sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+        sv.setBottomPaddingFraction(0.07f)
+        val face = runCatching { androidx.core.content.res.ResourcesCompat.getFont(this, com.reel.tv.R.font.subtitle_jost_medium) }.getOrNull()
         sv.setStyle(
             CaptionStyleCompat(
                 android.graphics.Color.WHITE,
-                if (Prefs.subtitleBackground) android.graphics.Color.argb(170, 0, 0, 0) else android.graphics.Color.TRANSPARENT,
+                if (Prefs.subtitleBackground) android.graphics.Color.argb(150, 0, 0, 0) else android.graphics.Color.TRANSPARENT,
                 android.graphics.Color.TRANSPARENT,
                 CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                android.graphics.Color.BLACK,
-                null,
+                android.graphics.Color.argb(200, 0, 0, 0),
+                face,
             )
         )
     }
