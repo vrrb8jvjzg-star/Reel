@@ -6,6 +6,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -175,6 +178,7 @@ private fun App() {
     val scope = rememberCoroutineScope()
     val app = remember { AppState(ctx, scope) }
     val holder = rememberSaveableStateHolder()
+    var navBottom by remember { mutableStateOf(0f) }
     val top = app.top
     val startScreen = remember { if (Prefs.startOnLive) Screen.Live else Screen.Home }
     val update by Updater.available.collectAsState()
@@ -218,7 +222,7 @@ private fun App() {
         true
     }) {
         Column(Modifier.fillMaxSize()) {
-            if (top.isRoot && top != Screen.Home) TopNav(app, top)
+            if (top.isRoot && top != Screen.Home) Box(Modifier.onGloballyPositioned { navBottom = it.boundsInRoot().bottom }) { TopNav(app, top) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 holder.SaveableStateProvider(top.stateKey) {
                     when (top) {
@@ -243,17 +247,23 @@ private fun App() {
             val hide = app.navHidden
             Box(
                 Modifier.graphicsLayer { alpha = 1f - hide; translationY = -hide * 60.dp.toPx() }
+                    .onGloballyPositioned { navBottom = it.boundsInRoot().bottom }
             ) {
                 // No strip of its own behind the bar: Home's backdrop runs right up behind the bar and the logo.
                 TopNav(app, top)
             }
         }
         com.reel.tv.ui.HomeSnap.shown?.let { snap ->
-            if (top == Screen.Home) {
+            if (top.stateKey == com.reel.tv.ui.HomeSnap.shownKey) {
                 val a by androidx.compose.animation.core.animateFloatAsState(if (com.reel.tv.ui.HomeSnap.fading) 0f else 1f,
                     androidx.compose.animation.core.tween(200), label = "snap")
-                androidx.compose.foundation.Image(snap, null, Modifier.fillMaxSize().graphicsLayer { alpha = a },
+                val clipTop = if (com.reel.tv.ui.HomeSnap.underNav) navBottom else 0f
+                androidx.compose.foundation.Image(snap, null,
+                    Modifier.fillMaxSize().graphicsLayer(alpha = a).drawWithContent {
+                        clipRect(top = clipTop) { this@drawWithContent.drawContent() }
+                    },
                     contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
+                LaunchedEffect(snap) { kotlinx.coroutines.delay(450); com.reel.tv.ui.HomeSnap.reveal() }
             }
         }
         app.loading?.let { LoadingOverlay(it) }

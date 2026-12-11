@@ -77,7 +77,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     val top: Screen get() = stack.last()
 
     fun push(s: Screen) {
-        if (top == Screen.Home) HomeSnap.take(ctx)
+        if (HomeSnap.covers(top)) HomeSnap.take(ctx, top.stateKey)
         pendingRestore += s.stateKey; stack.add(s)
     }
 
@@ -85,7 +85,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         if (stack.size > 1) {
             stack.removeAt(stack.lastIndex)
             pendingRestore += top.stateKey
-            if (top == Screen.Home) HomeSnap.cover() else HomeSnap.drop()
+            if (HomeSnap.covers(top)) HomeSnap.cover(top.stateKey, nav = false) else HomeSnap.drop()
         }
     }
 
@@ -93,10 +93,13 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         navPending?.let { navHandler.removeCallbacks(it) }; navPending = null
         browsingNav = false
         if (stack.size == 1 && top == s) return
+        if (HomeSnap.covers(top)) HomeSnap.take(ctx, top.stateKey)
         stack.clear()
         HomeSnap.drop()
         pendingRestore += s.stateKey
         stack.add(s)
+        // Arriving on Home or Watchlist: show how it last looked while it builds (no blank moment).
+        if (HomeSnap.covers(s)) HomeSnap.cover(s.stateKey, nav = true)
     }
 
     /** True while focus is on the top bar. */

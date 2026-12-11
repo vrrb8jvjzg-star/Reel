@@ -96,6 +96,10 @@ private fun TextView.style(sp: Float, color: Int, bold: Boolean = false, lines: 
     fontFeatureSettings = "pnum" // so "S1:E1" doesn't read as "S1 :E1"
     maxLines = lines
     ellipsize = TextUtils.TruncateAt.END
+    // Simple, greedy line breaking: Android's default "high quality" breaking (and hyphenation) was showing up as
+    // 200-300ms freezes the first time a row's description changed.
+    breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
+    hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
 }
 
 /** Compose entry point: hands the lists to the view-based Home and wires focus to the top bar. */
@@ -813,6 +817,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     }
 
     private fun show() {
+        handing = false
         unfreezeView()
         showing = true
         sv.setHole(true)
@@ -842,6 +847,28 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         still.visibility = View.GONE
         still.setImageDrawable(null)
     }
+
+    private var handing = false
+
+    /**
+     * Hero moving to the next title: the trailer stops on its frame (kept as a picture) and [ready] is called so the
+     * next artwork can fade in over it. [endHandOff] clears the picture once that's done.
+     */
+    fun handOff(ready: () -> Unit) {
+        job?.cancel(); awaitingFirst = false
+        pause()
+        if (!showing) { ready(); return }
+        showing = false; handing = true; frozen = true
+        cover?.animate()?.cancel()
+        onShowing(false)
+        grab((vw / 2).coerceAtLeast(1), (vh / 2).coerceAtLeast(1)) { b ->
+            if (released) return@grab
+            if (b != null) { still.setImageBitmap(b); still.visibility = View.VISIBLE }
+            sv.setHole(false)
+            ready()
+        }
+    }
+    fun endHandOff() { if (!handing) return; handing = false; if (!showing) unfreezeView() }
 
     fun pause() { handle?.run { playWhenReady = false; volume = 0f } }
     fun cancelPending() { job?.cancel(); awaitingFirst = false }
@@ -877,7 +904,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     fun stop() {
         job?.cancel()
         awaitingFirst = false
-        if (showing) hide(150) else if (frozen) hideNowInternal()
+        if (showing) hide(150) else if (frozen && !handing) hideNowInternal()
         handle?.run { stop(); clearMediaItems() }
         key = null
         measuredBars = false
@@ -1035,9 +1062,16 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
     private fun showTitle(animate: Boolean) {
         val t = current() ?: return
         details = Tmdb.cachedDetails(t.tmdbId, t.type)
-        trailer?.stop()
-        trailerShowing = false
-        setBackdrop(t, animate)
+        val tv = trailer
+        if (animate && tv != null && tv.showing) {
+            // Straight from the trailer's frame to the next picture (never back to the old artwork in between).
+            tv.handOff { if (current()?.key == t.key) setBackdrop(t, animate = true, overTrailer = true) }
+            trailerShowing = false
+        } else {
+            trailer?.stop()
+            trailerShowing = false
+            setBackdrop(t, animate)
+        }
         bindCopy()
         bindDots()
         detailsJob?.cancel()
@@ -1061,7 +1095,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         return vividAverage(bmp).toArgb()
     }
 
-    private fun setBackdrop(t: Title, animate: Boolean) {
+    private fun setBackdrop(t: Title, animate: Boolean, overTrailer: Boolean = false) {
         val pre = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val iv = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val big = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
@@ -1080,6 +1114,15 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
             })
         }
         val old = (0 until backdrops.childCount).map { backdrops.getChildAt(it) }
+        if (overTrailer) {
+            // The trailer's last frame is underneath: the new picture fades in over it.
+            old.forEach { backdrops.removeView(it) }
+            backdrops.animate().cancel(); backdrops.alpha = 1f
+            backdrops.addView(layer, LayoutParams(-1, -1))
+            layer.alpha = 0f
+            layer.animate().alpha(1f).setDuration(300).withEndAction { trailer?.endHandOff() }.start()
+            return
+        }
         backdrops.addView(layer, LayoutParams(-1, -1))
         if (animate && old.isNotEmpty()) {
             layer.alpha = 0f
@@ -1648,54 +1691,65 @@ internal object TrailerReaper {
  * underneath (a few frames of tiles and pictures arriving), then fades away — so the return looks instant.
  */
 object HomeSnap {
-    private var bmp: android.graphics.Bitmap? = null
+    /** Pictures of Home and Watchlist, as they last looked. */
+    private val bmps = HashMap<String, android.graphics.Bitmap>()
+    private val valid = HashSet<String>()
     var shown by androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+        private set
+    /** Which screen the picture is of. */
+    var shownKey by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+    /** Switching tabs: the picture sits under the top bar (whose highlight has moved since). */
+    var underNav by androidx.compose.runtime.mutableStateOf(false)
         private set
     var fading by androidx.compose.runtime.mutableStateOf(false)
         private set
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
-    fun take(ctx: Context) {
+    fun covers(s: Screen) = s == Screen.Home || s == Screen.Watchlist
+
+    fun take(ctx: Context, key: String) {
         val win = (ctx as? android.app.Activity)?.window ?: return
         val dv = win.decorView
         if (dv.width <= 0 || dv.height <= 0) return
-        val b = bmp?.takeIf { it.width == dv.width && it.height == dv.height }
+        val b = bmps[key]?.takeIf { it.width == dv.width && it.height == dv.height }
             ?: runCatching { android.graphics.Bitmap.createBitmap(dv.width, dv.height, android.graphics.Bitmap.Config.RGB_565) }.getOrNull() ?: return
-        bmp = b
-        valid = false
+        if (shown != null && shownKey == key) return // still covering with it: don't draw over it
+        bmps[key] = b
+        valid -= key
         var winOk: Boolean? = null
         var frames: List<(android.graphics.Canvas) -> Unit>? = null
         fun finish() {
             val ok = winOk ?: return; val f = frames ?: return
             if (!ok) return
             runCatching { val c = android.graphics.Canvas(b); f.forEach { it(c) } }
-            valid = true
+            valid += key
         }
         captureLiveTrailers { f -> frames = f; finish() }
         runCatching {
             android.view.PixelCopy.request(win, b, { r -> winOk = r == android.view.PixelCopy.SUCCESS; finish() }, main)
         }
     }
-    private var valid = false
 
-    fun cover() {
-        val b = bmp ?: return
-        if (!valid) return
-        valid = false // one use: next time a fresh picture is taken
+    fun cover(key: String, nav: Boolean) {
+        val b = bmps[key] ?: return
+        if (key !in valid) return
         fading = false
+        underNav = nav
+        shownKey = key
         shown = b.asImageBitmap()
         main.removeCallbacksAndMessages(null)
         // Safety net: never left up for long.
-        main.postDelayed({ reveal() }, 1_500)
+        main.postDelayed({ reveal() }, 900)
     }
 
-    /** Home has drawn underneath: fade the picture away. */
+    /** The screen has drawn underneath: fade the picture away. */
     fun reveal() {
         if (shown == null || fading) return
         fading = true
         main.removeCallbacksAndMessages(null)
-        main.postDelayed({ shown = null; fading = false }, 220)
+        main.postDelayed({ shown = null; shownKey = null; fading = false }, 220)
     }
 
-    fun drop() { main.removeCallbacksAndMessages(null); shown = null; fading = false; valid = false }
+    fun drop() { main.removeCallbacksAndMessages(null); shown = null; shownKey = null; fading = false }
 }
