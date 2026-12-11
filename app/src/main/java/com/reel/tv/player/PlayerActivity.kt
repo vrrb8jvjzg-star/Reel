@@ -575,7 +575,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun tick() {
         if (released) return
-        val r = req ?: return
+        val r = req ?: run { if (trailerName != null && hud.value.visible) refreshHud(); return }
         if (switching) return
         val dur = player.duration
         val pos = player.currentPosition
@@ -754,7 +754,10 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- trailer mode
 
+    private var trailerName: String? = null
+
     private fun startTrailer(key: String, name: String) {
+        trailerName = name
         setStatus("$name\nTrailer")
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -794,7 +797,16 @@ class PlayerActivity : ComponentActivity() {
 
     /** Title, badges (4K · HDR10 · 5.4 GB · Premiumize), position, clock. */
     private fun refreshHud() {
-        val r = req ?: return
+        val r = req ?: run {
+            trailerName?.let { name ->
+                hud.value = hud.value.copy(
+                    title = name, subtitle = "Trailer", buttons = emptyList(), tags = emptyList(), badges = emptyList(), provider = null,
+                    playing = player.isPlaying, position = player.currentPosition, duration = player.duration.coerceAtLeast(0),
+                    buffered = player.bufferedPosition, clock = System.currentTimeMillis(), info = null, nextLabel = null,
+                )
+            }
+            return
+        }
         val src = r.sources.getOrNull(sourceIndex)
         val vf = player.videoFormat
         val res = when {
@@ -1219,7 +1231,28 @@ class PlayerActivity : ComponentActivity() {
                     c == KeyEvent.KEYCODE_NUMPAD_ENTER || c == KeyEvent.KEYCODE_BACK)) finish()
             return true
         }
-        if (req == null) return super.dispatchKeyEvent(event)
+        if (req == null) {
+            // Trailers: OK shows the seek bar (OK again or Play/Pause pauses), ◀ ▶ skip 10 s, Back hides the bar, then exits.
+            if (trailerName == null) return super.dispatchKeyEvent(event)
+            val c = event.keyCode
+            val dn = event.action == KeyEvent.ACTION_DOWN
+            val upE = event.action == KeyEvent.ACTION_UP
+            val ok = c == KeyEvent.KEYCODE_DPAD_CENTER || c == KeyEvent.KEYCODE_ENTER || c == KeyEvent.KEYCODE_NUMPAD_ENTER
+            when {
+                c == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || c == KeyEvent.KEYCODE_MEDIA_PLAY || c == KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (dn) { if (player.isPlaying) player.pause() else player.play(); showHud() }; return true
+                }
+                ok -> {
+                    if (upE) { if (!hud.value.visible) showHud() else { if (player.isPlaying) player.pause() else player.play(); showHud() } }
+                    return true
+                }
+                c == KeyEvent.KEYCODE_DPAD_LEFT || c == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (dn) { showHud(); scrub(if (c == KeyEvent.KEYCODE_DPAD_RIGHT) 10_000 else -10_000) }; return true
+                }
+                c == KeyEvent.KEYCODE_BACK && hud.value.visible -> { if (upE) hideHud(); return true }
+            }
+            return super.dispatchKeyEvent(event)
+        }
         val o = overlay.value
         val code = event.keyCode
         val isOk = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
