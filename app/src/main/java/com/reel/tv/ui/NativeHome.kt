@@ -923,7 +923,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
     /** ◀ ▶ on the hero: View Details ↔ Play Trailer, and past either end the previous / next title. */
     fun horizontal(step: Int) {
         when {
-            step > 0 && button == 0 -> { button = 1; paintPills() }
+            step > 0 && button == 0 && trailerPill.visibility == View.VISIBLE -> { button = 1; paintPills() }
             step < 0 && button == 1 -> { button = 0; paintPills() }
             else -> rotate(step)
         }
@@ -1011,6 +1011,10 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         art.bind(t, d)
         meta.bind(t, d)
         overview.text = t?.let { shortText(it.overview) } ?: ""
+        // Play Trailer only shows when the title has one.
+        val hasTrailer = d?.trailerKeys?.isNotEmpty() == true
+        trailerPill.visibility = if (hasTrailer) View.VISIBLE else View.GONE
+        if (!hasTrailer && button == 1) { button = 0; paintPills() }
         val compact = trailerShowing
         meta.visibility = if (compact) View.GONE else View.VISIBLE
         overview.visibility = if (compact) View.GONE else View.VISIBLE
