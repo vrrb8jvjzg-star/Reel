@@ -560,8 +560,9 @@ private fun MovieAction(
             Text(extra, color = if (focused) Color(0xFF555555) else TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         if (progress != null) {
+            Spacer(Modifier.width(14.dp)) // always a clear gap between "25m left" and the bar
             Spacer(Modifier.weight(1f))
-            Box(Modifier.width(75.dp).height(2.5.dp).clip(RoundedCornerShape(2.dp)).background(if (focused) Color(0x26000000) else Color(0x40FFFFFF))) {
+            Box(Modifier.width(60.dp).height(2.5.dp).clip(RoundedCornerShape(2.dp)).background(if (focused) Color(0x26000000) else Color(0x40FFFFFF))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Color(0xFFE5484D)))
             }
         }
