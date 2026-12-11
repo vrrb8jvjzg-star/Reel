@@ -3,6 +3,7 @@ package com.reel.tv.ui
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import androidx.compose.ui.graphics.asImageBitmap
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -109,6 +110,13 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
         }
     }
     LaunchedEffect(trendingMovies, trendingShows, cw, rotation) { view.setData(trendingMovies, trendingShows, cw, rotation) }
+    LaunchedEffect(Unit) {
+        if (HomeSnap.shown == null) return@LaunchedEffect
+        var n = 0
+        while (n < 20 && (view.width == 0 || view.childCount == 0)) { delay(50); n++ }
+        delay(350) // tiles and pictures (from memory) in place
+        HomeSnap.reveal()
+    }
     // Opening the app (or coming back to Home) starts on the hero / where you were.
     LaunchedEffect(Unit) {
         var tries = 0
@@ -688,6 +696,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     private var vw = 0; private var vh = 0; private var ox = 0; private var oy = 0
 
     private var awaitingFirst = false
+    @Volatile private var freshFrames = false
 
     init {
         clipChildren = true
@@ -703,6 +712,8 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         val l = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 // Only for the trailer we just asked for (never a late frame from the previous one).
+                if (!freshFrames) return
+                freshFrames = false
                 post { if (!released && awaitingFirst) { awaitingFirst = false; measureThenShow() } }
             }
             override fun onPlaybackStateChanged(state: Int) {
@@ -739,7 +750,8 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
             val h = ensurePlayer()
             h.run {
                 volume = 0f
-                setMediaSource(TrailerMedia.source(st, withAudio = true))
+                setMediaSource(TrailerMedia.source(st.forHome(), withAudio = true))
+                freshFrames = true // only frames from here on are this trailer (a reused player may show its last one)
                 prepare()
                 playWhenReady = true
             }
@@ -1507,4 +1519,53 @@ internal object TrailerReaper {
         main.removeCallbacks(tick)
         main.postDelayed(tick, 300)
     }
+}
+
+
+/**
+ * A picture of Home taken the moment you open a details page. Coming back, it covers the screen while Home rebuilds
+ * underneath (a few frames of tiles and pictures arriving), then fades away — so the return looks instant.
+ */
+object HomeSnap {
+    private var bmp: android.graphics.Bitmap? = null
+    var shown by androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+        private set
+    var fading by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    fun take(ctx: Context) {
+        val win = (ctx as? android.app.Activity)?.window ?: return
+        val dv = win.decorView
+        if (dv.width <= 0 || dv.height <= 0) return
+        val b = bmp?.takeIf { it.width == dv.width && it.height == dv.height }
+            ?: runCatching { android.graphics.Bitmap.createBitmap(dv.width, dv.height, android.graphics.Bitmap.Config.RGB_565) }.getOrNull() ?: return
+        bmp = b
+        valid = false
+        runCatching {
+            android.view.PixelCopy.request(win, b, { r -> valid = r == android.view.PixelCopy.SUCCESS }, main)
+        }
+    }
+    private var valid = false
+
+    fun cover() {
+        val b = bmp ?: return
+        if (!valid) return
+        valid = false // one use: next time a fresh picture is taken
+        fading = false
+        shown = b.asImageBitmap()
+        main.removeCallbacksAndMessages(null)
+        // Safety net: never left up for long.
+        main.postDelayed({ reveal() }, 1_500)
+    }
+
+    /** Home has drawn underneath: fade the picture away. */
+    fun reveal() {
+        if (shown == null || fading) return
+        fading = true
+        main.removeCallbacksAndMessages(null)
+        main.postDelayed({ shown = null; fading = false }, 220)
+    }
+
+    fun drop() { main.removeCallbacksAndMessages(null); shown = null; fading = false; valid = false }
 }

@@ -201,6 +201,7 @@ private fun App() {
     }
 
     Box(Modifier.fillMaxSize().background(Bg).onPreviewKeyEvent { ev ->
+        if (com.reel.tv.ui.HomeSnap.shown != null) com.reel.tv.ui.HomeSnap.reveal()
         val sel = exitSel ?: return@onPreviewKeyEvent false
         val e = ev.nativeKeyEvent
         val up = e.action == android.view.KeyEvent.ACTION_UP
@@ -242,6 +243,14 @@ private fun App() {
             ) {
                 // No strip of its own behind the bar: Home's backdrop runs right up behind the bar and the logo.
                 TopNav(app, top)
+            }
+        }
+        com.reel.tv.ui.HomeSnap.shown?.let { snap ->
+            if (top == Screen.Home) {
+                val a by androidx.compose.animation.core.animateFloatAsState(if (com.reel.tv.ui.HomeSnap.fading) 0f else 1f,
+                    androidx.compose.animation.core.tween(200), label = "snap")
+                androidx.compose.foundation.Image(snap, null, Modifier.fillMaxSize().graphicsLayer { alpha = a },
+                    contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
             }
         }
         app.loading?.let { LoadingOverlay(it) }

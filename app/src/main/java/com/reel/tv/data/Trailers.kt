@@ -19,7 +19,10 @@ import java.util.concurrent.ConcurrentHashMap
  * (the same way NewPipe/SmartTube work) and played in our own player.
  */
 object Trailers {
-    data class Streams(val video: String, val audio: String?)
+    data class Streams(val video: String, val audio: String?, val light: String? = null) {
+        /** Home's tiles and hero: a lighter (≤720p, ≤30fps) picture, far less work for the TV than 1080p. */
+        fun forHome() = if (light != null) copy(video = light) else this
+    }
 
     private val cache = ConcurrentHashMap<String, Streams>()
     @Volatile private var initialised = false
@@ -83,6 +86,10 @@ object Trailers {
             }
             val video = videos.filter { it.format == MediaFormat.MPEG_4 }.maxByOrNull { it.height }
                 ?: videos.maxByOrNull { it.height }
+            // For Home: H.264 (the TV's easiest decode) at 720p or below and no more than 30fps.
+            val light = videos.filter { it.height <= 720 && runCatching { it.fps <= 30 }.getOrDefault(true) }
+                .let { l -> l.filter { it.format == MediaFormat.MPEG_4 && (it.codec ?: "").startsWith("avc") }.ifEmpty { l.filter { it.format == MediaFormat.MPEG_4 } }.ifEmpty { l } }
+                .maxByOrNull { it.height }
             val audios = info.audioStreams.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
             // Trailers can carry several dubbed soundtracks: always take English (or the original track) where there is one.
             fun isEnglish(a: org.schabi.newpipe.extractor.stream.AudioStream) = runCatching { a.audioLocale?.language == "en" }.getOrDefault(false)
@@ -98,7 +105,7 @@ object Trailers {
                 .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
                 .maxByOrNull { it.height }
             when {
-                video != null -> Streams(video.content, audio?.content)
+                video != null -> Streams(video.content, audio?.content, light?.content)
                 muxed != null -> Streams(muxed.content, null)
                 else -> null
             }

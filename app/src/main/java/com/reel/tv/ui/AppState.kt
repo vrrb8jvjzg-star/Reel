@@ -76,12 +76,16 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
 
     val top: Screen get() = stack.last()
 
-    fun push(s: Screen) { pendingRestore += s.stateKey; stack.add(s) }
+    fun push(s: Screen) {
+        if (top == Screen.Home) HomeSnap.take(ctx)
+        pendingRestore += s.stateKey; stack.add(s)
+    }
 
     fun pop() {
         if (stack.size > 1) {
             stack.removeAt(stack.lastIndex)
             pendingRestore += top.stateKey
+            if (top == Screen.Home) HomeSnap.cover() else HomeSnap.drop()
         }
     }
 
@@ -90,6 +94,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         browsingNav = false
         if (stack.size == 1 && top == s) return
         stack.clear()
+        HomeSnap.drop()
         pendingRestore += s.stateKey
         stack.add(s)
     }
