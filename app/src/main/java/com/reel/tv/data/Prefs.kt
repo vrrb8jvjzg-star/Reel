@@ -108,9 +108,11 @@ object Prefs {
         get() = bool("autoplay_next", true)
         set(v) = putBool("autoplay_next", v)
 
+    /** Read by the screen as live state, so switching the meter off removes it straight away. */
+    val perfOverlayState by lazy { androidx.compose.runtime.mutableStateOf(bool("perf_overlay", false)) }
     var perfOverlay: Boolean
         get() = bool("perf_overlay", false)
-        set(v) = putBool("perf_overlay", v)
+        set(v) { putBool("perf_overlay", v); perfOverlayState.value = v }
 
     var trailerAutoplay: Boolean
         get() = bool("trailer_autoplay", true)

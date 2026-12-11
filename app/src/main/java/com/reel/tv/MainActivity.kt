@@ -260,7 +260,7 @@ private fun App() {
         }
         update?.let { UpdateDialog(it) }
         exitSel?.let { com.reel.tv.ui.ExitPrompt(it) }
-        if (Prefs.perfOverlay) PerfMeter(Modifier.align(Alignment.BottomEnd))
+        if (Prefs.perfOverlayState.value) PerfMeter(Modifier.align(Alignment.BottomEnd))
         // The update prompt comes first; any "closed unexpectedly" note waits until it's gone.
         if (update == null) CrashNotice()
         StartupSplash(app, top)

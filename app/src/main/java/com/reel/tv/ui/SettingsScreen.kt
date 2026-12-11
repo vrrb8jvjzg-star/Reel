@@ -162,6 +162,7 @@ fun SettingsScreen(app: AppState) {
                     item { Header("App") }
                     item { SettingRow("Appearance", "Colours", icon = Icons.Default.Face, modifier = Modifier.focusRequester(mainRows.getValue(SPage.APPEARANCE))) { open(SPage.APPEARANCE) } }
                     item { SettingRow("Live TV", "Playlists, Guide, Hidden Channels", icon = Icons.Default.DateRange, modifier = Modifier.focusRequester(mainRows.getValue(SPage.LIVE))) { open(SPage.LIVE) } }
+                    item { Toggle("Show Smoothness Meter (For Troubleshooting)", Prefs.perfOverlay, v) { Prefs.perfOverlay = it } }
                     item { UpdatesRow(app) }
                     item {
                         Spacer(Modifier.height(12.dp))
@@ -249,7 +250,6 @@ fun SettingsScreen(app: AppState) {
                 SPage.TRAILERS -> {
                     item { Toggle("Autoplay Trailers When Browsing", Prefs.trailerAutoplay, v, Modifier.focusRequester(first)) { Prefs.trailerAutoplay = it } }
                     item { Toggle("Trailer Sound When Browsing", Prefs.trailerSound, v) { Prefs.trailerSound = it } }
-                    item { Toggle("Show Smoothness Meter (For Troubleshooting)", Prefs.perfOverlay, v) { Prefs.perfOverlay = it } }
                 }
                 SPage.APPEARANCE -> item { Box(Modifier.focusRequester(first)) { SchemePicker() } }
                 SPage.LIVE -> {
