@@ -525,6 +525,7 @@ private class MetaLineView(ctx: Context, private val sizeSp: Float, private val 
     private val lengthView = TextView(ctx).apply { style(sizeSp, TextPrimary.toArgb()) }
     private var badge: View? = null
     private var badgeCert: String? = null
+    private var thumbColour = 0
 
     init {
         addView(thumb, LayoutParams(dpi(textPx * 1.05f), dpi(textPx * 1.05f)).apply { marginEnd = dpi(4f) })
@@ -543,7 +544,9 @@ private class MetaLineView(ctx: Context, private val sizeSp: Float, private val 
         if (t.rating > 0) {
             val pct = (t.rating * 10).toInt()
             val c = when { pct <= 40 -> 0xFFE5484D.toInt(); pct < 60 -> 0xFFF5A623.toInt(); else -> 0xFF3DDC84.toInt() }
-            thumb.setColorFilter(c); thumb.visibility = View.VISIBLE
+            // Only re-tint when the colour actually changes: re-tinting makes the TV redraw the icon from scratch.
+            if (c != thumbColour) { thumb.setColorFilter(c); thumbColour = c }
+            thumb.visibility = View.VISIBLE
             pctView.setTextColor(c); pctView.set("$pct%")
         } else { thumb.visibility = View.GONE; pctView.visibility = View.GONE }
         yearView.set(t.year)

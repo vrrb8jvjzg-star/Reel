@@ -86,6 +86,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     }
 
     fun setRoot(s: Screen) {
+        navPending?.let { navHandler.removeCallbacks(it) }; navPending = null
         browsingNav = false
         if (stack.size == 1 && top == s) return
         stack.clear()
@@ -115,11 +116,23 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     var browsingNav by mutableStateOf(false)
 
     /** Opens a page from the top bar as you move onto its tab (no press needed), leaving focus on the bar. */
+    /**
+     * Moving along the top bar swaps the page underneath, but only once you pause on a tab (~0.3 s). Passing over
+     * Live TV / TV Shows / Movies on the way to another tab no longer builds each of those pages, which is what made
+     * the top bar feel sluggish.
+     */
+    private val navHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var navPending: Runnable? = null
     fun setRootFromNav(s: Screen) {
         browsingNav = true
+        navPending?.let { navHandler.removeCallbacks(it) }
         if (stack.size == 1 && top == s) return
-        stack.clear()
-        stack.add(s)
+        val r = Runnable {
+            navPending = null
+            if (!(stack.size == 1 && top == s)) { stack.clear(); stack.add(s) }
+        }
+        navPending = r
+        navHandler.postDelayed(r, 300)
     }
 
     fun openDetails(t: Title) = push(Screen.Details(t))
