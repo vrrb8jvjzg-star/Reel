@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -368,26 +369,37 @@ private fun TitlePage(
         )))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.62f to Color.Transparent, 1f to Color(0xBF060609))))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x73060609), 0.18f to Color.Transparent)))
-        Column(Modifier.padding(start = 60.dp, top = 56.dp).width(440.dp)) {
+        // The words and buttons wait (up to ~1 s) for the title's details, then fade in once, already in place.
+        // Every block has a fixed height, so nothing jumps when the logo or details arrive.
+        var waited by remember(title.key) { mutableStateOf(false) }
+        LaunchedEffect(title.key) { kotlinx.coroutines.delay(1000); waited = true }
+        val copyAlpha by androidx.compose.animation.core.animateFloatAsState(
+            if (details != null || waited) 1f else 0f, androidx.compose.animation.core.tween(220), label = "copy",
+        )
+        Column(Modifier.padding(start = 60.dp, top = 56.dp).width(440.dp).graphicsLayer { alpha = copyAlpha }) {
             val logo = details?.logo ?: LogoCache.get(title.key)
-            if (logo != null) {
-                AsyncImage(
-                    model = Tmdb.img(logo, "w500"), contentDescription = title.name,
-                    modifier = Modifier.heightIn(max = 96.dp).width(320.dp),
-                    alignment = Alignment.CenterStart, contentScale = ContentScale.Fit,
-                )
-            } else {
-                Text(title.name, color = TextPrimary, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, lineHeight = 40.sp)
+            Box(Modifier.height(96.dp).width(360.dp), contentAlignment = Alignment.BottomStart) {
+                if (logo != null) {
+                    AsyncImage(
+                        model = Tmdb.img(logo, "w500"), contentDescription = title.name,
+                        modifier = Modifier.fillMaxHeight().width(320.dp),
+                        alignment = Alignment.BottomStart, contentScale = ContentScale.Fit,
+                    )
+                } else {
+                    Text(title.name, color = TextPrimary, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, lineHeight = 40.sp)
+                }
             }
             Spacer(Modifier.height(18.dp))
             // Shows: rating · year · genres only (no runtime or age badge).
-            MetaLine(title, details, fontSize = 15.sp, full = onMoreEpisodes == null)
+            Box(Modifier.height(24.dp), contentAlignment = Alignment.CenterStart) {
+                MetaLine(title, details, fontSize = 15.sp, full = onMoreEpisodes == null)
+            }
             Spacer(Modifier.height(14.dp))
             // Three lines at most; select it and press OK for the full story, cast and crew in a side panel.
             var descFocused by remember { mutableStateOf(false) }
             Text(
                 shortText(overviewOf(title, details), 300),
-                color = Color(0xFFD9D9DE), fontSize = 14.5.sp, lineHeight = 22.sp, maxLines = 3,
+                color = Color(0xFFD9D9DE), fontSize = 14.5.sp, lineHeight = 22.sp, maxLines = 3, minLines = 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x8C000000), blurRadius = 12f)),
                 modifier = Modifier
