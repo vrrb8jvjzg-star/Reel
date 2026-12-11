@@ -254,7 +254,8 @@ private fun PosterGrid(
             columns = GridCells.Fixed(5),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 80.dp, start = 6.dp, end = 6.dp),
+            // Room round the edge for the selected poster's lift and outline, so the top row isn't cut off.
+            contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp, start = 12.dp, end = 12.dp),
             modifier = Modifier.fillMaxSize().alpha(if (dim) 0.35f else 1f),
         ) {
             itemsIndexed(showing, key = { _, t -> t.key }) { i, t ->
