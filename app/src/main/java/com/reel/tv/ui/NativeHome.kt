@@ -1498,8 +1498,11 @@ internal object TrailerReaper {
         }
     }
     fun later(job: () -> Unit) {
-        val first = queue.isEmpty()
+        // Never hold more than one finished trailer: each one keeps a whole video player (and its memory) alive.
+        // Holding several while you scrolled along a row is what ran the TV out of memory.
+        while (queue.isNotEmpty()) queue.removeAt(0)()
         queue += job
-        if (first) main.postDelayed(tick, 300)
+        main.removeCallbacks(tick)
+        main.postDelayed(tick, 300)
     }
 }
