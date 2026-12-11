@@ -89,7 +89,13 @@ fun SettingsScreen(app: AppState) {
     val v by Prefs.version.collectAsState()
     // Settings always opens at the top of the main list: nothing here is kept between visits.
     var page by remember { mutableStateOf(SPage.MAIN) }
-    val listState = remember(page) { androidx.compose.foundation.lazy.LazyListState() }
+    // Going into a setting and back keeps the main list scrolled where it was, so that setting is on screen to
+    // take focus again (it used to be off screen, and focus fell back to the top bar).
+    var mainScroll by remember { mutableStateOf(0 to 0) }
+    val listState = remember(page) {
+        if (page == SPage.MAIN) androidx.compose.foundation.lazy.LazyListState(mainScroll.first, mainScroll.second)
+        else androidx.compose.foundation.lazy.LazyListState()
+    }
     val first = remember(page) { FocusRequester() }
     val mainRows = remember { SPage.values().associateWith { FocusRequester() } }
     var cameFrom by remember { mutableStateOf<SPage?>(null) }
@@ -97,11 +103,17 @@ fun SettingsScreen(app: AppState) {
         delay(120)
         if (app.browsingNav) return@LaunchedEffect
         val back = cameFrom
-        if (page == SPage.MAIN && back != null) { runCatching { mainRows[back]?.requestFocus() }; cameFrom = null }
+        if (page == SPage.MAIN && back != null) {
+            repeat(5) { if (runCatching { mainRows[back]?.requestFocus() }.isSuccess) return@repeat; delay(60) }
+            cameFrom = null
+        }
         else runCatching { first.requestFocus() }
     }
     if (page != SPage.MAIN) BackHandler { cameFrom = page; page = SPage.MAIN }
-    fun open(p: SPage) { page = p }
+    fun open(p: SPage) {
+        if (page == SPage.MAIN) mainScroll = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        page = p
+    }
     val url = remember { ConfigServer.url() }
 
     Row(Modifier.fillMaxSize()) {
