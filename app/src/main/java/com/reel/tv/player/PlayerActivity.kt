@@ -209,6 +209,7 @@ class PlayerActivity : ComponentActivity() {
         val trailer = intent.getStringExtra(EXTRA_TRAILER)
         if (trailer != null) {
             startTrailer(trailer, intent.getStringExtra(EXTRA_TRAILER_NAME) ?: "Trailer")
+            lifecycleScope.launch { while (isActive) { delay(500); tick() } } // keeps the trailer's seek bar moving
             return
         }
 
