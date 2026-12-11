@@ -453,7 +453,14 @@ private class WashView(ctx: Context) : View(ctx) {
     private var shown = true
     private var colorAnim: ValueAnimator? = null
 
-    fun setColor(raw: Int) {
+    fun setColor(input: Int) {
+        // Bright yellows, oranges and limes look garish as a whole-screen colour: tone those hues right down
+        // (to the sort of warm brown Chicago Fire gets). Every other colour is left alone.
+        val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(input, it) }
+        val raw = if (hsv[0] in 20f..95f) {
+            hsv[1] = hsv[1].coerceAtMost(0.5f); hsv[2] = hsv[2].coerceAtMost(0.55f)
+            android.graphics.Color.HSVToColor(hsv)
+        } else input
         // Darker colours are toned down (shown at lower strength over the app background) so they don't look too bold.
         val r = ((raw shr 16) and 255) / 255f; val g = ((raw shr 8) and 255) / 255f; val b = (raw and 255) / 255f
         val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
@@ -506,27 +513,48 @@ private class WashView(ctx: Context) : View(ctx) {
 private class MetaLineView(ctx: Context, private val sizeSp: Float, private val full: Boolean = true) : LinearLayout(ctx) {
     init { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
 
+    // The pieces are made once and re-used: making new text views on every hero/row move was costing up to
+    // three-quarters of a second on this TV (the "TextPaint.<init>" freezes).
+    private val textPx = sizeSp * TEXT_SCALE
+    private val gap = dpi(sizeSp * 0.75f)
+    private val thumb = ImageView(ctx).apply { setImageResource(R.drawable.ic_thumb_up) }
+    private val pctView = TextView(ctx).apply { style(sizeSp, 0xFFFFFFFF.toInt(), bold = true) }
+    private val yearView = TextView(ctx).apply { style(sizeSp, TextPrimary.toArgb()) }
+    private val genreView = TextView(ctx).apply { style(sizeSp, TextPrimary.toArgb()) }
+    private val lengthView = TextView(ctx).apply { style(sizeSp, TextPrimary.toArgb()) }
+    private var badge: View? = null
+    private var badgeCert: String? = null
+
+    init {
+        addView(thumb, LayoutParams(dpi(textPx * 1.05f), dpi(textPx * 1.05f)).apply { marginEnd = dpi(4f) })
+        addView(pctView, LayoutParams(-2, -2).apply { marginEnd = gap })
+        addView(yearView, LayoutParams(-2, -2).apply { marginEnd = gap })
+        addView(genreView, LayoutParams(-2, -2).apply { marginEnd = gap })
+        addView(lengthView, LayoutParams(-2, -2))
+    }
+
+    private fun TextView.set(v: String?) {
+        if (v.isNullOrBlank()) { visibility = View.GONE } else { if (text?.toString() != v) text = v; visibility = View.VISIBLE }
+    }
+
     fun bind(t: Title?, d: TitleDetails?) {
-        removeAllViews()
-        if (t == null) return
-        val gap = dpi(sizeSp * 0.75f)
-        val textPx = sizeSp * TEXT_SCALE
+        if (t == null) { for (i in 0 until childCount) getChildAt(i).visibility = View.GONE; return }
         if (t.rating > 0) {
             val pct = (t.rating * 10).toInt()
             val c = when { pct <= 40 -> 0xFFE5484D.toInt(); pct < 60 -> 0xFFF5A623.toInt(); else -> 0xFF3DDC84.toInt() }
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_thumb_up); setColorFilter(c) },
-                LayoutParams(dpi(textPx * 1.05f), dpi(textPx * 1.05f)).apply { marginEnd = dpi(4f) })
-            addView(TextView(context).apply { style(sizeSp, c, bold = true); text = "$pct%" }, LayoutParams(-2, -2).apply { marginEnd = gap })
+            thumb.setColorFilter(c); thumb.visibility = View.VISIBLE
+            pctView.setTextColor(c); pctView.set("$pct%")
+        } else { thumb.visibility = View.GONE; pctView.visibility = View.GONE }
+        yearView.set(t.year)
+        genreView.set(d?.genres?.take(3)?.joinToString(" · "))
+        val cert = if (full) d?.certification else null
+        if (cert != badgeCert) {
+            badge?.let { removeView(it) }
+            badge = cert?.let { ageBadge(it, textPx) }?.also { addView(it, indexOfChild(lengthView), LayoutParams(-2, -2).apply { marginEnd = gap }) }
+            badgeCert = cert
         }
-        val genres = d?.genres?.take(3)?.joinToString(" · ")?.takeIf { it.isNotBlank() }
-        listOfNotNull(t.year.takeIf { it.isNotBlank() }, genres).forEach {
-            addView(TextView(context).apply { style(sizeSp, TextPrimary.toArgb()); text = it }, LayoutParams(-2, -2).apply { marginEnd = gap })
-        }
-        if (!full) return
-        d?.certification?.let { cert -> addView(ageBadge(cert, textPx), LayoutParams(-2, -2).apply { marginEnd = gap }) }
-        val length = if (t.type == MediaType.MOVIE) d?.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" }
-            else d?.seasons?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 Season" else "$it Seasons" }
-        length?.let { addView(TextView(context).apply { style(sizeSp, TextPrimary.toArgb()); text = it }) }
+        lengthView.set(if (!full) null else if (t.type == MediaType.MOVIE) d?.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" }
+            else d?.seasons?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 Season" else "$it Seasons" })
     }
 
     private fun ageBadge(cert: String, textPx: Float): View {
