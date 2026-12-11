@@ -99,13 +99,15 @@ private fun TextView.style(sp: Float, color: Int, bold: Boolean = false, lines: 
 @Composable
 fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<Title>, cw: List<ContinueItem>, rotation: List<Title>) {
     val ctx = LocalContext.current
-    val view = remember { NativeHomeView(ctx, app) }
+    // Home is kept alive while you're on a title's page, so coming back shows it exactly as you left it — no
+    // rebuilding, fading-in pictures or flash.
+    val view = remember { HomeViewCache.take(ctx, app) }
     val fr = remember { FocusRequester() }
     DisposableEffect(Unit) {
         app.contentEntry = fr
         onDispose {
             if (app.contentEntry === fr) app.contentEntry = null
-            view.release()
+            (view.parent as? ViewGroup)?.removeView(view)
         }
     }
     LaunchedEffect(trendingMovies, trendingShows, cw, rotation) { view.setData(trendingMovies, trendingShows, cw, rotation) }
@@ -119,6 +121,17 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
         }
     }
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().focusRequester(fr))
+}
+
+internal object HomeViewCache {
+    private var view: NativeHomeView? = null
+    private var owner: Context? = null
+    fun take(ctx: Context, app: AppState): NativeHomeView {
+        val v = view
+        if (v != null && owner === ctx) { (v.parent as? ViewGroup)?.removeView(v); return v }
+        v?.release()
+        return NativeHomeView(ctx, app).also { view = it; owner = ctx }
+    }
 }
 
 /** Watchlist: a Watchlist Movies row and a Watchlist Series row, laid out and moving exactly like Home. */
