@@ -1073,7 +1073,11 @@ class PlayerActivity : ComponentActivity() {
                 "NOW" to "NOW", "AMZN" to "Amazon", "NF" to "Netflix", "DSNP" to "Disney+", "ATVP" to "Apple TV+",
                 "HMAX" to "Max", "MAX" to "Max", "PCOK" to "Peacock", "HULU" to "Hulu", "PMTP" to "Paramount+",
                 "ITVX" to "ITVX", "IP" to "BBC iPlayer", "SKY" to "Sky", "IT" to "iTunes", "STAN" to "Stan", "CRAV" to "Crave",
-            ).firstOrNull { has(it.first) }?.second
+            ).firstOrNull { svc ->
+                // Only look after the resolution (e.g. "…2160p.NOW.WEB-DL"), so titles like "Apocalypse Now" or "It" don't count.
+                val tail = Regex("(2160P|1080P|720P|480P|4K|UHD)").find(u)?.let { u.substring(it.range.last + 1) } ?: ""
+                Regex("(^|[^A-Z0-9])" + Regex.escape(svc.first) + "([^A-Z0-9]|$)").containsMatchIn(tail)
+            }?.second
             val type = when {
                 has("REMUX") -> "Remux"
                 has("WEB-DL", "WEBDL") -> "WEB-DL"
