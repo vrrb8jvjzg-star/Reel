@@ -426,7 +426,8 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
                 (movies.take(5) + shows.take(5)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) }
             for (u in urls.filterNotNull().distinct()) {
                 runCatching {
-                    loader.execute(coil.request.ImageRequest.Builder(context).data(u).size(if ("/w500/" in u) POSTER_SIZE else WIDE_SIZE).build())
+                    loader.execute(coil.request.ImageRequest.Builder(context).data(u).size(if ("/w500/" in u) POSTER_SIZE else WIDE_SIZE)
+                        .apply { if ("/w500/" in u) transformations(TrimPosterFrame) }.build())
                 }
             }
         }
@@ -1309,7 +1310,7 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
         clipToOutline = true
         setBackgroundColor(Surface2.toArgb())
         addView(poster, LayoutParams(-1, -1))
-        poster.load(Tmdb.img(t.poster, "w500")) { size(POSTER_SIZE); crossfade(false) }
+        poster.load(Tmdb.img(t.poster, "w500")) { size(POSTER_SIZE); crossfade(false); transformations(TrimPosterFrame) }
         cwItem?.let { item ->
             if (item.season != null) {
                 flag = TextView(ctx).apply {

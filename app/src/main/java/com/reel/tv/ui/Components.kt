@@ -803,3 +803,41 @@ object HeroPreload {
         }
     }
 }
+
+
+/**
+ * Some posters come with a white or cream frame printed into the artwork, which on a TV reads like a focus border.
+ * This finds a plain light frame around the edge (up to 8% deep) and crops it off. Other posters are untouched.
+ */
+object TrimPosterFrame : coil.transform.Transformation {
+    override val cacheKey = "trim-frame-1"
+
+    override suspend fun transform(input: android.graphics.Bitmap, size: coil.size.Size): android.graphics.Bitmap {
+        val w = input.width; val h = input.height
+        if (w < 40 || h < 40) return input
+        fun light(c: Int): Boolean {
+            val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+            val mx = maxOf(r, g, b); val mn = minOf(r, g, b)
+            return mx > 190 && mx - mn < 45 // pale and unsaturated: white, cream, light grey
+        }
+        // How many rows/columns in from an edge are (almost all) light.
+        fun depth(max: Int, lineLight: (Int) -> Float): Int {
+            var d = 0
+            while (d < max && lineLight(d) > 0.9f) d++
+            return d
+        }
+        val maxX = (w * 0.08f).toInt(); val maxY = (h * 0.08f).toInt()
+        val step = 4
+        fun col(x: Int): Float { var n = 0; var t = 0; var y = 0; while (y < h) { t++; if (light(input.getPixel(x, y))) n++; y += step }; return n.toFloat() / t }
+        fun row(y: Int): Float { var n = 0; var t = 0; var x = 0; while (x < w) { t++; if (light(input.getPixel(x, y))) n++; x += step }; return n.toFloat() / t }
+        val l = depth(maxX) { col(it) }
+        val r = depth(maxX) { col(w - 1 - it) }
+        val t = depth(maxY) { row(it) }
+        val b = depth(maxY) { row(h - 1 - it) }
+        // Only a real frame: light on at least three sides.
+        if (listOf(l, r, t, b).count { it >= 2 } < 3) return input
+        val m = maxOf(l, r, t * w / h, b * w / h) + 2 // same proportion all round so the poster keeps its shape
+        val mx = m.coerceAtMost(maxX); val my = (mx * h / w).coerceAtMost(maxY)
+        return android.graphics.Bitmap.createBitmap(input, mx, my, w - 2 * mx, h - 2 * my)
+    }
+}

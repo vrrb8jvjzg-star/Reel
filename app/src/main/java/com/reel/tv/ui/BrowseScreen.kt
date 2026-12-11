@@ -33,6 +33,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -137,14 +140,23 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
             )
             Spacer(Modifier.height(12.dp))
         }
+        // Right from the category list always lands on the first tile of the top visible row.
+        val gridEntry = remember { androidx.compose.ui.focus.FocusRequester() }
         Row(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.width(210.dp).fillMaxHeight(), contentPadding = PaddingValues(bottom = 60.dp)) {
+            LazyColumn(
+                Modifier.width(210.dp).fillMaxHeight().onPreviewKeyEvent { e ->
+                    if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.key == androidx.compose.ui.input.key.Key.DirectionRight)
+                        runCatching { gridEntry.requestFocus() }.isSuccess
+                    else false
+                },
+                contentPadding = PaddingValues(bottom = 60.dp),
+            ) {
                 itemsIndexed(cats, key = { _, c -> c.name }) { i, c ->
                     CategoryItem(app, screen, c.name, i == selected, isDefault = i == 0 && kind != BrowseKind.SEARCH) { selected = i }
                 }
             }
             Spacer(Modifier.width(18.dp))
-            PosterGrid(app, "$screen:${cat.name}", cat, Modifier.weight(1f))
+            PosterGrid(app, "$screen:${cat.name}", cat, Modifier.weight(1f), entry = gridEntry)
         }
     }
 }
@@ -189,7 +201,7 @@ private fun CategoryItem(app: AppState, screen: String, name: String, selected: 
 }
 
 @Composable
-private fun PosterGrid(app: AppState, screen: String, cat: Category, modifier: Modifier, defaultFirst: Boolean = false) {
+private fun PosterGrid(app: AppState, screen: String, cat: Category, modifier: Modifier, defaultFirst: Boolean = false, entry: androidx.compose.ui.focus.FocusRequester? = null) {
     var items by remember(cat) { mutableStateOf<List<Title>>(emptyList()) }
     var page by remember(cat) { mutableIntStateOf(1) }
     var loading by remember(cat) { mutableStateOf(true) }
@@ -225,23 +237,25 @@ private fun PosterGrid(app: AppState, screen: String, cat: Category, modifier: M
         ) {
             itemsIndexed(items, key = { _, t -> t.key }) { i, t ->
                 if (i >= items.size - 6 && !loading && !endReached) LaunchedEffect(items.size) { page++ }
-                GridPoster(app, screen, t, isDefault = defaultFirst && i == 0)
+                val entryIndex = state.firstVisibleItemIndex / 5 * 5
+                GridPoster(app, screen, t, isDefault = defaultFirst && i == 0, focusRequester = if (i == entryIndex) entry else null)
             }
         }
     }
 }
 
 @Composable
-private fun GridPoster(app: AppState, screen: String, t: Title, isDefault: Boolean) {
+private fun GridPoster(app: AppState, screen: String, t: Title, isDefault: Boolean, focusRequester: androidx.compose.ui.focus.FocusRequester? = null) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }, horizontalAlignment = Alignment.CenterHorizontally) {
         TvCard(
             app, screen, focusKey = t.key, width = 124.dp, height = 186.dp,
-            isDefault = isDefault, shape = RoundedCornerShape(12.dp),
+            isDefault = isDefault, shape = RoundedCornerShape(12.dp), focusRequester = focusRequester,
             onClick = { app.openDetails(t) },
         ) {
             AsyncImage(
-                model = Tmdb.img(t.poster, "w342"),
+                model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                    .data(Tmdb.img(t.poster, "w342")).transformations(TrimPosterFrame).build(),
                 contentDescription = t.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
