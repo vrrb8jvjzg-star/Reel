@@ -326,7 +326,8 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
     private fun updateStates() {
         val heroSelected = pageFocused && slot == -1
         hero?.setSelected(heroSelected, heroUp = slot == -1)
-        for ((j, rv) in rowViews) rv.setActive(pageFocused && j == slot)
+        // Watchlist: the current row keeps its info showing even while you're up on the top bar.
+        for ((j, rv) in rowViews) rv.setActive(pageFocused && j == slot, info = (pageFocused || watch) && j == slot)
         wash.setShown(slot < 0)
     }
 
@@ -1350,10 +1351,10 @@ private class RowView(
         }
     }
 
-    fun setActive(a: Boolean) {
+    fun setActive(a: Boolean, info: Boolean = a) {
+        this.info.alpha = if (info) 1f else 0f
         if (a == active) return
         active = a
-        info.alpha = if (a) 1f else 0f
         ring.setShown(a)
         if (!a && target != 0) {
             // Leaving the row: it'll be back on its first card when you return (never seen happening).
