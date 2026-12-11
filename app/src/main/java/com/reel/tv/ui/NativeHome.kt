@@ -389,7 +389,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
             KeyEvent.KEYCODE_DPAD_DOWN -> if (n > 0) moveTo(slot + 1)
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 val step = if (code == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
-                if (slot < 0) hero?.horizontal(step)
+                if (slot < 0) hero?.rotate(step)
                 else rowViews[slot]?.let { rv ->
                     val t = (rv.target + step).coerceIn(0, maxOf(0, rv.count - 1))
                     if (t != rv.target) { rv.moveTo(t); mem.targets[slot] = t }
@@ -438,7 +438,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
     }
 
     private fun pressOk(long: Boolean) {
-        if (slot < 0) { if (!long && hero?.pressButton() != true) hero?.current()?.let { app.openDetails(it) }; return }
+        if (slot < 0) { if (!long) hero?.current()?.let { app.openDetails(it) }; return }
         val rv = rowViews[slot] ?: return
         val i = rv.target
         when (rv.kind) {
@@ -838,17 +838,11 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
     private val backdrops = FrameLayout(ctx)
     private val shade = ShadeView(ctx)
     private var trailer: TrailerView? = null
-    private val copy = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val copy = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL } // no LayoutTransition: it animates by reflection (the PropertyValuesHolder freezes)
     private val art = TitleArtView(ctx, 320f, 76f, 32f)
     private val meta = MetaLineView(ctx, 11.5f)
     private val overview = TextView(ctx).apply { style(11f, TextSecondary.toArgb(), lines = 3); setLineSpacing(0f, 1.25f) }
     private val pill = TextView(ctx)
-    private val trailerPill = TextView(ctx)
-    private val pills = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; alpha = 0f }
-    /** 0 = View Details, 1 = Play Trailer. */
-    private var button = 0
-    /** Hero trailers only play when you press Play Trailer. */
-    private var wantTrailer = false
     private val dots = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
     private val border = GradientDrawable()
 
@@ -877,19 +871,18 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         addView(box, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_HERO_H)).apply { marginStart = dpi(40f); marginEnd = dpi(40f) })
         box.addView(backdrops, LayoutParams(-1, -1))
         box.addView(shade, LayoutParams(-1, -1))
-        listOf(pill to "View Details", trailerPill to "Play Trailer").forEach { (p, label) ->
-            p.text = label
-            p.style(11f, 0xFF111111.toInt(), bold = true)
-            p.gravity = Gravity.CENTER
-            p.setPadding(dpi(22f), 0, dpi(22f), 0)
+        pill.apply {
+            text = "View Details"
+            style(11f, 0xFF111111.toInt(), bold = true)
+            gravity = Gravity.CENTER
+            setPadding(dpi(22f), 0, dpi(22f), 0)
+            background = GradientDrawable().apply { cornerRadius = dp(15f); setColor(0xFFFFFFFF.toInt()) }
+            alpha = 0f
         }
-        pills.addView(pill, LinearLayout.LayoutParams(-2, -1))
-        pills.addView(trailerPill, LinearLayout.LayoutParams(-2, -1).apply { marginStart = dpi(10f) })
-        paintPills()
         copy.addView(art, LinearLayout.LayoutParams(dpi(460f), -2))
         copy.addView(meta, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dpi(9f) })
         copy.addView(overview, LinearLayout.LayoutParams(dpi(460f), -2).apply { topMargin = dpi(7f) })
-        copy.addView(pills, LinearLayout.LayoutParams(-2, dpi(30f)).apply { topMargin = dpi(13f) })
+        copy.addView(pill, LinearLayout.LayoutParams(-2, dpi(30f)).apply { topMargin = dpi(13f) })
         box.addView(copy, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { marginStart = dpi(36f); bottomMargin = dpi(34f) })
         box.addView(dots, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { marginEnd = dpi(24f); bottomMargin = dpi(18f) })
         updateBorder()
@@ -906,44 +899,8 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         r.take(2).forEach { t -> scope.launch { runCatching { Tmdb.details(t.tmdbId, t.type).trailerKeys.firstOrNull()?.let { Trailers.resolve(it) } } } }
     }
 
-    /** The chosen button is white with black text; the other is outlined. */
-    private fun paintPills() {
-        listOf(pill, trailerPill).forEachIndexed { i, p ->
-            val on = i == button
-            p.setTextColor(if (on) 0xFF111111.toInt() else 0xFFFFFFFF.toInt())
-            p.background = GradientDrawable().apply {
-                cornerRadius = dp(15f)
-                setColor(if (on) 0xFFFFFFFF.toInt() else 0x26000000)
-                if (!on) setStroke(dpi(1.25f), 0xCCFFFFFF.toInt())
-            }
-        }
-        trailerPill.text = if (wantTrailer && trailerShowing) "Stop Trailer" else "Play Trailer"
-    }
-
-    /** ◀ ▶ on the hero: View Details ↔ Play Trailer, and past either end the previous / next title. */
-    fun horizontal(step: Int) {
-        when {
-            step > 0 && button == 0 && trailerPill.visibility == View.VISIBLE -> { button = 1; paintPills() }
-            step < 0 && button == 1 -> { button = 0; paintPills() }
-            else -> rotate(step)
-        }
-    }
-
-    /** OK on the hero. Returns true when it handled it (Play/Stop Trailer); false means View Details. */
-    fun pressButton(): Boolean {
-        if (button != 1) return false
-        if (wantTrailer) { wantTrailer = false; trailer?.stop(); setTrailerShowing(false) }
-        else { wantTrailer = true; updateTrailer() }
-        paintPills()
-        restartRotation()
-        return true
-    }
-
     fun rotate(step: Int) {
         if (rotation.size < 2) return
-        button = 0
-        wantTrailer = false
-        paintPills()
         index = ((index + step) % rotation.size + rotation.size) % rotation.size
         showTitle(animate = true)
     }
@@ -1011,10 +968,6 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         art.bind(t, d)
         meta.bind(t, d)
         overview.text = t?.let { shortText(it.overview) } ?: ""
-        // Play Trailer only shows when the title has one.
-        val hasTrailer = d?.trailerKeys?.isNotEmpty() == true
-        trailerPill.visibility = if (hasTrailer) View.VISIBLE else View.GONE
-        if (!hasTrailer && button == 1) { button = 0; paintPills() }
         val compact = trailerShowing
         meta.visibility = if (compact) View.GONE else View.VISIBLE
         overview.visibility = if (compact) View.GONE else View.VISIBLE
@@ -1033,10 +986,11 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
 
     fun setSelected(sel: Boolean, heroUp: Boolean) {
         val upChanged = this.heroUp != heroUp
+        val selChanged = selected != sel
         selected = sel
         this.heroUp = heroUp
-        pills.animate().cancel()
-        pills.animate().alpha(if (sel) 1f else 0f).setDuration(200).start()
+        pill.animate().cancel()
+        pill.animate().alpha(if (sel) 1f else 0f).setDuration(200).start()
         updateBorder()
         if (upChanged) {
             if (!heroUp) {
@@ -1048,6 +1002,9 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
             } else {
                 bindCopy(); updateTrailer()
             }
+        } else if (heroUp && selChanged) {
+            // Up to the top bar: the trailer fades out (like DebridStream); back down onto the hero, it plays again.
+            updateTrailer()
         }
         restartRotation()
     }
@@ -1071,10 +1028,11 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         border.setStroke(dpi(if (selected) 1.25f else 0.5f), if (selected) 0xE6FFFFFF.toInt() else 0x14FFFFFF)
     }
 
-    /** Plays while the hero is up (also while you're on the top bar); stops the moment you move into the rows. */
+    /** Plays while you're on the hero; fades out on the top bar and stops the moment you move into the rows. */
     private fun updateTrailer() {
-        val want = wantTrailer && heroUp && screenShown
+        val want = Prefs.trailerAutoplay && heroUp && screenShown && selected
         val key = details?.takeIf { it.title.key == current()?.key }?.trailerKeys?.firstOrNull()
+        if (heroUp && screenShown && !selected) { trailer?.stop(); return } // on the top bar: quiet fade, player kept
         if (!want) {
             if (!heroUp && screenShown) return // sliding away: parked() tidies up once it's off screen
             trailer?.release(); trailer?.let { box.removeView(it) }; trailer = null; setTrailerShowing(false); return
@@ -1089,11 +1047,8 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
     private fun setTrailerShowing(s: Boolean) {
         if (s == trailerShowing) return
         trailerShowing = s
-        // Finished (it fades out by itself): back to the picture, and the titles carry on changing.
-        if (!s && wantTrailer) { wantTrailer = false; restartRotation() }
         shade.setPlaying(s)
         bindCopy()
-        paintPills()
     }
 
     /** Each title plays its trailer and moves on when it ends; titles without one stay ~9s. Paused unless selected. */
@@ -1101,9 +1056,13 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         rotateJob?.cancel()
         if (!(selected && heroUp && screenShown) || rotation.size < 2) return
         rotateJob = scope.launch {
-            // Titles change every ~9 s; a trailer you've started holds the title until it ends (or you stop it).
-            delay(9_000)
-            while (wantTrailer) delay(500)
+            delay(4_000)
+            var waited = 0L
+            while (!trailerShowing && waited < 10_000) { delay(250); waited += 250 }
+            if (trailerShowing) {
+                var played = 0L
+                while (trailerShowing && played < 150_000) { delay(500); played += 500 }
+            }
             rotate(1)
         }
     }
