@@ -550,7 +550,7 @@ private class MetaLineView(ctx: Context, private val sizeSp: Float, private val 
             pctView.setTextColor(c); pctView.set("$pct%")
         } else { thumb.visibility = View.GONE; pctView.visibility = View.GONE }
         yearView.set(t.year)
-        genreView.set(d?.genres?.take(3)?.joinToString(" · "))
+        genreView.set(d?.genres?.let { g -> g.take(3).joinToString(" · ").takeIf { it.length <= 30 } ?: g.take(2).joinToString(" · ") })
         val cert = if (full) d?.certification else null
         if (cert != badgeCert) {
             badge?.let { removeView(it) }

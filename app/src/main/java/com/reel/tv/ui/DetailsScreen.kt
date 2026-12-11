@@ -401,7 +401,7 @@ private fun TitlePage(
                 shortText(overviewOf(title, details), 300),
                 color = Color(0xFFD9D9DE), fontSize = 14.5.sp, lineHeight = 22.sp, maxLines = 3, minLines = 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x8C000000), blurRadius = 12f)),
+                // No blurred text shadow: on this TV it cost up to 0.4 s to draw. The dark fade behind the text does the job.
                 modifier = Modifier
                     .focusRequester(descFocus)
                     .onFocusChanged { descFocused = it.isFocused }

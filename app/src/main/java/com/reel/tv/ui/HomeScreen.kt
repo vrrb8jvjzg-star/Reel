@@ -1069,7 +1069,9 @@ private fun HeroCopy(t: Title?, d: TitleDetails?, compact: Boolean, modifier: Mo
 @Composable
 fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.TextUnit = 13.sp, full: Boolean = true) {
     // Rating · Year · Genres · age badge · Runtime (or seasons)
-    val genres = d?.genres?.take(3)?.joinToString(" · ")?.takeIf { it.isNotBlank() }
+    // Long genre names (e.g. "Action & Adventure · Sci-Fi & Fantasy") get two, so the line never runs off the edge.
+    val genres = d?.genres?.let { g -> g.take(3).joinToString(" · ").takeIf { it.length <= 30 } ?: g.take(2).joinToString(" · ") }
+        ?.takeIf { it.isNotBlank() }
     val length = if (t.type == MediaType.MOVIE) d?.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" }
         else d?.seasons?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 Season" else "$it Seasons" }
     val gap = (fontSize.value * 0.75f).dp
