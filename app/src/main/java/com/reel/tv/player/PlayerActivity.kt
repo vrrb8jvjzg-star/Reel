@@ -160,6 +160,7 @@ class PlayerActivity : ComponentActivity() {
     private var segments: List<Segment> = emptyList()
     private var nextEp: Episode? = null
     private var pausedInfo: PausedInfo? = null
+    private var swallowOkUp = false
     private var upNextDismissed = false
     private var upNextShownAt = 0L
     private var messageJob: Job? = null
@@ -1236,7 +1237,8 @@ class PlayerActivity : ComponentActivity() {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { showHud(HudZone.SEEK); scrub(-10_000) }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { showHud(HudZone.SEEK); scrub(30_000) }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> showHud(HudZone.SEEK)
-                    else -> if (isOk) showHud(HudZone.SEEK) else return super.dispatchKeyEvent(event)
+                    // OK just brings up the controls; it mustn't also pause (its release would land on the seek bar).
+                    else -> if (isOk) { showHud(HudZone.SEEK); swallowOkUp = true } else return super.dispatchKeyEvent(event)
                 }
                 return true
             }
@@ -1245,7 +1247,7 @@ class PlayerActivity : ComponentActivity() {
                 code == KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) scrub(if (event.repeatCount > 8) 120_000 else 30_000)
                 code == KeyEvent.KEYCODE_DPAD_DOWN -> if (down) hud.value = h.copy(zone = HudZone.BUTTONS)
                 code == KeyEvent.KEYCODE_DPAD_UP -> if (down && h.nextLabel != null) hud.value = h.copy(zone = HudZone.NEXT)
-                isOk -> if (up) { if (h.scrubTo != null) commitScrub() else if (player.isPlaying) player.pause() else player.play() }
+                isOk -> if (up) { if (swallowOkUp) swallowOkUp = false else if (h.scrubTo != null) commitScrub() else if (player.isPlaying) player.pause() else player.play() }
                 code == KeyEvent.KEYCODE_BACK -> if (up) { if (h.scrubTo != null) hud.value = h.copy(scrubTo = null) else hideHud() }
             }
             HudZone.BUTTONS -> when {
