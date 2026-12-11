@@ -129,7 +129,7 @@ fun formatTime(ms: Long): String {
 /** DebridStream-style controls: info top-left, clock top-right, seek bar and buttons at the bottom, panels on the right. */
 @Composable
 fun PlayerHud(h: HudState) {
-    AnimatedVisibility(h.visible, enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(h.visible, enter = fadeIn(tween(120)), exit = fadeOut(tween(220))) {
         Box(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxHeight()) { Controls(h) }
@@ -153,9 +153,9 @@ private fun Controls(h: HudState) {
         var showInfo by remember { mutableStateOf(false) }
         LaunchedEffect(h.playing, h.info != null) {
             showInfo = false
-            if (!h.playing && h.info != null) { delay(1000); showInfo = true }
+            if (!h.playing && h.info != null) { delay(450); showInfo = true }
         }
-        AnimatedVisibility(showInfo, enter = fadeIn(tween(500)), exit = fadeOut(tween(250))) {
+        AnimatedVisibility(showInfo, enter = fadeIn(tween(280)), exit = fadeOut(tween(200))) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent))))
         }
         AnimatedVisibility(!showInfo, Modifier.align(Alignment.TopStart), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
@@ -170,7 +170,7 @@ private fun Controls(h: HudState) {
             }
         }
         h.info?.let { info ->
-            AnimatedVisibility(showInfo, Modifier.align(Alignment.CenterStart), enter = fadeIn(tween(500)), exit = fadeOut(tween(250))) {
+            AnimatedVisibility(showInfo, Modifier.align(Alignment.CenterStart), enter = fadeIn(tween(280)), exit = fadeOut(tween(200))) {
                 Column(Modifier.padding(start = 48.dp, bottom = 40.dp).width(520.dp)) {
                     if (info.logo != null) {
                         AsyncImage(model = info.logo, contentDescription = info.name, alignment = Alignment.CenterStart,

@@ -51,7 +51,7 @@ data class ContinueItem(
 /** Watchlist, Continue Watching and per-episode progress, stored on the device. */
 object Library {
     private lateinit var sp: SharedPreferences
-    private const val WATCHED_AT = 0.92
+    private const val WATCHED_AT = 0.90
 
     val watchlist = MutableStateFlow<List<Title>>(emptyList())
     val continueWatching = MutableStateFlow<List<ContinueItem>>(emptyList())
@@ -184,7 +184,8 @@ object Library {
         val others = continueWatching.value.filterNot { it.title.key == t.key }
         val now = System.currentTimeMillis()
         val item: ContinueItem? = when {
-            !finished && positionMs > 60_000 ->
+            // Something new joins Continue Watching after 2 minutes of watching (so a quick look doesn't count).
+            !finished && positionMs > 120_000 ->
                 ContinueItem(t, s, e, episodeName, positionMs, durationMs, now, upNext = false)
             !finished -> continueFor(t) // barely started: keep whatever was there
             next != null -> ContinueItem(t, next.first, next.second, next.third, 0, 0, now, upNext = true)

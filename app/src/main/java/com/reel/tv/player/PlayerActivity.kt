@@ -623,20 +623,38 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Tells Trakt what you're watching: start / pause / stop (stop at ≥80% marks it watched). */
+    /**
+     * When something counts as watched: the moment its credits start (when we know them), otherwise at 90%.
+     * One rule for the app, Continue Watching and Trakt.
+     */
+    private fun watchedPoint(dur: Long): Long {
+        val credits = segments.firstOrNull { it.kind == SegmentKind.CREDITS }?.startMs?.takeIf { it in (dur / 2) until dur }
+        return credits ?: (dur * 0.90).toLong()
+    }
+
+    private fun reachedWatched(): Boolean {
+        val dur = player.duration
+        return dur > 0 && dur != C.TIME_UNSET && player.currentPosition >= watchedPoint(dur)
+    }
+
     private fun scrobble(action: String, percent: Double = progressPercent()) {
         val r = req ?: return
         when (action) {
             "start" -> scrobbling = true
             "stop" -> { if (!scrobbling) return; scrobbling = false }
         }
-        Trakt.scrobble(action, r.title, r.season, r.episode, percent)
+        // Trakt treats a stop at 80%+ as watched. Keep it in step with our rule: past the watched point → watched;
+        // before it → just a saved place, even if that's over 80%.
+        val pct = if (action == "stop") { if (reachedWatched()) maxOf(percent, 95.0) else minOf(percent, 79.0) } else percent
+        Trakt.scrobble(action, r.title, r.season, r.episode, pct)
     }
 
     private fun saveProgress(ended: Boolean = false) {
         val r = req ?: return
         val dur = player.duration
         if (dur == C.TIME_UNSET || dur <= 0) return
-        val pos = if (ended) dur else player.currentPosition
+        // Past the credits (or 90%) counts as finished.
+        val pos = if (ended || player.currentPosition >= watchedPoint(dur)) dur else player.currentPosition
         val n = nextEp
         Library.saveProgress(r.title, r.season, r.episode, r.episodeName, pos, dur, n?.let { Triple(it.season, it.number, it.name) })
         lastSave = SystemClock.elapsedRealtime()
