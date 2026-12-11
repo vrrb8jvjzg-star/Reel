@@ -124,7 +124,8 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
     var selected by rememberSaveable(kind) { mutableIntStateOf(0) }
     LaunchedEffect(searchCat) { if (searchCat != null) selected = 0 }
     val cat = cats.getOrNull(selected) ?: cats.first()
-    val screen = "browse:${kind.name}"
+    // The same key the app uses for this tab, so coming back from a title's page puts you back on its poster.
+    val screen = when (kind) { BrowseKind.SEARCH -> Screen.Search.stateKey; BrowseKind.MOVIES -> Screen.Movies.stateKey; BrowseKind.SHOWS -> Screen.Shows.stateKey }
     // One focus handle per category, so Down from the search bar and Left from the grid both land on the
     // category you're in (like DebridStream), never on whichever one happens to sit nearest on screen.
     val catFrs = remember { HashMap<String, FocusRequester>() }
@@ -134,7 +135,8 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
     Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 8.dp)) {
         if (kind == BrowseKind.SEARCH) {
             val fr = remember { FocusRequester() }
-            LaunchedEffect(Unit) { delay(120); if (!app.browsingNav) runCatching { fr.requestFocus() } }
+            // Only start in the search bar on a fresh visit; returning from a title goes back to its poster.
+            LaunchedEffect(Unit) { delay(120); if (!app.browsingNav && app.takeFreshStart(screen)) runCatching { fr.requestFocus() } }
             TvTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -163,7 +165,7 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
                 }
             }
             Spacer(Modifier.width(18.dp))
-            PosterGrid(app, "$screen:${cat.name}", cat, Modifier.weight(1f), entry = gridEntry, onLeftEdge = toCategory, onBack = toCategory)
+            PosterGrid(app, screen, cat, Modifier.weight(1f), cacheKey = "$screen:${cat.name}", entry = gridEntry, onLeftEdge = toCategory, onBack = toCategory)
         }
     }
 }
@@ -213,10 +215,10 @@ private object GridCache { val map = HashMap<String, List<Title>>() }
 
 @Composable
 private fun PosterGrid(
-    app: AppState, screen: String, cat: Category, modifier: Modifier, defaultFirst: Boolean = false,
+    app: AppState, screen: String, cat: Category, modifier: Modifier, defaultFirst: Boolean = false, cacheKey: String = screen,
     entry: FocusRequester? = null, onLeftEdge: (() -> Boolean)? = null, onBack: (() -> Boolean)? = null,
 ) {
-    var items by remember(cat.name) { mutableStateOf(GridCache.map[screen] ?: emptyList()) }
+    var items by remember(cat.name) { mutableStateOf(GridCache.map[cacheKey] ?: emptyList()) }
     var page by remember(cat.name) { mutableIntStateOf(if (items.isEmpty()) 1 else (items.size + 19) / 20) }
     var loading by remember(cat.name) { mutableStateOf(items.isEmpty()) }
     var error by remember(cat.name) { mutableStateOf<String?>(null) }
@@ -233,12 +235,12 @@ private fun PosterGrid(
                 val merged = (items + new).distinctBy { it.key }
                 if (merged.size == items.size) endReached = true
                 items = merged
-                GridCache.map[screen] = merged
+                GridCache.map[cacheKey] = merged
             }
             .onFailure { error = it.message; endReached = true }
         loading = false
     }
-    val state = rememberLazyGridState()
+    val state = rememberLazyGridState() // saved with the tab, so the wall is still scrolled to where you were
     val showing = items.ifEmpty { if (loading) previous else emptyList() }
     val dim = items.isEmpty() && showing.isNotEmpty()
     Box(modifier) {
