@@ -163,7 +163,17 @@ private fun Controls(h: HudState) {
             // Top-left: title, episode, tags
             Column(Modifier.padding(start = 40.dp, top = 28.dp)) {
                 Text(h.title, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (h.subtitle.isNotBlank()) Text(h.subtitle, color = Color(0xFFB9C7FF), fontSize = 14.sp, maxLines = 1, style = PNUM)
+                // Episodes: "S3:E1" in a thin white outline, then the episode name in white. Films: the year.
+                val code = Regex("^S\\d+:E\\d+").find(h.subtitle)?.value
+                if (code != null) {
+                    Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(code, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = PNUM,
+                            modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+                        val name = h.subtitle.removePrefix(code).removePrefix(" - ").trim()
+                        if (name.isNotEmpty()) Text(name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 9.dp))
+                    }
+                } else if (h.subtitle.isNotBlank()) Text(h.subtitle, color = Color(0xFFD5D8DE), fontSize = 14.sp, maxLines = 1, style = PNUM)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     h.tags.forEach { TagView(it) }
                     h.provider?.let { Text(it, color = Color(0xFF9AA0AA), fontSize = 12.sp, fontWeight = FontWeight.Medium) }
