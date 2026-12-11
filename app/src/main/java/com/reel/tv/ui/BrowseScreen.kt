@@ -163,7 +163,7 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
                 }
             }
             Spacer(Modifier.width(18.dp))
-            PosterGrid(app, "$screen:${cat.name}", cat, Modifier.weight(1f), entry = gridEntry, onLeftEdge = toCategory)
+            PosterGrid(app, "$screen:${cat.name}", cat, Modifier.weight(1f), entry = gridEntry, onLeftEdge = toCategory, onBack = toCategory)
         }
     }
 }
@@ -214,7 +214,7 @@ private object GridCache { val map = HashMap<String, List<Title>>() }
 @Composable
 private fun PosterGrid(
     app: AppState, screen: String, cat: Category, modifier: Modifier, defaultFirst: Boolean = false,
-    entry: FocusRequester? = null, onLeftEdge: (() -> Boolean)? = null,
+    entry: FocusRequester? = null, onLeftEdge: (() -> Boolean)? = null, onBack: (() -> Boolean)? = null,
 ) {
     var items by remember(cat.name) { mutableStateOf(GridCache.map[screen] ?: emptyList()) }
     var page by remember(cat.name) { mutableIntStateOf(if (items.isEmpty()) 1 else (items.size + 19) / 20) }
@@ -263,7 +263,7 @@ private fun PosterGrid(
                 GridPoster(
                     app, screen, t, isDefault = defaultFirst && i == 0,
                     focusRequester = if (i == entryIndex && !dim) entry else null,
-                    onLeft = if (i % 5 == 0) onLeftEdge else null,
+                    onLeft = if (i % 5 == 0) onLeftEdge else null, onBack = onBack,
                 )
             }
         }
@@ -273,13 +273,18 @@ private fun PosterGrid(
 @Composable
 private fun GridPoster(
     app: AppState, screen: String, t: Title, isDefault: Boolean,
-    focusRequester: FocusRequester? = null, onLeft: (() -> Boolean)? = null,
+    focusRequester: FocusRequester? = null, onLeft: (() -> Boolean)? = null, onBack: (() -> Boolean)? = null,
 ) {
     TvCard(
         app, screen, focusKey = t.key, width = 128.dp, height = 192.dp,
         modifier = Modifier.onPreviewKeyEvent { e ->
-            onLeft != null && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
-                e.key == androidx.compose.ui.input.key.Key.DirectionLeft && onLeft()
+            val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+            when {
+                // Back on a poster: to the category you're browsing (Back again from there goes up to the top bar).
+                onBack != null && e.key == androidx.compose.ui.input.key.Key.Back -> { if (!down) onBack(); true }
+                onLeft != null && down && e.key == androidx.compose.ui.input.key.Key.DirectionLeft -> onLeft()
+                else -> false
+            }
         },
         isDefault = isDefault, shape = RoundedCornerShape(10.dp), focusRequester = focusRequester,
         onClick = { app.openDetails(t) },
