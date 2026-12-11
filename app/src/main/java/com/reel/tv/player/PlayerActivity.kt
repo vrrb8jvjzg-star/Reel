@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1404,34 +1405,33 @@ private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
             val frac by androidx.compose.animation.core.animateFloatAsState(
                 target, androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.LinearEasing), label = "upnext",
             )
-            Column(
+            // Slim dark pill: a play icon inside a ring that fills as the countdown runs, then "Next · S3:E2" and the name.
+            Row(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 40.dp, bottom = 80.dp)
-                    .width(290.dp)
-                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xF2101520)),
+                    .padding(end = 48.dp, bottom = 96.dp)
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(Color(0xD90A0D14))
+                    .padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF1E2633))) {
-                    if (u.still != null) {
-                        coil.compose.AsyncImage(
-                            model = com.reel.tv.data.Tmdb.img(u.still, "w780"), contentDescription = null,
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                        )
+                androidx.compose.foundation.Canvas(Modifier.size(40.dp)) {
+                    val sw = 3.dp.toPx()
+                    val inset = sw / 2
+                    val arc = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
+                    val tl = androidx.compose.ui.geometry.Offset(inset, inset)
+                    drawArc(Color.White.copy(alpha = 0.25f), 0f, 360f, false, tl, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+                    drawArc(Color.White, -90f, 360f * frac.coerceIn(0f, 1f), false, tl, arc,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    val w = size.width; val h = size.height
+                    val tri = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(w * 0.41f, h * 0.31f); lineTo(w * 0.70f, h * 0.5f); lineTo(w * 0.41f, h * 0.69f); close()
                     }
-                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(frac.coerceIn(0f, 1f)).height(3.dp).background(Color.White))
+                    drawPath(tri, Color.White)
                 }
-                Column(Modifier.padding(start = 13.dp, end = 13.dp, top = 10.dp, bottom = 12.dp)) {
-                    Text("Next Episode · ${u.code}", color = Color(0xFFAAB3C2), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    // The full name, wrapping onto more lines if needed (the tile grows to fit).
-                    Text(u.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp,
-                        modifier = Modifier.padding(top = 2.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color.White).padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("Play Now", color = Color(0xFF111111), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                Column(Modifier.padding(start = 12.dp).widthIn(max = 300.dp)) {
+                    Text("Next · ${u.code}", color = Color(0xFFAAB3C2), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(u.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp)
                 }
             }
         }
