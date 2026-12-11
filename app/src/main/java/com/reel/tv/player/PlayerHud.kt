@@ -322,7 +322,11 @@ private fun EpisodeRow(item: PanelItem, focused: Boolean) {
         Column(Modifier.weight(1f)) {
             Text(item.label, color = if (focused) Color(0xFF111111) else TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
-            item.sub?.let { Text(it, color = if (focused) Color(0xFF444444) else Color(0xFFD5D8DE), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp), style = PNUM) }
+            val meta = item.sub?.substringBefore("\n")
+            val plot = item.sub?.substringAfter("\n", "")?.ifBlank { null }
+            meta?.let { Text(it, color = if (focused) Color(0xFF444444) else Color(0xFFD5D8DE), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp), style = PNUM) }
+            plot?.let { Text(it, color = if (focused) Color(0xFF333333) else Color(0xFFE6E8EC), fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
         }
     }
 }

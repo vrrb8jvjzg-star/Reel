@@ -1113,7 +1113,7 @@ class PlayerActivity : ComponentActivity() {
                         ep.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
                         ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, yyyy", Locale.UK)) }.getOrDefault(d) },
                         if (current) "Now Playing" else null,
-                    ).joinToString(" · "),
+                    ).joinToString(" · ") + (if (ep.overview.isNotBlank()) "\n${ep.overview}" else ""),
                     image = Tmdb.img(ep.still, "w300"),
                     checked = current,
                     action = { if (!current) switchEpisode(ep.season, ep.number, ep.name) else hud.value = hud.value.copy(panel = null) },
