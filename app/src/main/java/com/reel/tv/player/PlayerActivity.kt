@@ -1388,7 +1388,7 @@ class PlayerActivity : ComponentActivity() {
         if (isFinishing) {
             // Leaving playback: let go of everything now, and hold Home's trailers back a moment, so the TV never has
             // a 4K film and a trailer decoding at once (that was running it out of memory).
-            com.reel.tv.ui.TrailerGate.holdFor(4_000)
+            com.reel.tv.ui.TrailerGate.holdFor(4_000); com.reel.tv.ui.TrailerPlayers.idle()
             releaseNow()
         }
     }

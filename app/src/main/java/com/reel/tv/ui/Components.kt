@@ -736,15 +736,24 @@ object TrailerPlayers {
         return h
     }
 
+    /**
+     * A finished trailer's player is only paused and put back, not stopped: stopping makes the TV tear down its video
+     * decoder, which was the "trailer stop" stutter mid-scroll. The next trailer reuses it (and its decoder). Paused
+     * players are properly stopped later by [idle], when nothing is moving.
+     */
     fun recycle(h: TrailerHandle, l: Player.Listener) {
         com.reel.tv.Perf.mark("trailer stop")
         h.run {
             removeListener(l)
-            stop()
-            clearMediaItems()
+            playWhenReady = false
             volume = 0f
-            if (free.size < 2) free.addLast(this) else release()
+            if (free.size < 3) free.addLast(this) else { stop(); release() }
         }
+    }
+
+    /** Stops spare players (freeing their decoders) — only called when the screen is still or Home is hidden. */
+    fun idle() {
+        handler.post { free.forEach { if (it.playbackState != Player.STATE_IDLE) { it.stop(); it.clearMediaItems() } } }
     }
 
     /** Makes two players ready in the background during start-up. */

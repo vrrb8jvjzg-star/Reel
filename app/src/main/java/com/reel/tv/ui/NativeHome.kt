@@ -330,6 +330,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         val shown = visibility == View.VISIBLE
+        if (!shown) TrailerPlayers.idle() // leaving Home (e.g. to play something): free every trailer decoder
         hero?.setScreenShown(shown)
         rowViews.values.forEach { it.setScreenShown(shown) }
     }
@@ -1495,6 +1496,7 @@ internal object TrailerReaper {
             if (SystemClock.uptimeMillis() - lastKeyAt < 1_200) { main.postDelayed(this, 300); return }
             val jobs = queue.toList(); queue.clear()
             jobs.forEachIndexed { i, j -> main.postDelayed({ j() }, i * 120L) } // one at a time
+            main.postDelayed({ if (SystemClock.uptimeMillis() - lastKeyAt >= 1_200) TrailerPlayers.idle() }, 600)
         }
     }
     fun later(job: () -> Unit) {
