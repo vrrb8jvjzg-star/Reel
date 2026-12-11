@@ -335,6 +335,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
         // Speed limit (like DebridStream): presses or a held button can't queue moves faster than the page can show
         // them, so it never gets swamped. Along a row: one card per 170ms; between rows: one row per 300ms.
         val now = SystemClock.uptimeMillis()
+        TrailerReaper.lastKeyAt = now
         val vertical = code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
         if (now - lastMoveAt < if (vertical) 300 else 170) return true
         lastMoveAt = now
@@ -756,6 +757,8 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     }
 
     fun pause() { handle?.run { playWhenReady = false; volume = 0f } }
+    fun cancelPending() { job?.cancel(); awaitingFirst = false }
+    fun fadeOut() { if (tv.alpha > 0f) hide(150) }
     fun resume() { if (tv.alpha > 0f) handle?.run { playWhenReady = true; volume = if (Prefs.trailerSound) 1f else 0f } }
 
     fun stop() {
@@ -1373,7 +1376,13 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
     }
 
     fun setArmed(armed: Boolean) {
-        if (!armed) { trailer?.let { it.release(); wide?.removeView(it) }; trailer = null; return }
+        if (!armed) {
+            // Moving on: just pause and fade the old trailer now. Tearing it down (which makes the TV's video
+            // decoder stall the screen for a frame or two) waits until you've stopped moving.
+            trailer?.let { tv -> tv.cancelPending(); tv.pause(); tv.fadeOut(); val parent = wide; TrailerReaper.later { tv.release(); parent?.removeView(tv) } }
+            trailer = null
+            return
+        }
         val w = wide ?: return
         val tv = trailer ?: TrailerView(context, 150).also { trailer = it; w.addView(it, 1, LayoutParams(-1, -1)) }
         val key = details?.trailerKeys?.firstOrNull()
@@ -1434,5 +1443,25 @@ private class CwMenuView(ctx: Context, labels: List<String>, private val onPick:
                 setStroke(dpi(2.5f), 0xFFFFFFFF.toInt())
             } else null
         }
+    }
+}
+
+
+/** Finished-with trailers are torn down only once the remote has been still for a moment, so it never lands mid-move. */
+internal object TrailerReaper {
+    @Volatile var lastKeyAt = 0L
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val queue = ArrayList<() -> Unit>()
+    private val tick = object : Runnable {
+        override fun run() {
+            if (SystemClock.uptimeMillis() - lastKeyAt < 1_200) { main.postDelayed(this, 300); return }
+            val jobs = queue.toList(); queue.clear()
+            jobs.forEachIndexed { i, j -> main.postDelayed({ j() }, i * 120L) } // one at a time
+        }
+    }
+    fun later(job: () -> Unit) {
+        val first = queue.isEmpty()
+        queue += job
+        if (first) main.postDelayed(tick, 300)
     }
 }
