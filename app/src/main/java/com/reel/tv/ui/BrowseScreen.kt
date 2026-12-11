@@ -33,6 +33,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -133,33 +140,21 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
     val toCategory: () -> Boolean = { runCatching { catFr(cat.name).requestFocus() }.isSuccess }
 
     Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 8.dp)) {
-        if (kind == BrowseKind.SEARCH) {
-            val fr = remember { FocusRequester() }
-            // Only start in the search bar on a fresh visit; returning from a title goes back to its poster.
-            LaunchedEffect(Unit) { delay(120); if (!app.browsingNav && app.takeFreshStart(screen)) runCatching { fr.requestFocus() } }
-            TvTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = "Search films and shows",
-                shape = RoundedCornerShape(24.dp),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                modifier = Modifier.fillMaxWidth().focusRequester(fr).onPreviewKeyEvent { e ->
-                    e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.key == androidx.compose.ui.input.key.Key.DirectionDown && toCategory()
-                },
-            )
-            Spacer(Modifier.height(12.dp))
-        }
         // Right from the category list always lands on the first tile of the top visible row.
         val gridEntry = remember { androidx.compose.ui.focus.FocusRequester() }
         Row(Modifier.fillMaxSize()) {
             LazyColumn(
-                Modifier.width(210.dp).fillMaxHeight().onPreviewKeyEvent { e ->
+                Modifier.padding(top = 16.dp).width(210.dp).fillMaxHeight().onPreviewKeyEvent { e ->
                     if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.key == androidx.compose.ui.input.key.Key.DirectionRight)
                         runCatching { gridEntry.requestFocus() }.isSuccess
                     else false
                 },
                 contentPadding = PaddingValues(bottom = 60.dp),
             ) {
+                // Search: the first item in the list (the posters line up with it at the top).
+                if (kind == BrowseKind.SEARCH) item(key = "search") {
+                    SearchItem(app, screen, query, onQuery = { query = it })
+                }
                 itemsIndexed(cats, key = { _, c -> c.name }) { i, c ->
                     CategoryItem(app, screen, c.name, i == selected, isDefault = i == 0 && kind != BrowseKind.SEARCH, extra = catFr(c.name)) { selected = i }
                 }
@@ -180,6 +175,54 @@ fun SimilarScreen(app: AppState, title: Title) {
         Text(cat.name, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(14.dp))
         PosterGrid(app, "similar:${title.key}", cat, Modifier.fillMaxSize(), defaultFirst = true)
+    }
+}
+
+/** A compact search box styled like a category: OK to type, the TV's keyboard comes up. */
+@Composable
+private fun SearchItem(app: AppState, screen: String, query: String, onQuery: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    val rest = remember { FocusRequester() }
+    val typing = remember { FocusRequester() }
+    val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // A fresh visit to Search starts here, ready to type.
+    LaunchedEffect(Unit) { delay(120); if (!app.browsingNav && app.takeFreshStart(screen)) runCatching { rest.requestFocus() } }
+    val lit = focused || editing
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .focusRequester(rest)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (lit) Color.White else Color.Transparent)
+            .border(1.dp, if (lit) Color.White else Color.White.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .dpadClickable({ editing = true })
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Icon(Icons.Default.Search, null, tint = if (lit) Color.Black else TextSecondary, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(8.dp))
+        if (editing) {
+            LaunchedEffect(Unit) { runCatching { typing.requestFocus() }; delay(80); kb?.show() }
+            var had by remember { mutableStateOf(false) }
+            androidx.compose.foundation.text.BasicTextField(
+                value = query, onValueChange = onQuery, singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.Black),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { editing = false; runCatching { rest.requestFocus() } }),
+                modifier = Modifier.weight(1f).focusRequester(typing).onFocusChanged {
+                    if (it.isFocused) had = true else if (had) editing = false
+                },
+            )
+        } else {
+            Text(
+                query.ifBlank { "Search" }, color = if (lit) Color.Black else TextSecondary, fontSize = 15.sp,
+                fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
