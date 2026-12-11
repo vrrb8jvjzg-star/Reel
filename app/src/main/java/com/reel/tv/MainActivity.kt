@@ -141,6 +141,9 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Home's trailers are shown by the video hardware behind the window, so the window is see-through-capable
+        // from the start (otherwise it switches the first time a trailer appears, which can flash).
+        window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
         setContent { ReelTheme { App() } }
     }
 

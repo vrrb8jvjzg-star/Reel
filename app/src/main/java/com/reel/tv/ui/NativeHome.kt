@@ -677,14 +677,22 @@ private class TitleArtView(ctx: Context, private val maxW: Float, private val ma
 
 // ------------------------------------------------------------------------------------------------ trailer
 
-/**
- * One trailer, filling its box like the artwork does (black bars trimmed). Player work happens on the trailer
- * thread; this view only shows the picture.
- */
+/** One trailer, filling its box like the artwork does (black bars trimmed). */
 @SuppressLint("ViewConstructor")
 private class TrailerView(ctx: Context, private val startDelayMs: Long, private val light: Boolean = false, private val onShowing: (Boolean) -> Unit = {}) : ViewGroup(ctx) {
+    /*
+     * The picture is a SurfaceView: the TV's video hardware lays it straight onto the screen, so the graphics chip
+     * never has to copy each video frame (which TextureView did, and which was the main cause of stutters while a
+     * trailer played). The surface sits *behind* the app and is only seen where [sv] punches a hole. To fade the
+     * trailer in and out we fade the artwork above it ([cover]) instead of the video itself. When the trailer
+     * freezes (moving away), its frame is copied into [still], an ordinary picture, and the hole is closed, so it
+     * shrinks/slides away with the tile like anything else.
+     */
+    var cover: View? = null
     private val scope = MainScope()
-    private val tv = TextureView(ctx).apply { alpha = 0f }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val sv = HoleSurface(ctx)
+    private val still = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE }
     private var handle: TrailerHandle? = null
     private var listener: Player.Listener? = null
     private var key: String? = null
@@ -696,24 +704,28 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     private var failed = 0
     private var released = false
     private var vw = 0; private var vh = 0; private var ox = 0; private var oy = 0
+    /** The video is on view (hole open, cover faded away). */
+    var showing = false; private set
+    private var frozen = false
+    private var stillBmp: Bitmap? = null
 
     private var awaitingFirst = false
     @Volatile private var freshFrames = false
 
     init {
         clipChildren = true
-        addView(tv)
-        // Hooked up before the picture surface exists, so the player is handed it the moment it's created.
+        addView(sv)
+        addView(still)
         ensurePlayer()
+        LiveTrailers.add(this)
     }
 
     private fun ensurePlayer(): TrailerHandle {
         handle?.let { return it }
         val h = TrailerPlayers.acquire(context)
-        h.attach(tv)
+        h.attach(sv)
         val l = object : Player.Listener {
             override fun onRenderedFirstFrame() {
-                // Only for the trailer we just asked for (never a late frame from the previous one).
                 if (!freshFrames) return
                 freshFrames = false
                 post { if (!released && awaitingFirst) { awaitingFirst = false; measureThenShow() } }
@@ -760,20 +772,28 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         }
     }
 
+    /** Copies what the video surface is showing right now (async; null if it can't). */
+    private fun grab(w: Int, h: Int, done: (Bitmap?) -> Unit) {
+        if (!sv.holder.surface.isValid || w <= 0 || h <= 0) { done(null); return }
+        val b = runCatching { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }.getOrNull() ?: run { done(null); return }
+        runCatching {
+            android.view.PixelCopy.request(sv, b, { r -> done(if (r == android.view.PixelCopy.SUCCESS) b else null) }, main)
+        }.onFailure { done(null) }
+    }
+
     private fun measureThenShow() {
         val k = key ?: return
         if (measuredBars) return
         measuredBars = true
         BarCache.get(k)?.let { (t, b) -> barTop = t; barBottom = b; requestLayout(); show(); return }
         scope.launch {
-            val probe = Bitmap.createBitmap(32, 120, Bitmap.Config.ARGB_8888)
             fun pad(b: Float) = if (b > 0.02f) b + 0.012f else b
             var last: Pair<Float, Float>? = null
             var found: Pair<Float, Float>? = null
             for (attempt in 0 until 4) {
                 delay(if (attempt == 0) 250L else 450L)
                 if (key != k) return@launch
-                val bmp = runCatching { tv.getBitmap(probe) }.getOrNull() ?: continue
+                val bmp = kotlinx.coroutines.suspendCancellableCoroutine<Bitmap?> { c -> grab(32, 120) { b -> if (c.isActive) c.resumeWith(Result.success(b)) } } ?: continue
                 val bars = letterbox(bmp) ?: continue
                 val prev = last
                 if ((prev != null && abs(prev.first - bars.first) < 0.03f && abs(prev.second - bars.second) < 0.03f) || attempt == 3) {
@@ -782,6 +802,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
                 }
                 last = bars
             }
+            if (key != k) return@launch
             val res = found ?: last?.let { pad(it.first) to pad(it.second) } ?: (0f to 0f)
             BarCache.put(k, res)
             barTop = res.first; barBottom = res.second
@@ -791,30 +812,71 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     }
 
     private fun show() {
-        tv.animate().cancel()
-        tv.animate().alpha(1f).setDuration(700).start()
+        unfreezeView()
+        showing = true
+        sv.setHole(true)
+        cover?.let { c -> c.animate().cancel(); c.animate().alpha(0f).setDuration(700).start() }
         handle?.run { volume = if (Prefs.trailerSound) 1f else 0f }
         onShowing(true)
     }
 
     private fun hide(ms: Long) {
-        tv.animate().cancel()
-        tv.animate().alpha(0f).setDuration(ms).start()
+        showing = false
         handle?.run { volume = 0f }
+        cover?.let { c ->
+            c.animate().cancel()
+            c.animate().alpha(1f).setDuration(ms).withEndAction { if (!showing) { sv.setHole(false); unfreezeView() } }.start()
+        } ?: run { sv.setHole(false); unfreezeView() }
         onShowing(false)
+    }
+
+    private fun hideNowInternal() {
+        showing = false
+        cover?.animate()?.cancel(); cover?.alpha = 1f
+        sv.setHole(false); unfreezeView()
+    }
+
+    private fun unfreezeView() {
+        frozen = false
+        still.visibility = View.GONE
+        still.setImageDrawable(null)
     }
 
     fun pause() { handle?.run { playWhenReady = false; volume = 0f } }
     fun cancelPending() { job?.cancel(); awaitingFirst = false }
-    fun fadeOut() { if (tv.alpha > 0f) hide(150) }
+    fun fadeOut() { if (showing) hide(150) }
     /** Gone at once (no fade), e.g. when a newer trailer is about to show in the same tile. */
-    fun hideNow() { tv.animate().cancel(); tv.alpha = 0f }
-    fun resume() { if (tv.alpha > 0f) handle?.run { playWhenReady = true; volume = if (Prefs.trailerSound) 1f else 0f } }
+    fun hideNow() { hideNowInternal() }
+
+    /**
+     * Pauses and swaps the live video for a copy of its current frame, so it moves and fades with the tile/hero as
+     * an ordinary picture.
+     */
+    fun freeze() {
+        pause()
+        if (!showing || frozen) return
+        frozen = true
+        val w = (vw / 2).coerceAtLeast(1); val h = (vh / 2).coerceAtLeast(1)
+        grab(w, h) { b ->
+            if (!frozen || released) return@grab
+            if (b == null) { hideNowInternal(); return@grab }
+            stillBmp = b
+            still.setImageBitmap(b)
+            still.visibility = View.VISIBLE
+            sv.setHole(false)
+        }
+    }
+
+    fun resume() {
+        if (!showing) return
+        if (frozen) { unfreezeView(); sv.setHole(true) }
+        handle?.run { playWhenReady = true; volume = if (Prefs.trailerSound) 1f else 0f }
+    }
 
     fun stop() {
         job?.cancel()
         awaitingFirst = false
-        if (tv.alpha > 0f) hide(150)
+        if (showing) hide(150) else if (frozen) hideNowInternal()
         handle?.run { stop(); clearMediaItems() }
         key = null
         measuredBars = false
@@ -823,10 +885,29 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     fun release() {
         if (released) return
         stop()
+        hideNowInternal()
         released = true
+        LiveTrailers.remove(this)
         handle?.let { h -> listener?.let { TrailerPlayers.recycle(h, it) } }
         handle = null
         scope.cancel()
+    }
+
+    /** For Home's snapshot: draws the live video frame (if on view) into [c] at this view's place in the window. */
+    fun capture(done: (((android.graphics.Canvas) -> Unit)?) -> Unit) {
+        if (!showing || frozen || released || !isAttachedToWindow) { done(null); return }
+        val loc = IntArray(2); sv.getLocationInWindow(loc)
+        val clip = android.graphics.Rect(); if (!getGlobalVisibleRect(clip)) { done(null); return }
+        val wl = IntArray(2); rootView.getLocationOnScreen(wl)
+        clip.offset(-wl[0], -wl[1])
+        val dst = android.graphics.Rect(loc[0], loc[1], loc[0] + vw, loc[1] + vh)
+        grab((vw / 2).coerceAtLeast(1), (vh / 2).coerceAtLeast(1)) { b ->
+            done(b?.let { bmp -> { c: android.graphics.Canvas ->
+                c.save(); c.clipRect(clip)
+                c.drawBitmap(bmp, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                c.restore()
+            } })
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -841,18 +922,46 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         val ch = ph / keep
         vw = cw.toInt(); vh = ch.toInt()
         ox = ((w - cw) / 2).toInt(); oy = ((h - ph) / 2 - barTop * ch).toInt()
-        tv.measure(MeasureSpec.makeMeasureSpec(vw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(vh, MeasureSpec.EXACTLY))
+        val ms = MeasureSpec.makeMeasureSpec(vw, MeasureSpec.EXACTLY); val hs = MeasureSpec.makeMeasureSpec(vh, MeasureSpec.EXACTLY)
+        sv.measure(ms, hs); still.measure(ms, hs)
     }
 
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) { tv.layout(ox, oy, ox + vw, oy + vh) }
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        sv.layout(ox, oy, ox + vw, oy + vh); still.layout(ox, oy, ox + vw, oy + vh)
+    }
 }
+
+/** A SurfaceView whose see-through hole can be opened and closed without destroying its surface. */
+private class HoleSurface(ctx: Context) : android.view.SurfaceView(ctx) {
+    private var hole = false
+    fun setHole(on: Boolean) { if (on != hole) { hole = on; invalidate() } }
+    override fun draw(canvas: android.graphics.Canvas) { if (hole) super.draw(canvas) }
+    override fun dispatchDraw(canvas: android.graphics.Canvas) { if (hole) super.dispatchDraw(canvas) }
+}
+
+/** Trailers currently on Home (so the return-from-details snapshot can include their video). */
+private object LiveTrailers {
+    private val set = java.util.Collections.newSetFromMap(java.util.WeakHashMap<TrailerView, Boolean>())
+    fun add(t: TrailerView) { set.add(t) }
+    fun remove(t: TrailerView) { set.remove(t) }
+    fun captureAll(done: (List<(android.graphics.Canvas) -> Unit>) -> Unit) {
+        val list = set.toList().filter { it.showing }
+        if (list.isEmpty()) { done(emptyList()); return }
+        val out = ArrayList<(android.graphics.Canvas) -> Unit>()
+        var left = list.size
+        list.forEach { it.capture { d -> d?.let { out += it }; if (--left == 0) done(out) } }
+    }
+}
+/** The video frames on view right now, as drawing steps (the snapshot of Home can't see video on its own). */
+internal fun captureLiveTrailers(done: (List<(android.graphics.Canvas) -> Unit>) -> Unit) = LiveTrailers.captureAll(done)
+
 
 // ------------------------------------------------------------------------------------------------ hero
 
 @SuppressLint("ViewConstructor")
 private class HeroView(ctx: Context, private val app: AppState, private val scope: CoroutineScope, private val onFirstPicture: () -> Unit) : FrameLayout(ctx) {
     private val box = FrameLayout(ctx)
-    private val backdrops = FrameLayout(ctx)
+    private val backdrops = object : FrameLayout(ctx) { override fun hasOverlappingRendering() = false } // also the trailer's cover
     private val shade = ShadeView(ctx)
     private var trailer: TrailerView? = null
     private val copy = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL } // no LayoutTransition: it animates by reflection (the PropertyValuesHolder freezes)
@@ -1013,7 +1122,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
             if (!heroUp) {
                 // Leaving the hero: freeze it exactly as it looks (trailer paused on its frame, text unchanged), so
                 // nothing on it changes while it slides away. It's tidied up once it's off screen.
-                trailer?.pause()
+                trailer?.freeze()
             } else if (trailer != null) {
                 trailer?.resume() // back up before it was tidied: carry on where it was
             } else {
@@ -1056,7 +1165,8 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         }
         val tv = trailer ?: TrailerView(context, 600) { s -> setTrailerShowing(s) }.also {
             trailer = it
-            box.addView(it, 1, LayoutParams(-1, -1))
+            it.cover = backdrops
+            box.addView(it, 0, LayoutParams(-1, -1)) // under the artwork: the video shows as the artwork fades
         }
         tv.play(key)
     }
@@ -1358,6 +1468,7 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
     private var art: TitleArtView? = null
     private var trailer: TrailerView? = null
     private var leaving: TrailerView? = null
+    private var backdrop: ImageView? = null
     private var details: TitleDetails? = Tmdb.cachedDetails(t.tmdbId, t.type)
     private var flag: TextView? = null
     private var job: Job? = null
@@ -1391,6 +1502,7 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
         // Fading the wide picture in doesn't need an off-screen copy of it each frame (that's costly on this TV).
         val w = object : FrameLayout(context) { override fun hasOverlappingRendering() = false }
         val bd = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        backdrop = bd
         bd.load(Tmdb.img(t.backdrop ?: t.poster, "w1280")) { size(WIDE_SIZE); crossfade(false) }
         w.addView(bd, LayoutParams(-1, -1))
         w.addView(View(context).apply {
@@ -1437,13 +1549,13 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
             // decoder stall the screen for a frame or two) waits until you've stopped moving.
             // The trailer freezes on its current frame and shrinks away with the tile (like DebridStream) instead of
             // fading to the still picture first.
-            trailer?.let { tv -> tv.cancelPending(); tv.pause(); leaving = tv; val parent = wide; TrailerReaper.later { tv.release(); parent?.removeView(tv); if (leaving === tv) leaving = null } }
+            trailer?.let { tv -> tv.cancelPending(); tv.freeze(); leaving = tv; val parent = wide; TrailerReaper.later { tv.release(); parent?.removeView(tv); if (leaving === tv) leaving = null } }
             trailer = null
             return
         }
         val w = wide ?: return
         leaving?.hideNow() // back on this tile before the old trailer was cleared: never show its frozen frame
-        val tv = trailer ?: TrailerView(context, 150, light = true).also { trailer = it; w.addView(it, 1, LayoutParams(-1, -1)) }
+        val tv = trailer ?: TrailerView(context, 150, light = true).also { trailer = it; it.cover = backdrop; w.addView(it, 0, LayoutParams(-1, -1)) }
         val key = details?.trailerKeys?.firstOrNull()
         if (key != null) tv.play(key)
         else scope.launch {
@@ -1550,8 +1662,17 @@ object HomeSnap {
             ?: runCatching { android.graphics.Bitmap.createBitmap(dv.width, dv.height, android.graphics.Bitmap.Config.RGB_565) }.getOrNull() ?: return
         bmp = b
         valid = false
+        var winOk: Boolean? = null
+        var frames: List<(android.graphics.Canvas) -> Unit>? = null
+        fun finish() {
+            val ok = winOk ?: return; val f = frames ?: return
+            if (!ok) return
+            runCatching { val c = android.graphics.Canvas(b); f.forEach { it(c) } }
+            valid = true
+        }
+        captureLiveTrailers { f -> frames = f; finish() }
         runCatching {
-            android.view.PixelCopy.request(win, b, { r -> valid = r == android.view.PixelCopy.SUCCESS }, main)
+            android.view.PixelCopy.request(win, b, { r -> winOk = r == android.view.PixelCopy.SUCCESS; finish() }, main)
         }
     }
     private var valid = false

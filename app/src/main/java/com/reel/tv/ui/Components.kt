@@ -685,6 +685,27 @@ class TrailerHandle internal constructor() {
     internal lateinit var p: ExoPlayer
     fun run(block: ExoPlayer.() -> Unit) { TrailerPlayers.handler.post { block(p) } }
 
+    /**
+     * Shows the picture on a SurfaceView (drawn by the TV's video hardware). The surface is handed over on the
+     * trailer thread; when it goes away we wait (briefly) for the player to let go of it, as Android requires.
+     */
+    fun attach(view: android.view.SurfaceView) {
+        com.reel.tv.Perf.mark("trailer attach")
+        view.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+                val sf = holder.surface
+                this@TrailerHandle.run { setVideoSurface(sf) }
+            }
+            override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, w: Int, h: Int) {}
+            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
+                val sf = holder.surface
+                val done = java.util.concurrent.CountDownLatch(1)
+                TrailerPlayers.handler.post { runCatching { if (::p.isInitialized) p.clearVideoSurface(sf) }; done.countDown() }
+                runCatching { done.await(400, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            }
+        })
+    }
+
     /** Shows the picture on [view]; the surface is handed over and taken back on the trailer thread. */
     fun attach(view: TextureView) {
         com.reel.tv.Perf.mark("trailer attach")
