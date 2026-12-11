@@ -167,12 +167,14 @@ fun SearchScreen(app: AppState) {
 @Composable
 fun WatchlistScreen(app: AppState) {
     val list by Library.watchlist.collectAsState()
-    Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 12.dp, end = 40.dp)) {
-        Text("My Watchlist", color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(16.dp))
-        if (list.isEmpty()) Text("Nothing Here Yet. Add Titles From Their Details Page.", color = TextSecondary)
-        PosterGrid(app, Screen.Watchlist.stateKey, list, defaultFirst = true)
+    if (list.isEmpty()) {
+        Text("Nothing Here Yet. Add Titles From Their Details Page.", color = TextSecondary, modifier = Modifier.padding(start = 40.dp, top = 24.dp))
+        return
     }
+    // Same as Home (like DebridStream): a Watchlist Movies row and a Watchlist Series row.
+    val movies = remember(list) { list.filter { it.type == com.reel.tv.data.MediaType.MOVIE } }
+    val shows = remember(list) { list.filter { it.type != com.reel.tv.data.MediaType.MOVIE } }
+    NativeWatchlist(app, movies, shows)
 }
 
 @Composable

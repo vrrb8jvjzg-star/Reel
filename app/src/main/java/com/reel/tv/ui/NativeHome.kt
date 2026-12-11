@@ -121,10 +121,33 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().focusRequester(fr))
 }
 
+/** Watchlist: a Watchlist Movies row and a Watchlist Series row, laid out and moving exactly like Home. */
+@Composable
+fun NativeWatchlist(app: AppState, movies: List<Title>, shows: List<Title>) {
+    val ctx = LocalContext.current
+    val view = remember { NativeHomeView(ctx, app, watch = true) }
+    val fr = remember { FocusRequester() }
+    DisposableEffect(Unit) {
+        app.contentEntry = fr
+        onDispose {
+            if (app.contentEntry === fr) app.contentEntry = null
+            view.release()
+        }
+    }
+    LaunchedEffect(movies, shows) { view.setData(movies, shows, emptyList(), emptyList()) }
+    LaunchedEffect(Unit) {
+        delay(120)
+        if (!app.browsingNav && !app.navFocused) runCatching { fr.requestFocus() }
+    }
+    AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().focusRequester(fr))
+}
+
 // ------------------------------------------------------------------------------------------------ the page
 
 @SuppressLint("ViewConstructor")
-internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLayout(ctx) {
+internal class NativeHomeView(ctx: Context, private val app: AppState, private val watch: Boolean = false) : FrameLayout(ctx) {
+    /** Watchlist uses the same rows as Home (like DebridStream), without the hero. */
+    private val mem: RowMemory = if (watch) WatchMemory else HomeMemory
     private val scope = MainScope()
     private var movies: List<Title> = emptyList()
     private var shows: List<Title> = emptyList()
@@ -132,7 +155,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     private var rotation: List<Title> = emptyList()
     private var rows: List<String> = emptyList()
 
-    private var slot = HomeMemory.slot
+    private var slot = if (watch) mem.slot.coerceAtLeast(0) else mem.slot
     private var keptSlot = slot
     private var pos = slot.toFloat()
     private var slotAnim: ValueAnimator? = null
@@ -180,8 +203,8 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
         movies = m; shows = s; cw = c
         if (rotation.isEmpty() && rot.isNotEmpty()) rotation = rot
         rows = buildList { if (cw.isNotEmpty()) add("cw"); if (movies.isNotEmpty()) add("tm"); if (shows.isNotEmpty()) add("ts") }
-        if (cwChanged && cw.isNotEmpty()) HomeMemory.targets.keys.toList().forEach { j -> if (j >= 0 && kindAt(j) == "cw") HomeMemory.targets[j] = 0 }
-        if (hero == null) {
+        if (cwChanged && cw.isNotEmpty()) mem.targets.keys.toList().forEach { j -> if (j >= 0 && kindAt(j) == "cw") mem.targets[j] = 0 }
+        if (hero == null && !watch) {
             hero = HeroView(context, app, scope) { app.homeReady = true }.also {
                 page.addView(it, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_HERO_SLOT)))
             }
@@ -215,7 +238,8 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
         else -> 0
     }
 
-    private fun slotY(j: Float): Float = if (j <= 0f) (j + 1f) * N_HERO_SLOT else N_HERO_SLOT + j * N_ROW_SLOT
+    private fun slotY(j: Float): Float =
+        if (watch) j * N_ROW_SLOT else if (j <= 0f) (j + 1f) * N_HERO_SLOT else N_HERO_SLOT + j * N_ROW_SLOT
 
     /** Rows built when you press (before the slide), removed after it has settled — never mid-slide. */
     private fun syncSlots(onlyVisible: Boolean = false) {
@@ -239,11 +263,15 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     private fun addRow(j: Int) {
         run {
             val kind = kindAt(j) ?: return
-            val title = when (kind) { "cw" -> "Continue Watching"; "tm" -> "Trending Movies"; else -> "Trending TV Shows" }
+            val title = when (kind) {
+                "cw" -> "Continue Watching"
+                "tm" -> if (watch) "Watchlist Movies" else "Trending Movies"
+                else -> if (watch) "Watchlist Series" else "Trending TV Shows"
+            }
             val rv = RowView(context, kind, title, scope, app,
                 movies = if (kind == "tm") movies.take(30) else if (kind == "ts") shows.take(30) else emptyList(),
                 cw = if (kind == "cw") cw else emptyList(),
-                target = (HomeMemory.targets[j] ?: 0).coerceIn(0, maxOf(0, countFor(kind) - 1)),
+                target = (mem.targets[j] ?: 0).coerceIn(0, maxOf(0, countFor(kind) - 1)),
             )
             rowViews[j] = rv
             rv.translationY = dp(slotY(j.toFloat()) - slotY(pos))
@@ -260,7 +288,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
 
     private fun moveTo(newSlot: Int) {
         slot = newSlot
-        HomeMemory.slot = slot
+        mem.slot = slot
         syncSlots(onlyVisible = true)
         updateStates()
         slotAnim?.cancel()
@@ -280,7 +308,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
                 keptSlot = slot
                 syncSlots()
                 // Rows that have left the screen go back to their first card.
-                HomeMemory.targets.keys.filter { it < slot - 1 || it > slot + 2 }.forEach { HomeMemory.targets.remove(it) }
+                mem.targets.keys.filter { it < slot - 1 || it > slot + 2 }.forEach { mem.targets.remove(it) }
             }
         }
     }
@@ -295,7 +323,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         pageFocused = gainFocus
-        if (gainFocus) app.rememberFocus(Screen.Home.stateKey, "hero")
+        if (gainFocus && !watch) app.rememberFocus(Screen.Home.stateKey, "hero")
         updateStates()
     }
 
@@ -345,6 +373,11 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
                 if (event.repeatCount > 0) return true
                 when {
                     slot < 0 -> { runCatching { app.navFocus?.requestFocus() } }
+                    watch && (n == 0 || slot % n == 0) -> {
+                        // Watchlist: up from the first row goes to the top bar.
+                        if (slot != 0) { slotAnim?.cancel(); pos = 0f; keptSlot = 0; rowViews.values.forEach { page.removeView(it); it.release() }; rowViews.clear(); moveTo(0) }
+                        runCatching { app.navFocus?.requestFocus() }
+                    }
                     n == 0 || slot % n == 0 -> {
                         // Up from the first row (on any lap of the loop) brings the hero back.
                         if (slot != 0) { slotAnim?.cancel(); pos = 0f; keptSlot = 0; rowViews.values.forEach { page.removeView(it); it.release() }; rowViews.clear() }
@@ -359,7 +392,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
                 if (slot < 0) hero?.rotate(step)
                 else rowViews[slot]?.let { rv ->
                     val t = (rv.target + step).coerceIn(0, maxOf(0, rv.count - 1))
-                    if (t != rv.target) { rv.moveTo(t); HomeMemory.targets[slot] = t }
+                    if (t != rv.target) { rv.moveTo(t); mem.targets[slot] = t }
                 }
             }
         }
@@ -384,7 +417,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState) : FrameLa
                 0 -> app.openDetails(item.title)
                 1 -> {
                     // Stay on the neighbouring card; the row rebuilds without this one.
-                    HomeMemory.targets[row] = i.coerceAtMost(cw.size - 2).coerceAtLeast(0)
+                    mem.targets[row] = i.coerceAtMost(cw.size - 2).coerceAtLeast(0)
                     Library.forget(item.title)
                 }
             }

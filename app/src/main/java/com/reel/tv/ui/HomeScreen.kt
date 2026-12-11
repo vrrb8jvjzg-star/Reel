@@ -575,12 +575,14 @@ private const val HERO_SLOT = 440f // hero + the 10dp gap that matches the one a
 private const val ROW_SLOT = 378f
 
 /** Where Home was (hero or which row), so coming back from a details page lands in the same place. */
-internal object HomeMemory {
-    var slot = -1
+/** Where you were on a page of rows: which row, and which card in each row. */
+internal open class RowMemory(var slot: Int) {
     /** Set after the app's first Home open (only then does focus start on the top bar). */
     var started = false
     val targets = androidx.compose.runtime.mutableStateMapOf<Int, Int>()
 }
+internal object HomeMemory : RowMemory(-1)
+internal object WatchMemory : RowMemory(0)
 
 /** Continue Watching: a still of the show with its title and episode on the picture (no trailer). */
 @Composable
