@@ -682,7 +682,7 @@ private class TitleArtView(ctx: Context, private val maxW: Float, private val ma
  * thread; this view only shows the picture.
  */
 @SuppressLint("ViewConstructor")
-private class TrailerView(ctx: Context, private val startDelayMs: Long, private val onShowing: (Boolean) -> Unit = {}) : ViewGroup(ctx) {
+private class TrailerView(ctx: Context, private val startDelayMs: Long, private val light: Boolean = false, private val onShowing: (Boolean) -> Unit = {}) : ViewGroup(ctx) {
     private val scope = MainScope()
     private val tv = TextureView(ctx).apply { alpha = 0f }
     private var handle: TrailerHandle? = null
@@ -752,7 +752,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
             val h = ensurePlayer()
             h.run {
                 volume = 0f
-                setMediaSource(TrailerMedia.source(st.forHome(), withAudio = true))
+                setMediaSource(TrailerMedia.source(if (light) st.forHome() else st, withAudio = true))
                 freshFrames = true // only frames from here on are this trailer (a reused player may show its last one)
                 prepare()
                 playWhenReady = true
@@ -807,6 +807,8 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     fun pause() { handle?.run { playWhenReady = false; volume = 0f } }
     fun cancelPending() { job?.cancel(); awaitingFirst = false }
     fun fadeOut() { if (tv.alpha > 0f) hide(150) }
+    /** Gone at once (no fade), e.g. when a newer trailer is about to show in the same tile. */
+    fun hideNow() { tv.animate().cancel(); tv.alpha = 0f }
     fun resume() { if (tv.alpha > 0f) handle?.run { playWhenReady = true; volume = if (Prefs.trailerSound) 1f else 0f } }
 
     fun stop() {
@@ -1355,6 +1357,7 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
     private var wide: FrameLayout? = null
     private var art: TitleArtView? = null
     private var trailer: TrailerView? = null
+    private var leaving: TrailerView? = null
     private var details: TitleDetails? = Tmdb.cachedDetails(t.tmdbId, t.type)
     private var flag: TextView? = null
     private var job: Job? = null
@@ -1432,12 +1435,15 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
         if (!armed) {
             // Moving on: just pause and fade the old trailer now. Tearing it down (which makes the TV's video
             // decoder stall the screen for a frame or two) waits until you've stopped moving.
-            trailer?.let { tv -> tv.cancelPending(); tv.pause(); tv.fadeOut(); val parent = wide; TrailerReaper.later { tv.release(); parent?.removeView(tv) } }
+            // The trailer freezes on its current frame and shrinks away with the tile (like DebridStream) instead of
+            // fading to the still picture first.
+            trailer?.let { tv -> tv.cancelPending(); tv.pause(); leaving = tv; val parent = wide; TrailerReaper.later { tv.release(); parent?.removeView(tv); if (leaving === tv) leaving = null } }
             trailer = null
             return
         }
         val w = wide ?: return
-        val tv = trailer ?: TrailerView(context, 150).also { trailer = it; w.addView(it, 1, LayoutParams(-1, -1)) }
+        leaving?.hideNow() // back on this tile before the old trailer was cleared: never show its frozen frame
+        val tv = trailer ?: TrailerView(context, 150, light = true).also { trailer = it; w.addView(it, 1, LayoutParams(-1, -1)) }
         val key = details?.trailerKeys?.firstOrNull()
         if (key != null) tv.play(key)
         else scope.launch {
