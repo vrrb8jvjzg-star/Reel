@@ -181,7 +181,7 @@ private fun PosterGrid(app: AppState, screen: String, list: List<Title>, default
         columns = GridCells.Adaptive(132.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 60.dp, start = 4.dp, end = 4.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 60.dp, start = 12.dp, end = 12.dp) // room for the selected poster's lift and outline,
         modifier = Modifier.fillMaxSize(),
     ) {
         itemsIndexed(list, key = { _, t -> t.key }) { i, t ->
