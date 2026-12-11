@@ -241,6 +241,9 @@ private fun PosterGrid(
         loading = false
     }
     val state = rememberLazyGridState() // saved with the tab, so the wall is still scrolled to where you were
+    // Switching category always starts the wall back at the top (coming back from a title's page doesn't).
+    var shownCat by rememberSaveable { mutableStateOf(cat.name) }
+    LaunchedEffect(cat.name) { if (shownCat != cat.name) { shownCat = cat.name; state.scrollToItem(0) } }
     val showing = items.ifEmpty { if (loading) previous else emptyList() }
     val dim = items.isEmpty() && showing.isNotEmpty()
     Box(modifier) {
