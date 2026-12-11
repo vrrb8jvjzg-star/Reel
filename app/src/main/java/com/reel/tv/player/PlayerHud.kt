@@ -74,6 +74,10 @@ data class PanelItem(
     val toggle: Boolean? = null,
     val tag: String? = null,
     val watched: Boolean = false,
+    val chips: List<String> = emptyList(),
+    val size: String? = null,
+    val bolt: String? = null,
+    val source: String? = null,
     val action: (() -> Unit)? = null,
 )
 
@@ -307,6 +311,8 @@ private fun SidePanel(h: HudState) {
             itemsIndexed(h.items) { i, item ->
                 if (item.header) {
                     Text(item.label, color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp, start = 6.dp))
+                } else if (panel == HudPanel.LINKS) {
+                    LinkRow(item, i == h.panelIndex)
                 } else if (panel == HudPanel.EPISODES) {
                     EpisodeRow(item, i == h.panelIndex)
                 } else {
@@ -349,6 +355,39 @@ private fun EpisodeRow(item: PanelItem, focused: Boolean) {
             }
             plot?.let { Text(it, color = if (focused) Color(0xFF333333) else Color(0xFFE6E8EC), fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
+        }
+    }
+}
+
+/** Links: "NOW · WEB-DL" with ⚡ Premiumize on the right, then chips and size. Full file name only on the selected one. */
+@Composable
+private fun LinkRow(item: PanelItem, focused: Boolean) {
+    val fg = if (focused) Color(0xFF111111) else Color.White
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (focused) Color.White else Color.Transparent)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(item.label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            item.bolt?.let {
+                Text("⚡ $it", color = if (focused) Color(0xFFB7791F) else Color(0xFFF5C542), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            } ?: item.source?.let { Text(it, color = if (focused) Color(0xFF555555) else Color(0xFF9AA0AA), fontSize = 12.sp) }
+        }
+        Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item.chips.forEach {
+                Text(it, color = if (focused) Color(0xFF222222) else Color(0xFFDFE2E8), fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.border(1.dp, if (focused) Color(0xFF9A9A9A) else Color.White.copy(alpha = 0.35f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp))
+            }
+            item.size?.let { Text(it, color = if (focused) Color(0xFF3D7A2A) else Color(0xFFA9D18E), fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+            Spacer(Modifier.weight(1f))
+            if (item.checked) Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Check, null, tint = fg, modifier = Modifier.size(14.dp))
+                Text(" Playing", color = fg, fontSize = 12.sp)
+            }
+        }
+        if (focused) item.sub?.let {
+            Text(it, color = Color(0xFF555555), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

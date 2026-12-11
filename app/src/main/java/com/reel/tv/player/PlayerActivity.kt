@@ -1065,12 +1065,51 @@ class PlayerActivity : ComponentActivity() {
         fun item(iv: IndexedValue<Source>): PanelItem {
             val src = iv.value
             val res = when (src.resolution) { 2160 -> "4K"; 0 -> null; else -> "${src.resolution}p" }
-            val meta = listOf(
-                src.sizeText,
-                src.tags.filter { it in setOf("DV", "HDR10+", "HDR", "REMUX", "HEVC", "AV1", "ATMOS", "TRUEHD", "DTS-HD", "DD+") }.joinToString(" "),
-                if ("VOD" in src.tags) src.addon else if (src.cached == true) "${Prefs.debridProvider.label} ⚡" else src.addon,
-            ).filter { it.isNotBlank() }.joinToString("  ·  ")
-            return PanelItem(src.release.ifBlank { src.name }, sub = meta, tag = res, checked = iv.index == sourceIndex, action = {
+            val name = src.release.ifBlank { src.name }
+            val u = name.uppercase()
+            fun has(vararg k: String) = k.any { Regex("(^|[^A-Z0-9])" + Regex.escape(it) + "([^A-Z0-9]|$)").containsMatchIn(u) }
+            // Where the copy came from, spelled out.
+            val service = listOf(
+                "NOW" to "NOW", "AMZN" to "Amazon", "NF" to "Netflix", "DSNP" to "Disney+", "ATVP" to "Apple TV+",
+                "HMAX" to "Max", "MAX" to "Max", "PCOK" to "Peacock", "HULU" to "Hulu", "PMTP" to "Paramount+",
+                "ITVX" to "ITVX", "IP" to "BBC iPlayer", "SKY" to "Sky", "IT" to "iTunes", "STAN" to "Stan", "CRAV" to "Crave",
+            ).firstOrNull { has(it.first) }?.second
+            val type = when {
+                has("REMUX") -> "Remux"
+                has("WEB-DL", "WEBDL") -> "WEB-DL"
+                has("WEBRIP", "WEB-RIP") -> "WEBRip"
+                has("WEB") -> "WEB"
+                has("BLURAY", "BLU-RAY", "BDRIP", "BRRIP") -> "Blu-ray"
+                has("HDTV") -> "HDTV"
+                else -> null
+            }
+            val heading = listOfNotNull(service, type).joinToString(" · ").ifBlank { name.take(40) }
+            val chips = buildList {
+                res?.let { add(it) }
+                when {
+                    "DV" in src.tags || has("DV", "DOVI", "DOLBY VISION") -> add("Dolby Vision")
+                    "HDR10+" in src.tags || has("HDR10+", "HDR10PLUS") -> add("HDR10+")
+                    "HDR" in src.tags || has("HDR", "HDR10") -> add("HDR")
+                }
+                when {
+                    "HEVC" in src.tags || has("HEVC", "X265", "H265", "H.265") -> add("HEVC")
+                    "AV1" in src.tags || has("AV1") -> add("AV1")
+                    has("X264", "H264", "H.264", "AVC") -> add("H.264")
+                }
+                when {
+                    "ATMOS" in src.tags || has("ATMOS") -> add("Atmos")
+                    "TRUEHD" in src.tags || has("TRUEHD") -> add("TrueHD")
+                    "DTS-HD" in src.tags || has("DTS-HD", "DTS-X", "DTSX") -> add("DTS-HD")
+                    "DD+" in src.tags || has("DDP", "DD+", "EAC3", "DDP5", "DDP2") || u.contains("DDP5") -> add("Dolby Digital+")
+                    has("DD5", "AC3", "DD") -> add("Dolby Digital")
+                    has("AAC") -> add("AAC")
+                }
+            }
+            val vod = "VOD" in src.tags
+            val bolt = if (!vod && src.cached == true) Prefs.debridProvider.label else null
+            val meta = name
+            return PanelItem(heading, sub = meta, checked = iv.index == sourceIndex, chips = chips, size = src.sizeText.ifBlank { null },
+                bolt = bolt, source = if (vod) src.addon else null, action = {
                 if (iv.index != sourceIndex) {
                     flash("Switching Link…")
                     attempts = 0
@@ -1083,7 +1122,7 @@ class PlayerActivity : ComponentActivity() {
         return buildList {
             if (debrid.isNotEmpty()) add(PanelItem(Prefs.debridProvider.label, header = true))
             debrid.forEach { add(item(it)) }
-            if (vod.isNotEmpty()) add(PanelItem("Other sources · IPTV VOD", header = true))
+            if (vod.isNotEmpty()) add(PanelItem("Other Sources · IPTV VOD", header = true))
             vod.forEach { add(item(it)) }
         }
     }
@@ -1092,16 +1131,16 @@ class PlayerActivity : ComponentActivity() {
         fun t(label: String, value: Boolean, sub: String? = null, set: (Boolean) -> Unit) =
             PanelItem(label, sub = sub, toggle = value, action = { set(!value); refreshPanel(); refreshHud() })
         return listOf(
-            t("Show time left", Prefs.showTimeLeft) { Prefs.showTimeLeft = it },
-            t("Hide provider name", Prefs.hideProvider) { Prefs.hideProvider = it },
-            t("Show video bitrate", Prefs.showBitrate) { Prefs.showBitrate = it },
-            t("Rewind after pause", Prefs.rewindAfterPause, "Back 5 seconds when you resume") { Prefs.rewindAfterPause = it },
-            t("Stop auto play next episode", !Prefs.autoplayNext) { Prefs.autoplayNext = !it },
-            t("Skip intros automatically", Prefs.autoSkipIntro) { Prefs.autoSkipIntro = it },
-            t("Force software audio", Prefs.forceSoftwareAudio, "Decode with FFmpeg instead of passthrough") {
+            t("Show Time Left", Prefs.showTimeLeft) { Prefs.showTimeLeft = it },
+            t("Hide Provider Name", Prefs.hideProvider) { Prefs.hideProvider = it },
+            t("Show Video Bitrate", Prefs.showBitrate) { Prefs.showBitrate = it },
+            t("Rewind After Pause", Prefs.rewindAfterPause, "Back 5 Seconds When You Resume") { Prefs.rewindAfterPause = it },
+            t("Stop Auto Play Next Episode", !Prefs.autoplayNext) { Prefs.autoplayNext = !it },
+            t("Skip Intros Automatically", Prefs.autoSkipIntro) { Prefs.autoSkipIntro = it },
+            t("Force Software Audio", Prefs.forceSoftwareAudio, "Decode With FFmpeg Instead Of Passthrough") {
                 Prefs.forceSoftwareAudio = it; rebuildPlayer()
             },
-            t("Downmix surround sound to stereo", Prefs.downmixStereo, "Every track decoded and folded to two channels") {
+            t("Downmix Surround Sound To Stereo", Prefs.downmixStereo, "Every Track Decoded And Folded To Two Channels") {
                 Prefs.downmixStereo = it; rebuildPlayer()
             },
         )
