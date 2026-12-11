@@ -125,6 +125,11 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
     LaunchedEffect(searchCat) { if (searchCat != null) selected = 0 }
     val cat = cats.getOrNull(selected) ?: cats.first()
     val screen = "browse:${kind.name}"
+    // One focus handle per category, so Down from the search bar and Left from the grid both land on the
+    // category you're in (like DebridStream), never on whichever one happens to sit nearest on screen.
+    val catFrs = remember { HashMap<String, FocusRequester>() }
+    fun catFr(name: String) = catFrs.getOrPut(name) { FocusRequester() }
+    val toCategory: () -> Boolean = { runCatching { catFr(cat.name).requestFocus() }.isSuccess }
 
     Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 8.dp)) {
         if (kind == BrowseKind.SEARCH) {
@@ -136,7 +141,9 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
                 placeholder = "Search films and shows",
                 shape = RoundedCornerShape(24.dp),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                modifier = Modifier.fillMaxWidth().focusRequester(fr),
+                modifier = Modifier.fillMaxWidth().focusRequester(fr).onPreviewKeyEvent { e ->
+                    e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.key == androidx.compose.ui.input.key.Key.DirectionDown && toCategory()
+                },
             )
             Spacer(Modifier.height(12.dp))
         }
@@ -152,11 +159,11 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
                 contentPadding = PaddingValues(bottom = 60.dp),
             ) {
                 itemsIndexed(cats, key = { _, c -> c.name }) { i, c ->
-                    CategoryItem(app, screen, c.name, i == selected, isDefault = i == 0 && kind != BrowseKind.SEARCH) { selected = i }
+                    CategoryItem(app, screen, c.name, i == selected, isDefault = i == 0 && kind != BrowseKind.SEARCH, extra = catFr(c.name)) { selected = i }
                 }
             }
             Spacer(Modifier.width(18.dp))
-            PosterGrid(app, "$screen:${cat.name}", cat, Modifier.weight(1f), entry = gridEntry)
+            PosterGrid(app, "$screen:${cat.name}", cat, Modifier.weight(1f), entry = gridEntry, onLeftEdge = toCategory)
         }
     }
 }
@@ -175,7 +182,7 @@ fun SimilarScreen(app: AppState, title: Title) {
 }
 
 @Composable
-private fun CategoryItem(app: AppState, screen: String, name: String, selected: Boolean, isDefault: Boolean, onSelect: () -> Unit) {
+private fun CategoryItem(app: AppState, screen: String, name: String, selected: Boolean, isDefault: Boolean, extra: FocusRequester, onSelect: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val fr = rememberRestoringFocus(app, screen, "cat:$name", isDefault)
     Text(
@@ -189,6 +196,7 @@ private fun CategoryItem(app: AppState, screen: String, name: String, selected: 
             .fillMaxWidth()
             .padding(vertical = 2.dp)
             .focusRequester(fr)
+            .focusRequester(extra)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) { app.rememberFocus(screen, "cat:$name"); onSelect() }
@@ -200,14 +208,24 @@ private fun CategoryItem(app: AppState, screen: String, name: String, selected: 
     )
 }
 
+/** Pages already loaded, so going back to a category is instant. */
+private object GridCache { val map = HashMap<String, List<Title>>() }
+
 @Composable
-private fun PosterGrid(app: AppState, screen: String, cat: Category, modifier: Modifier, defaultFirst: Boolean = false, entry: androidx.compose.ui.focus.FocusRequester? = null) {
-    var items by remember(cat) { mutableStateOf<List<Title>>(emptyList()) }
-    var page by remember(cat) { mutableIntStateOf(1) }
-    var loading by remember(cat) { mutableStateOf(true) }
-    var error by remember(cat) { mutableStateOf<String?>(null) }
-    var endReached by remember(cat) { mutableStateOf(false) }
-    LaunchedEffect(cat, page) {
+private fun PosterGrid(
+    app: AppState, screen: String, cat: Category, modifier: Modifier, defaultFirst: Boolean = false,
+    entry: FocusRequester? = null, onLeftEdge: (() -> Boolean)? = null,
+) {
+    var items by remember(cat.name) { mutableStateOf(GridCache.map[screen] ?: emptyList()) }
+    var page by remember(cat.name) { mutableIntStateOf(if (items.isEmpty()) 1 else (items.size + 19) / 20) }
+    var loading by remember(cat.name) { mutableStateOf(items.isEmpty()) }
+    var error by remember(cat.name) { mutableStateOf<String?>(null) }
+    var endReached by remember(cat.name) { mutableStateOf(false) }
+    // The last posters shown stay up (dimmed) while the next category loads, instead of a blank "Loading…".
+    var previous by remember { mutableStateOf<List<Title>>(emptyList()) }
+    LaunchedEffect(items) { if (items.isNotEmpty()) previous = items }
+    LaunchedEffect(cat.name, page) {
+        if (!loading && page == 1) return@LaunchedEffect
         loading = true
         if (page == 1) delay(250) // let focus settle when scrolling through categories
         runCatching { cat.load(page) }
@@ -215,58 +233,63 @@ private fun PosterGrid(app: AppState, screen: String, cat: Category, modifier: M
                 val merged = (items + new).distinctBy { it.key }
                 if (merged.size == items.size) endReached = true
                 items = merged
+                GridCache.map[screen] = merged
             }
             .onFailure { error = it.message; endReached = true }
         loading = false
     }
     val state = rememberLazyGridState()
+    val showing = items.ifEmpty { if (loading) previous else emptyList() }
+    val dim = items.isEmpty() && showing.isNotEmpty()
     Box(modifier) {
-        if (items.isEmpty()) {
+        if (showing.isEmpty()) {
             Text(
-                when { loading -> "Loading…"; error != null -> "Couldn't load: $error"; else -> "Nothing here" },
+                when { loading -> "Loading…"; error != null -> "Couldn't Load: $error"; else -> "Nothing Here" },
                 color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp),
             )
         }
+        // A full poster wall, like DebridStream: no names under the posters, small even gaps.
         LazyVerticalGrid(
             state = state,
             columns = GridCells.Fixed(5),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(top = 10.dp, bottom = 80.dp, start = 6.dp, end = 6.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().alpha(if (dim) 0.35f else 1f),
         ) {
-            itemsIndexed(items, key = { _, t -> t.key }) { i, t ->
-                if (i >= items.size - 6 && !loading && !endReached) LaunchedEffect(items.size) { page++ }
+            itemsIndexed(showing, key = { _, t -> t.key }) { i, t ->
+                if (!dim && i >= items.size - 6 && !loading && !endReached) LaunchedEffect(items.size) { page++ }
                 val entryIndex = state.firstVisibleItemIndex / 5 * 5
-                GridPoster(app, screen, t, isDefault = defaultFirst && i == 0, focusRequester = if (i == entryIndex) entry else null)
+                GridPoster(
+                    app, screen, t, isDefault = defaultFirst && i == 0,
+                    focusRequester = if (i == entryIndex && !dim) entry else null,
+                    onLeft = if (i % 5 == 0) onLeftEdge else null,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun GridPoster(app: AppState, screen: String, t: Title, isDefault: Boolean, focusRequester: androidx.compose.ui.focus.FocusRequester? = null) {
-    var focused by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }, horizontalAlignment = Alignment.CenterHorizontally) {
-        TvCard(
-            app, screen, focusKey = t.key, width = 124.dp, height = 186.dp,
-            isDefault = isDefault, shape = RoundedCornerShape(12.dp), focusRequester = focusRequester,
-            onClick = { app.openDetails(t) },
-        ) {
-            AsyncImage(
-                model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                    .data(Tmdb.img(t.poster, "w342")).transformations(TrimPosterFrame).build(),
-                contentDescription = t.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        Column(Modifier.height(40.dp).padding(top = 8.dp).alpha(if (focused) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(t.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            Text(
-                listOfNotNull(t.year.ifBlank { null }, if (t.type == MediaType.MOVIE) "Movie" else "Series").joinToString(" · "),
-                color = TextSecondary, fontSize = 11.sp, maxLines = 1,
-            )
-        }
+private fun GridPoster(
+    app: AppState, screen: String, t: Title, isDefault: Boolean,
+    focusRequester: FocusRequester? = null, onLeft: (() -> Boolean)? = null,
+) {
+    TvCard(
+        app, screen, focusKey = t.key, width = 128.dp, height = 192.dp,
+        modifier = Modifier.onPreviewKeyEvent { e ->
+            onLeft != null && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                e.key == androidx.compose.ui.input.key.Key.DirectionLeft && onLeft()
+        },
+        isDefault = isDefault, shape = RoundedCornerShape(10.dp), focusRequester = focusRequester,
+        onClick = { app.openDetails(t) },
+    ) {
+        AsyncImage(
+            model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                .data(Tmdb.img(t.poster, "w342")).transformations(TrimPosterFrame).build(),
+            contentDescription = t.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
