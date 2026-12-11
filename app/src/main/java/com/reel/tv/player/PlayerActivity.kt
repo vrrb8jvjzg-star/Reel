@@ -1123,6 +1123,13 @@ class PlayerActivity : ComponentActivity() {
                 showsSeasons = runCatching { Tmdb.details(r.title.tmdbId, r.title.type).seasons.map { it.number }.filter { it > 0 } }.getOrDefault(listOf(season))
             }
             val eps = runCatching { Tmdb.season(r.title.tmdbId, season) }.getOrDefault(emptyList())
+            // Trakt's watched episodes (for the ticks), if they haven't been fetched for this show yet.
+            if (Prefs.traktLinked && Library.traktWatched.value[r.title.key] == null) {
+                runCatching {
+                    val imdb = Tmdb.details(r.title.tmdbId, r.title.type).imdbId
+                    if (imdb != null) Trakt.showProgress(imdb)?.let { Library.setTraktWatched(r.title, it.watched) }
+                }
+            }
             val items = eps.map { ep ->
                 val current = ep.season == r.season && ep.number == r.episode
                 PanelItem(
@@ -1134,6 +1141,7 @@ class PlayerActivity : ComponentActivity() {
                     ).joinToString(" · ") + (if (ep.overview.isNotBlank()) "\n${ep.overview}" else ""),
                     image = Tmdb.img(ep.still, "w300"),
                     checked = current,
+                    watched = Library.isWatched(r.title, ep.season, ep.number),
                     action = { if (!current) switchEpisode(ep.season, ep.number, ep.name) else hud.value = hud.value.copy(panel = null) },
                 )
             }

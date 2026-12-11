@@ -73,6 +73,7 @@ data class PanelItem(
     val image: String? = null,
     val toggle: Boolean? = null,
     val tag: String? = null,
+    val watched: Boolean = false,
     val action: (() -> Unit)? = null,
 )
 
@@ -324,7 +325,18 @@ private fun EpisodeRow(item: PanelItem, focused: Boolean) {
                 maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
             val meta = item.sub?.substringBefore("\n")
             val plot = item.sub?.substringAfter("\n", "")?.ifBlank { null }
-            meta?.let { Text(it, color = if (focused) Color(0xFF444444) else Color(0xFFD5D8DE), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp), style = PNUM) }
+            meta?.let {
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(it, color = if (focused) Color(0xFF444444) else Color(0xFFD5D8DE), fontSize = 13.sp, style = PNUM)
+                    if (item.watched) {
+                        // Watched: a small solid circle with a tick (black on the white selected row, white otherwise).
+                        Box(
+                            Modifier.padding(start = 7.dp).size(15.dp).clip(RoundedCornerShape(50)).background(if (focused) Color(0xFF111111) else Color.White),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Default.Check, "Watched", tint = if (focused) Color.White else Color(0xFF10162A), modifier = Modifier.size(11.dp)) }
+                    }
+                }
+            }
             plot?.let { Text(it, color = if (focused) Color(0xFF333333) else Color(0xFFE6E8EC), fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
         }
