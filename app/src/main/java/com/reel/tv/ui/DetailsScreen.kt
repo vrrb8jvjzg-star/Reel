@@ -1,5 +1,8 @@
 package com.reel.tv.ui
 
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.draw.clipToBounds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
@@ -223,128 +226,165 @@ fun DetailsScreen(app: AppState, title: Title) {
         return
     }
     BackHandler { showEpisodes = false }
+    EpisodesView(
+        title, details, season, onSeason = { season = it }, episodes = episodes, resumeTarget = resumeTarget,
+        watched = { ep -> Library.isWatched(title, ep.season, ep.number) || traktWatched[title.key]?.contains(ep.season to ep.number) == true },
+        onFocusEp = { ep -> hovered = EpTarget(ep.season, ep.number, ep.name) },
+        onPlay = { ep, choose -> app.play(title, ep.season, ep.number, ep.name, chooseSource = choose) },
+    )
+}
+
+/**
+ * Seasons and episodes (design B): seasons down the left; episodes on the right as compact rows, the selected one
+ * opening up with a bigger still and its plot. The list never goes above where it starts: a long season scrolls
+ * inside that space, keeping the selected episode second from the top. A short season sits in the middle.
+ */
+@Composable
+private fun EpisodesView(
+    title: Title, details: TitleDetails?, season: Int, onSeason: (Int) -> Unit, episodes: List<Episode>,
+    resumeTarget: EpTarget?, watched: (Episode) -> Boolean, onFocusEp: (Episode) -> Unit, onPlay: (Episode, Boolean) -> Unit,
+) {
+    val seasons = details?.seasons.orEmpty()
+    val seasonFr = remember(seasons) { seasons.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
+    val epFr = remember(season, episodes) { episodes.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var selEp by remember(season) { mutableIntStateOf(-1) }
+    // First time in: straight to the resume episode (or the first).
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(episodes) {
+        if (episodes.isEmpty() || entered) return@LaunchedEffect
+        entered = true
+        val target = episodes.indexOfFirst { resumeTarget != null && it.season == resumeTarget.season && it.number == resumeTarget.episode }.coerceAtLeast(0)
+        runCatching { listState.scrollToItem((target - 1).coerceAtLeast(0)) }
+        delay(60)
+        runCatching { epFr[episodes[target].number]?.requestFocus() }
+    }
+    fun enterList() = scope.launch {
+        if (episodes.isEmpty()) return@launch
+        runCatching { listState.scrollToItem(0) }
+        delay(40)
+        runCatching { epFr[episodes.first().number]?.requestFocus() }
+    }
+    val dateFmt = remember { java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK) }
+
     Box(Modifier.fillMaxSize()) {
-        HeroBackground(title, details, trailerDelayMs = 2500)
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 56.dp, top = 40.dp, end = 32.dp, bottom = 60.dp)
-        ) {
-            val logo = details?.logo
-            if (logo != null) {
-                AsyncImage(
-                    model = Tmdb.img(logo, "w500"),
-                    contentDescription = title.name,
-                    modifier = Modifier.heightIn(max = 90.dp).width(360.dp),
-                    alignment = Alignment.CenterStart,
-                )
-            } else {
-                Text(title.name, color = TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-            }
-            Spacer(Modifier.height(10.dp))
-            MetaLine(title, details)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                title.overview, color = TextSecondary, fontSize = 14.sp,
-                maxLines = if (isTv) 3 else 5, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(0.55f),
-            )
-            error?.let { Text(it, color = Accent, fontSize = 13.sp) }
-            Spacer(Modifier.height(18.dp))
-
-            details?.cast?.filter { it.role !in crewRoles }?.take(3)?.takeIf { it.isNotEmpty() }?.let { c ->
-                Text("Cast: " + c.joinToString(", ") { it.name }, color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-            }
-            Spacer(Modifier.height(16.dp))
-
-            // Row 1: Resume / Play + Trailer.  Row 2: icon buttons.
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvButton(playLabel, icon = Icons.Default.PlayArrow, focusRequester = playFocus, onLongClick = { play(true) }) { play(false) }
-                details?.trailerKeys?.firstOrNull()?.let { key ->
-                    TvButton("Trailer", icon = TrailerIcon) { Launcher.playTrailer(app.ctx, key, title.name) }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            var rating by remember { mutableStateOf(false) }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvButton("", icon = if (inList) BookmarkIcon else BookmarkBorderIcon, iconTint = if (inList) Accent else null) {
-                    Library.toggleWatchlist(title)
-                    app.showToast(if (inList) "Removed From Your Watchlist" else "Added To Your Watchlist")
-                }
-                TvButton("", icon = GridIcon) { app.push(Screen.Similar(title)) }
-                TvButton("", icon = ThumbIcon) {
-                    if (!Prefs.traktLinked) app.showToast("Connect Trakt In Settings To Rate") else rating = !rating
-                }
-                if (cw != null) TvButton("", icon = Icons.Default.Close) {
-                    Library.removeContinue(title); app.showToast("Removed From Continue Watching")
-                }
-                if (rating) {
-                    listOf(3 to "Didn't like it", 7 to "Liked it", 10 to "Loved it").forEach { (r, label) ->
-                        TvButton(label) { Trakt.rate(title, r); rating = false; app.showToast("Rated On Trakt: $label") }
-                    }
-                }
-            }
-
-            // What Play will use (looked up in advance, so Play starts instantly).
-            best?.let { b ->
+        HeroBackground(title, details, trailerDelayMs = 60_000)
+        Box(Modifier.fillMaxSize().background(Color(0xCC0B0D14)))
+        Row(Modifier.fillMaxSize().padding(start = 56.dp, top = 34.dp, end = 40.dp)) {
+            // Left: title, info, seasons.
+            Column(Modifier.width(240.dp)) {
+                Text(title.name, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    listOf(b.sizeText, b.tags.filter { it in setOf("HEVC", "AV1") }.joinToString(" "),
-                        when (b.resolution) { 2160 -> "2160p"; 0 -> ""; else -> "${b.resolution}p" } +
-                            listOf("DV", "HDR10+", "HDR").firstOrNull { it in b.tags }?.let { " $it" }.orEmpty(),
-                        b.tags.filter { it in setOf("ATMOS", "TRUEHD", "DTS-HD", "DD+", "DD", "7.1", "5.1") }.joinToString(" "),
-                        if (b.cached == true) "${Prefs.debridProvider.label} ⚡" else b.addon,
-                    ).filter { it.isNotBlank() }.joinToString("  ·  "),
-                    color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp),
+                    listOfNotNull(title.year.takeIf { it.isNotBlank() }, "${seasons.size} Season" + if (seasons.size == 1) "" else "s").joinToString("  ·  "),
+                    color = TextSecondary, fontSize = 12.sp,
                 )
-            }
-            Text(
-                "OK: play the best link  ·  Hold OK: choose a source (debrid first, then IPTV)",
-                color = TextSecondary.copy(alpha = 0.7f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp),
-            )
-
-            if (isTv && details != null) {
-                Spacer(Modifier.height(20.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 40.dp)) {
-                    items(details!!.seasons, key = { it.number }) { s ->
-                        TvButton(s.name.ifBlank { "Season ${s.number}" }, selected = s.number == season) { season = s.number }
+                Spacer(Modifier.height(22.dp))
+                seasons.forEach { s ->
+                    var focused by remember { mutableStateOf(false) }
+                    val on = s.number == season
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 6.dp).height(40.dp)
+                            .focusRequester(seasonFr.getValue(s.number))
+                            .onFocusChanged { focused = it.isFocused; if (it.isFocused && !on) onSeason(s.number) }
+                            .onPreviewKeyEvent { e ->
+                                if (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT && e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) { enterList(); true } else false
+                            }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (focused) Color.White else if (on) Color(0x1FFFFFFF) else Color.Transparent)
+                            .border(1.dp, if (on && !focused) Color(0xAAFFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
+                            .dpadClickable({ enterList() })
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val fg = if (focused) Color(0xFF0D0D10) else if (on) TextPrimary else TextSecondary
+                        Text(s.name.ifBlank { "Season ${s.number}" }, color = fg, fontSize = 14.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text("${s.episodeCount} Episodes", color = if (focused) Color(0xFF555555) else TextSecondary, fontSize = 11.sp)
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp, end = 40.dp, start = 4.dp),
+            }
+            Spacer(Modifier.width(36.dp))
+            // Right: episodes, starting level with the seasons list and never above it.
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxSize().padding(top = 62.dp)) {
+                val rowH = 74.dp; val selH = 128.dp
+                val content = rowH * (episodes.size - 1).coerceAtLeast(0) + selH
+                val centrePad = if (content < maxHeight) (maxHeight - content) / 2 else 0.dp
+                androidx.compose.foundation.lazy.LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
+                    contentPadding = PaddingValues(top = centrePad, bottom = 200.dp),
                 ) {
                     items(episodes, key = { "${it.season}:${it.number}" }) { ep ->
-                        val isNext = resumeTarget?.season == ep.season && resumeTarget.episode == ep.number
-                        val watched = Library.isWatched(title, ep.season, ep.number) ||
-                            traktWatched[title.key]?.contains(ep.season to ep.number) == true
-                        WideCard(
-                            app, screen, focusKey = "ep:${ep.season}:${ep.number}",
-                            // Crisp scene stills from TMDB, falling back to the show's backdrop.
-                            image = Tmdb.img(ep.still, "w780") ?: Tmdb.img(title.backdrop, "w780"),
-                            label = "${ep.number}. ${ep.name}",
-                            sublabel = listOfNotNull(ep.runtime?.let { "${it}m" }, ep.airDate, if (isNext) "Up next" else null).joinToString(" · "),
+                        val idx = episodes.indexOf(ep)
+                        EpisodeRow(
+                            ep, selected = selEp == ep.number, watched = watched(ep),
                             progress = Library.fraction(title, ep.season, ep.number),
-                            watched = watched,
-                            width = 250.dp,
-                            onFocus = { hovered = EpTarget(ep.season, ep.number, ep.name) },
-                            onLongClick = { app.play(title, ep.season, ep.number, ep.name, chooseSource = true) },
-                            onClick = { app.play(title, ep.season, ep.number, ep.name) },
+                            still = Tmdb.img(ep.still, "w300") ?: Tmdb.img(title.backdrop, "w300"),
+                            date = ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(dateFmt) }.getOrDefault(d) },
+                            fr = epFr[ep.number],
+                            onFocus = {
+                                selEp = ep.number; onFocusEp(ep)
+                                // Keep the selected episode second from the top once the list is longer than the space.
+                                if (content >= maxHeight) scope.launch { runCatching { listState.animateScrollToItem((idx - 1).coerceAtLeast(0)) } }
+                            },
+                            onLeft = { runCatching { seasonFr[season]?.requestFocus() } },
+                            onPlay = { choose -> onPlay(ep, choose) },
                         )
                     }
                 }
             }
+        }
+    }
+}
 
-            val cast = details?.cast.orEmpty()
-            if (cast.isNotEmpty()) {
-                Spacer(Modifier.height(26.dp))
-                SectionTitle("Cast & Crew", Modifier.padding(bottom = 12.dp))
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp, end = 40.dp, start = 4.dp),
-                ) {
-                    itemsIndexed(cast, key = { i, p -> "$i:${p.name}" }) { i, p ->
-                        PersonCard(app, screen, p, "cast:$i") { hovered = null }
+@Composable
+private fun EpisodeRow(
+    ep: Episode, selected: Boolean, watched: Boolean, progress: Float, still: String?, date: String?,
+    fr: androidx.compose.ui.focus.FocusRequester?, onFocus: () -> Unit, onLeft: () -> Unit, onPlay: (Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val open = focused
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth().height(if (open) 128.dp else 74.dp)
+            .then(if (fr != null) Modifier.focusRequester(fr) else Modifier)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+            .onPreviewKeyEvent { e ->
+                if (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT && e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) { onLeft(); true } else false
+            }
+            .clip(shape)
+            .background(if (open) Color(0x1AFFFFFF) else Color.Transparent)
+            .border(1.5.dp, if (open) Color(0xCCFFFFFF) else Color.Transparent, shape)
+            .dpadClickable({ onPlay(false) }, { onPlay(true) })
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = if (open) Alignment.Top else Alignment.CenterVertically,
+    ) {
+        // Closed rows' stills are two-thirds the size of the open one's.
+        val w = if (open) 186.dp else 104.dp
+        Box(Modifier.width(w).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color(0x22FFFFFF))) {
+            if (still != null) AsyncImage(still, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (progress > 0.01f && progress < 0.97f) Box(Modifier.align(Alignment.BottomStart).padding(6.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color(0xFFE5484D)))
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f).padding(top = if (open) 2.dp else 0.dp)) {
+            Text("${ep.number}  ${ep.name}", color = TextPrimary, fontSize = if (open) 16.sp else 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(listOfNotNull(ep.runtime?.let { "${it}m" }, date).joinToString("  ·  "), color = TextSecondary, fontSize = 11.5.sp)
+                if (watched) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.size(13.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF58C878)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(9.dp))
                     }
                 }
+            }
+            if (open && ep.overview.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(ep.overview, color = Color(0xFFD7D9E0), fontSize = 12.5.sp, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
     }
