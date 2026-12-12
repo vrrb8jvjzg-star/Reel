@@ -137,7 +137,12 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         if (stack.size == 1 && top == s) return
         val r = Runnable {
             navPending = null
-            if (!(stack.size == 1 && top == s)) { stack.clear(); stack.add(s) }
+            if (!(stack.size == 1 && top == s)) {
+                if (HomeSnap.covers(top)) HomeSnap.take(ctx, top.stateKey)
+                stack.clear(); HomeSnap.drop(); stack.add(s)
+                // Arriving on Home or Watchlist: show how it last looked while it builds (no blank moment).
+                if (HomeSnap.covers(s)) HomeSnap.cover(s.stateKey, nav = true)
+            }
         }
         navPending = r
         navHandler.postDelayed(r, 300)

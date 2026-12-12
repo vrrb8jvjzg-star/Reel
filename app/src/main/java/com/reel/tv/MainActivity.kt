@@ -208,7 +208,7 @@ private fun App() {
     }
 
     Box(Modifier.fillMaxSize().background(Bg).onPreviewKeyEvent { ev ->
-        if (com.reel.tv.ui.HomeSnap.shown != null) com.reel.tv.ui.HomeSnap.reveal()
+        if (com.reel.tv.ui.HomeSnap.shown != null && ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) com.reel.tv.ui.HomeSnap.drop()
         val sel = exitSel ?: return@onPreviewKeyEvent false
         val e = ev.nativeKeyEvent
         val up = e.action == android.view.KeyEvent.ACTION_UP

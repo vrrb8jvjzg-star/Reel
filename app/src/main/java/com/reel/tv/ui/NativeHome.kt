@@ -849,6 +849,8 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     }
 
     private var handing = false
+    private var grabbing = false
+    private var stopPending = false
 
     /**
      * Hero moving to the next title: the trailer stops on its frame (kept as a picture) and [ready] is called so the
@@ -861,10 +863,13 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         showing = false; handing = true; frozen = true
         cover?.animate()?.cancel()
         onShowing(false)
+        grabbing = true
         grab((vw / 2).coerceAtLeast(1), (vh / 2).coerceAtLeast(1)) { b ->
+            grabbing = false
             if (released) return@grab
             if (b != null) { still.setImageBitmap(b); still.visibility = View.VISIBLE }
             sv.setHole(false)
+            if (stopPending) { stopPending = false; handle?.run { stop(); clearMediaItems() } }
             ready()
         }
     }
@@ -905,7 +910,9 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         job?.cancel()
         awaitingFirst = false
         if (showing) hide(150) else if (frozen && !handing) hideNowInternal()
-        handle?.run { stop(); clearMediaItems() }
+        // Mid hand-off the video is still on screen until its frame has been copied: stopping the player now
+        // blanks it (the black flash on the hero). Stop once the copy is up.
+        if (grabbing) stopPending = true else handle?.run { stop(); clearMediaItems() }
         key = null
         measuredBars = false
     }
@@ -915,6 +922,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         stop()
         hideNowInternal()
         released = true
+        if (stopPending) { stopPending = false; grabbing = false; handle?.run { stop(); clearMediaItems() } }
         LiveTrailers.remove(this)
         handle?.let { h -> listener?.let { TrailerPlayers.recycle(h, it) } }
         handle = null
