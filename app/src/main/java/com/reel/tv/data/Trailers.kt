@@ -84,11 +84,14 @@ object Trailers {
             val videos = info.videoOnlyStreams.filter {
                 it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && it.height in 1..1080
             }
-            val video = videos.filter { it.format == MediaFormat.MPEG_4 }.maxByOrNull { it.height }
+            // H.264 first: YouTube's MP4s are often AV1 now, which this TV can't decode ("Trailer Unavailable").
+            fun codec(v: org.schabi.newpipe.extractor.stream.VideoStream) = runCatching { v.codec ?: "" }.getOrDefault("").lowercase()
+            val video = videos.filter { codec(it).startsWith("avc") }.maxByOrNull { it.height }
+                ?: videos.filter { !codec(it).startsWith("av01") }.maxByOrNull { it.height }
                 ?: videos.maxByOrNull { it.height }
             // For Home: H.264 (the TV's easiest decode) at 720p or below and no more than 30fps.
             val light = videos.filter { it.height <= 720 && runCatching { it.fps <= 30 }.getOrDefault(true) }
-                .let { l -> l.filter { it.format == MediaFormat.MPEG_4 && (it.codec ?: "").startsWith("avc") }.ifEmpty { l.filter { it.format == MediaFormat.MPEG_4 } }.ifEmpty { l } }
+                .let { l -> l.filter { codec(it).startsWith("avc") }.ifEmpty { l.filter { !codec(it).startsWith("av01") } }.ifEmpty { l.filter { it.format == MediaFormat.MPEG_4 } }.ifEmpty { l } }
                 .maxByOrNull { it.height }
             val audios = info.audioStreams.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
             // Trailers can carry several dubbed soundtracks: always take English (or the original track) where there is one.

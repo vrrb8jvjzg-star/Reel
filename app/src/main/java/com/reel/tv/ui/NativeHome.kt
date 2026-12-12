@@ -1102,7 +1102,8 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
     fun setRotation(r: List<Title>) {
         if (r.isEmpty() || rotation.isNotEmpty()) return
         rotation = r
-        index = 0
+        // Back from a details page: the same title as before (it resets to the first once the hero leaves view).
+        index = HeroMemory.index.coerceIn(0, r.size - 1)
         showTitle(animate = false)
         // Get the first couple of hero trailers ready before they're needed.
         r.take(2).forEach { t -> scope.launch { runCatching { Tmdb.details(t.tmdbId, t.type).trailerKeys.firstOrNull()?.let { Trailers.resolve(it) } } } }
@@ -1116,6 +1117,8 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
 
     private fun showTitle(animate: Boolean) {
         val t = current() ?: return
+        HeroMemory.index = index
+        if (t.type == MediaType.TV) ShowWarm.warm(t)
         details = Tmdb.cachedDetails(t.tmdbId, t.type)
         val tv = trailer
         if (tv != null && tv.showing) {
@@ -1256,7 +1259,8 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         trailer?.release(); trailer?.let { box.removeView(it) }; trailer = null
         trailerShowing = false
         shade.setPlaying(false)
-        bindCopy()
+        // Out of view: back to the first title for next time.
+        if (index != 0 && rotation.isNotEmpty()) { index = 0; showTitle(animate = false) } else bindCopy()
     }
 
     fun setScreenShown(shown: Boolean) {
@@ -1659,6 +1663,7 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
     }
 
     fun setArmed(armed: Boolean) {
+        if (armed && t.type == MediaType.TV) ShowWarm.warm(t)
         if (!armed) {
             // Moving on: just pause and fade the old trailer now. Tearing it down (which makes the TV's video
             // decoder stall the screen for a frame or two) waits until you've stopped moving.
@@ -1833,3 +1838,7 @@ object HomeSnap {
 
     fun drop() { main.removeCallbacksAndMessages(null); shown = null; shownKey = null; fading = false }
 }
+
+
+/** Which hero title was showing (kept while Home is rebuilt behind a details page). */
+internal object HeroMemory { var index = 0 }

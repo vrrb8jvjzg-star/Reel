@@ -771,6 +771,8 @@ class PlayerActivity : ComponentActivity() {
     // ---------------------------------------------------------------- trailer mode
 
     private var trailerName: String? = null
+    private var trailerStreams: Trailers.Streams? = null
+    private var trailerFellBack = false
 
     private fun startTrailer(key: String, name: String) {
         trailerName = name
@@ -781,6 +783,15 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_ENDED) finish()
             }
             override fun onPlayerError(error: PlaybackException) {
+                // The full-size picture wouldn't play on this TV: fall back to the lighter one, then give up.
+                val st = trailerStreams
+                if (!trailerFellBack && st != null && st.light != null && st.light != st.video) {
+                    trailerFellBack = true
+                    player.setMediaSource(TrailerMedia.source(st.forHome(), withAudio = true))
+                    player.prepare()
+                    player.playWhenReady = true
+                    return
+                }
                 flash("Trailer Unavailable")
                 lifecycleScope.launch { delay(2500); finish() }
             }
@@ -790,6 +801,7 @@ class PlayerActivity : ComponentActivity() {
             if (st == null) {
                 setStatus(null); flash("Trailer Unavailable"); delay(2500); finish(); return@launch
             }
+            trailerStreams = st
             player.setMediaSource(TrailerMedia.source(st, withAudio = true))
             player.prepare()
             player.playWhenReady = true

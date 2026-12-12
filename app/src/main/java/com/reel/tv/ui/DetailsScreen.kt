@@ -1,5 +1,7 @@
 package com.reel.tv.ui
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -67,7 +69,42 @@ import com.reel.tv.data.Tmdb
 import com.reel.tv.data.Trakt
 import kotlinx.coroutines.delay
 
-private data class EpTarget(val season: Int, val episode: Int, val name: String?)
+internal data class EpTarget(val season: Int, val episode: Int, val name: String?)
+
+/**
+ * Where a show is up to (Trakt's next aired episode, and whether the Continue Watching episode is out), worked out
+ * while you're still browsing Home, so the details page opens with the right Resume button straight away.
+ */
+internal object ShowWarm {
+    class State(val at: Long, val next: EpTarget?, val cwAired: Map<Pair<Int, Int>, Boolean>)
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, State>()
+    private val running = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<State?>>()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    fun cached(t: Title): State? = cache[t.key]?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000 }
+
+    fun warm(t: Title) { if (cached(t) == null) scope.launch { runCatching { get(t) } } }
+
+    suspend fun get(t: Title): State? {
+        cached(t)?.let { return it }
+        return running.computeIfAbsent(t.key) {
+            scope.async {
+                val d = Tmdb.cachedDetails(t.tmdbId, t.type) ?: Tmdb.details(t.tmdbId, t.type)
+                var next: EpTarget? = null
+                if (Prefs.traktLinked) d.imdbId?.let { imdb ->
+                    Trakt.showProgress(imdb)?.let { p ->
+                        Library.setTraktWatched(t, p.watched)
+                        next = p.next?.takeIf { Tmdb.aired(t.tmdbId, it.first, it.second) }?.let { EpTarget(it.first, it.second, it.third) }
+                    }
+                }
+                val cw = Library.continueFor(t)
+                val aired = if (cw?.season != null && cw.episode != null)
+                    mapOf((cw.season to cw.episode) to Tmdb.aired(t.tmdbId, cw.season, cw.episode)) else emptyMap()
+                State(System.currentTimeMillis(), next, aired).also { cache[t.key] = it }
+            }.also { job -> job.invokeOnCompletion { running.remove(t.key) } }
+        }.await()
+    }
+}
 
 @Composable
 fun DetailsScreen(app: AppState, title: Title) {
@@ -81,25 +118,23 @@ fun DetailsScreen(app: AppState, title: Title) {
     val inList = watchlist.any { it.key == title.key }
     val isTv = title.type == MediaType.TV
 
+    // Trakt's next episode (from any device) and whether the saved "up next" is out yet. Usually worked out
+    // already while browsing Home ([ShowWarm]); the page's text only appears once it's known, so the Resume button
+    // never changes in front of you.
+    val warmNow = remember(title.key) { if (isTv) ShowWarm.cached(title) else null }
+    var traktNext by remember { mutableStateOf(warmNow?.next) }
+    var airedMap by remember { mutableStateOf(warmNow?.cwAired ?: emptyMap()) }
     LaunchedEffect(title.key) {
-        runCatching { Tmdb.details(title.tmdbId, title.type) }
-            .onSuccess { details = it }
-            .onFailure { error = it.message }
-    }
-
-    // Trakt's watched episodes + its idea of the next episode (from any device).
-    var traktNext by remember { mutableStateOf<EpTarget?>(null) }
-    LaunchedEffect(details?.imdbId) {
-        val imdb = details?.imdbId ?: return@LaunchedEffect
-        if (!isTv || !Prefs.traktLinked) return@LaunchedEffect
-        Trakt.showProgress(imdb)?.let { p ->
-            Library.setTraktWatched(title, p.watched)
-            // Trakt can point at an episode that hasn't come out yet: only offer it once it has aired.
-            traktNext = p.next?.takeIf { Tmdb.aired(title.tmdbId, it.first, it.second) }?.let { EpTarget(it.first, it.second, it.third) }
+        val d = runCatching { Tmdb.details(title.tmdbId, title.type) }.onFailure { error = it.message }.getOrNull() ?: return@LaunchedEffect
+        if (isTv && warmNow == null) {
+            kotlinx.coroutines.withTimeoutOrNull(2_000) { ShowWarm.get(title) }?.let { traktNext = it.next; airedMap = it.cwAired }
         }
+        details = d
     }
     // An "up next" saved earlier may be an episode that isn't out yet: drop it until it airs.
-    var cwUnaired by remember(cw?.season, cw?.episode) { mutableStateOf(false) }
+    var cwUnaired by remember(cw?.season, cw?.episode) {
+        mutableStateOf(cw?.let { c -> isTv && c.upNext && c.season != null && c.episode != null && airedMap[c.season to c.episode] == false } ?: false)
+    }
     LaunchedEffect(cw?.season, cw?.episode) {
         val c = cw ?: return@LaunchedEffect
         if (isTv && c.upNext && c.season != null && c.episode != null) cwUnaired = !Tmdb.aired(title.tmdbId, c.season, c.episode)
