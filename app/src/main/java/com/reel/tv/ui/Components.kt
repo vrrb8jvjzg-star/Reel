@@ -733,18 +733,36 @@ object TrailerPlayers {
     private val thread = android.os.HandlerThread("trailers", android.os.Process.THREAD_PRIORITY_DEFAULT + 2).apply { start() }
     val handler = android.os.Handler(thread.looper)
     private val free = ArrayDeque<ExoPlayer>()
+    private var pendingControl: HoldingLoadControl? = null
+
+    /** While a film plays, no trailer downloads anything. */
+    @Volatile var filmPlaying = false
+
+    private class HoldingLoadControl(private val d: androidx.media3.exoplayer.LoadControl) : androidx.media3.exoplayer.LoadControl by d {
+        @Volatile var paused = false
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+        override fun shouldContinueLoading(playbackPositionUs: Long, bufferedDurationUs: Long, playbackSpeed: Float): Boolean =
+            !paused && !filmPlaying && d.shouldContinueLoading(playbackPositionUs, bufferedDurationUs, playbackSpeed)
+        override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean =
+            !paused && !filmPlaying && d.shouldContinueLoading(parameters)
+    }
 
     private fun build(ctx: android.content.Context): ExoPlayer =
         // Start as soon as half a second is buffered (ExoPlayer's default waits for 2.5s).
         ExoPlayer.Builder(ctx.applicationContext).setLooper(thread.looper).setLoadControl(
             // Small buffer (a few MB): less memory to fill and then throw away each time a trailer stops, which was
             // showing up as stutters just after a trailer ended.
-            androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            HoldingLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(2_500, 8_000, 500, 1_500)
                 .setTargetBufferBytes(6 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
-                .build()
+                .build()).also { lc -> pendingControl = lc }
         ).build().apply {
+            val lc = pendingControl!!
+            // A paused trailer stops downloading (it was taking bandwidth from the film and the next trailer).
+            addListener(object : Player.Listener {
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { lc.paused = !playWhenReady }
+            })
             repeatMode = Player.REPEAT_MODE_OFF
             // Never show subtitles on trailers.
             trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()

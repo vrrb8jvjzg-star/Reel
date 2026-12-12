@@ -176,6 +176,9 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Film first: trailers stop downloading and free their video decoders while we start.
+        com.reel.tv.ui.TrailerPlayers.filmPlaying = true
+        com.reel.tv.ui.TrailerPlayers.idle()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         player = buildPlayer()
@@ -221,7 +224,9 @@ class PlayerActivity : ComponentActivity() {
             setStatus(r.displayTitle)
             lifecycleScope.launch {
                 val found = try {
-                    Launcher.get(r.title, r.season, r.episode)
+                    // Never search forever: after 30s with nothing, say so (it was endless dots on new releases).
+                    kotlinx.coroutines.withTimeoutOrNull(30_000) { Launcher.get(r.title, r.season, r.episode) }
+                        ?: run { setStatus(null); showNoStream(); return@launch }
                 } catch (c: CancellationException) {
                     throw c
                 } catch (e: Exception) {
@@ -370,7 +375,9 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             com.reel.tv.Perf.step("player")
             val url = try {
-                Debrid.resolve(src, r.season, r.episode).also { com.reel.tv.Perf.step("link") }
+                kotlinx.coroutines.withTimeoutOrNull(15_000) { Debrid.resolve(src, r.season, r.episode) }
+                    ?.also { com.reel.tv.Perf.step("link") }
+                    ?: run { sourceFailed("link timed out"); return@launch }
             } catch (c: CancellationException) {
                 throw c
             } catch (e: Exception) {
@@ -385,8 +392,16 @@ class PlayerActivity : ComponentActivity() {
             player.setMediaItem(item, startMs)
             player.prepare()
             player.playWhenReady = true
+            // A link that never starts (still downloading, dead server) moves on to the next one instead of
+            // spinning forever.
+            val token = ++loadToken
+            delay(25_000)
+            if (token == loadToken && sourceIndex == i && !playedOnThisSource && player.playbackState != Player.STATE_READY) {
+                sourceFailed("link didn't start")
+            }
         }
     }
+    private var loadToken = 0
 
     private fun sourceFailed(reason: String) {
         val r = req ?: return
@@ -1389,6 +1404,7 @@ class PlayerActivity : ComponentActivity() {
             // Leaving playback: let go of everything now, and hold Home's trailers back a moment, so the TV never has
             // a 4K film and a trailer decoding at once (that was running it out of memory).
             com.reel.tv.ui.TrailerGate.holdFor(4_000); com.reel.tv.ui.TrailerPlayers.idle()
+            com.reel.tv.ui.TrailerPlayers.filmPlaying = false
             releaseNow()
         }
     }
@@ -1400,6 +1416,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        com.reel.tv.ui.TrailerPlayers.filmPlaying = false
         releaseNow()
         super.onDestroy()
     }

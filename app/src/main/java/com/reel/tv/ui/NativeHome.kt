@@ -792,11 +792,11 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         measuredBars = true
         scope.launch {
             // Many trailers open on black (or a fade up from black): fading the box to that looked like a black
-            // flash. Wait (up to ~6s) until the picture has something in it before showing the trailer.
-            for (i in 0 until 24) {
+            // flash. Wait (up to ~2.5s) until the picture has something in it before showing the trailer.
+            for (i in 0 until 10) {
                 val f = kotlinx.coroutines.suspendCancellableCoroutine<Bitmap?> { c -> grab(24, 14) { b -> if (c.isActive) c.resumeWith(Result.success(b)) } }
                 if (key != k) return@launch
-                if (f == null || brightness(f) > 28) break
+                if (f == null || brightness(f) > 12) break
                 delay(250)
             }
             BarCache.get(k)?.let { (t, b) -> barTop = t; barBottom = b; requestLayout(); show(); return@launch }
