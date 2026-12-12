@@ -1762,27 +1762,36 @@ object HomeSnap {
 
     fun covers(s: Screen) = s == Screen.Home || s == Screen.Watchlist
 
-    fun take(ctx: Context, key: String) {
-        val win = (ctx as? android.app.Activity)?.window ?: return
+    /**
+     * Takes the picture, then calls [then] (which changes screen). The screen must not change before the copy is
+     * made, or the picture can catch the next, half-built screen (the blank cover seen on 1.1.19).
+     */
+    fun take(ctx: Context, key: String, then: () -> Unit) {
+        var called = false
+        val go = { if (!called) { called = true; then() } }
+        main.postDelayed({ go() }, 160) // never hold the switch up for long
+        val win = (ctx as? android.app.Activity)?.window ?: return go()
         val dv = win.decorView
-        if (dv.width <= 0 || dv.height <= 0) return
+        if (dv.width <= 0 || dv.height <= 0) return go()
+        if (shown != null && shownKey == key) return go() // still covering with it: don't draw over it
         val b = bmps[key]?.takeIf { it.width == dv.width && it.height == dv.height }
-            ?: runCatching { android.graphics.Bitmap.createBitmap(dv.width, dv.height, android.graphics.Bitmap.Config.RGB_565) }.getOrNull() ?: return
-        if (shown != null && shownKey == key) return // still covering with it: don't draw over it
+            ?: runCatching { android.graphics.Bitmap.createBitmap(dv.width, dv.height, android.graphics.Bitmap.Config.RGB_565) }.getOrNull() ?: return go()
         bmps[key] = b
         valid -= key
         var winOk: Boolean? = null
         var frames: List<(android.graphics.Canvas) -> Unit>? = null
         fun finish() {
             val ok = winOk ?: return; val f = frames ?: return
-            if (!ok) return
-            runCatching { val c = android.graphics.Canvas(b); f.forEach { it(c) } }
-            valid += key
+            if (ok && !called) {
+                runCatching { val c = android.graphics.Canvas(b); f.forEach { it(c) } }
+                valid += key
+            }
+            go()
         }
         captureLiveTrailers { f -> frames = f; finish() }
         runCatching {
             android.view.PixelCopy.request(win, b, { r -> winOk = r == android.view.PixelCopy.SUCCESS; finish() }, main)
-        }
+        }.onFailure { go() }
     }
 
     fun cover(key: String, nav: Boolean) {
