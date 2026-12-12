@@ -1117,9 +1117,14 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         val t = current() ?: return
         details = Tmdb.cachedDetails(t.tmdbId, t.type)
         val tv = trailer
-        if (animate && tv != null && tv.showing) {
-            // Straight from the trailer's frame to the next picture (never back to the old artwork in between).
-            tv.handOff { if (current()?.key == t.key) setBackdrop(t, animate = true, overTrailer = true) }
+        if (tv != null && tv.showing) {
+            // A clean cut from the trailer to the next title's picture, in the same frame: the new picture goes up
+            // fully, then the video is closed behind it. (No crossfade from the trailer: that read as the old
+            // picture bleeding through, and the video going black while stopping showed as a flash.)
+            setBackdrop(t, animate = false)
+            tv.hideNow()
+            tv.stop()
+            setTrailerShowing(false)
             trailerShowing = false
         } else {
             trailer?.stop()
@@ -1138,6 +1143,17 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         }
         updateTrailer()
         restartRotation()
+        prefetchNeighbours()
+    }
+
+    /** The titles either side are decoded into memory now, so moving to them shows their picture instantly. */
+    private fun prefetchNeighbours() {
+        if (rotation.size < 2) return
+        val loader = coil.Coil.imageLoader(context)
+        for (d in intArrayOf(1, -1)) {
+            val t = rotation[((index + d) % rotation.size + rotation.size) % rotation.size]
+            loader.enqueue(coil.request.ImageRequest.Builder(context).data(Tmdb.img(t.backdrop, "w1280")).size(1280, 720).build())
+        }
     }
 
     private suspend fun washFor(t: Title): Int? {
