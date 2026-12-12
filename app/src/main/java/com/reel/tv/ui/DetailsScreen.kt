@@ -455,7 +455,7 @@ private fun TitlePage(
             Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 MovieAction(
                     playLabel, Icons.Default.PlayArrow, focusRequester = playFocus,
-                    extra = extra, progress = progress, note = note,
+                    extra = extra, progress = progress,
                     onLongClick = { onPlay(true) },
                 ) { onPlay(false) }
                 details?.trailerKeys?.firstOrNull()?.let { key ->
@@ -467,6 +467,7 @@ private fun TitlePage(
                     app.showToast(if (inList) "Removed From Your Watchlist" else "Added To Your Watchlist")
                 }
                 MovieAction("More Like This", GridIcon) { app.push(Screen.Similar(title)) }
+                if (note != null) NoStreamsNote()
             }
         }
         androidx.compose.animation.AnimatedVisibility(
@@ -617,3 +618,27 @@ private fun MovieAction(
     }
 }
 
+
+
+/** Under the buttons when the link search found nothing: amber bar, clock, "NO STREAMS YET", why. */
+@Composable
+private fun NoStreamsNote() {
+    val amber = Color(0xFFE2AA4E)
+    Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(46.dp).clip(RoundedCornerShape(7.dp)).background(Color(0x0EFFFFFF))) {
+        Box(Modifier.fillMaxHeight().width(2.dp).background(amber))
+        Row(Modifier.fillMaxSize().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.Canvas(Modifier.size(15.dp)) {
+                val r = size.minDimension / 2f
+                val w = 1.6.dp.toPx()
+                drawCircle(amber, radius = r - w / 2, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                drawLine(amber, center, androidx.compose.ui.geometry.Offset(center.x, center.y - r * 0.55f), w, androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(amber, center, androidx.compose.ui.geometry.Offset(center.x + r * 0.45f, center.y), w, androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("NO STREAMS YET", color = amber, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp, maxLines = 1)
+                Text("Likely Still In Cinemas", color = Color(0xFFF4DE96), fontSize = 12.5.sp, maxLines = 1)
+            }
+        }
+    }
+}
