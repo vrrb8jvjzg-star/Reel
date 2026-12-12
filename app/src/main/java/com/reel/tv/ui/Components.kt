@@ -547,6 +547,12 @@ private val okKeys = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
  * Click for the remote's OK button, plus an optional long press (hold OK) — used for
  * "quick press = autoplay best link, hold = choose the source".
  */
+/**
+ * After a hold has done its one thing (e.g. opened the links list), the rest of that same hold — however long —
+ * and its release are swallowed, so it can't go on to pick a link on the next screen.
+ */
+object OkHold { @Volatile var held = false }
+
 fun Modifier.dpadClickable(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier = composed {
     var longFired by remember { mutableStateOf(false) }
     this
@@ -556,7 +562,7 @@ fun Modifier.dpadClickable(onClick: () -> Unit, onLongClick: (() -> Unit)? = nul
             when (k.action) {
                 KeyEvent.ACTION_DOWN -> {
                     if (k.repeatCount == 0) longFired = false
-                    else if (!longFired && k.eventTime - k.downTime >= 450) { longFired = true; onLongClick() }
+                    else if (!longFired && k.eventTime - k.downTime >= 450) { longFired = true; OkHold.held = true; onLongClick() }
                     true
                 }
                 KeyEvent.ACTION_UP -> {
