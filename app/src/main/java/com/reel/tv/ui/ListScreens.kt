@@ -82,6 +82,7 @@ fun SourcesScreen(app: AppState, s: Screen.Sources) {
         delay(40)
         runCatching { listFirst.requestFocus() }
     }
+    LaunchedEffect(sel) { runCatching { listState.scrollToItem(0) } } // each tab's list starts at its top
     val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(owner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) toTop() }
