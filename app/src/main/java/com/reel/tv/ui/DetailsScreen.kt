@@ -541,9 +541,10 @@ private fun MovieAction(
     onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val fg = if (focused) Color(0xFF0D0D10) else Color(0xFFF2F2F4)
+    // DebridStream-style: roomier rows, lighter (Medium) text; "25m left" and the bar only on the focused button.
+    val fg = if (focused) Color(0xFF0D0D10) else Color(0xFFE8E8EC)
     Row(
-        Modifier.fillMaxWidth().height(33.dp)
+        Modifier.fillMaxWidth().height(38.dp)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .clip(RoundedCornerShape(7.dp))
@@ -552,14 +553,14 @@ private fun MovieAction(
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(11.dp))
-        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        if (extra != null) {
+        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(13.dp))
+        Text(label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        if (extra != null && focused) {
             Spacer(Modifier.width(6.dp))
             Text(extra, color = if (focused) Color(0xFF555555) else TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
-        if (progress != null) {
+        if (progress != null && focused) {
             Spacer(Modifier.width(14.dp)) // always a clear gap between "25m left" and the bar
             Spacer(Modifier.weight(1f))
             Box(Modifier.width(60.dp).height(2.5.dp).clip(RoundedCornerShape(2.dp)).background(if (focused) Color(0x26000000) else Color(0x40FFFFFF))) {
