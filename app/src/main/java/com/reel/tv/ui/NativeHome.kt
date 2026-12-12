@@ -790,8 +790,16 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         val k = key ?: return
         if (measuredBars) return
         measuredBars = true
-        BarCache.get(k)?.let { (t, b) -> barTop = t; barBottom = b; requestLayout(); show(); return }
         scope.launch {
+            // Many trailers open on black (or a fade up from black): fading the box to that looked like a black
+            // flash. Wait (up to ~6s) until the picture has something in it before showing the trailer.
+            for (i in 0 until 24) {
+                val f = kotlinx.coroutines.suspendCancellableCoroutine<Bitmap?> { c -> grab(24, 14) { b -> if (c.isActive) c.resumeWith(Result.success(b)) } }
+                if (key != k) return@launch
+                if (f == null || brightness(f) > 28) break
+                delay(250)
+            }
+            BarCache.get(k)?.let { (t, b) -> barTop = t; barBottom = b; requestLayout(); show(); return@launch }
             fun pad(b: Float) = if (b > 0.02f) b + 0.012f else b
             var last: Pair<Float, Float>? = null
             var found: Pair<Float, Float>? = null
@@ -814,6 +822,14 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
             requestLayout()
             show()
         }
+    }
+
+    /** Average brightness (0-255) of a small copy of the picture. */
+    private fun brightness(b: Bitmap): Int {
+        var sum = 0L; val n = b.width * b.height
+        val px = IntArray(n); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        for (p in px) sum += ((p shr 16 and 0xFF) * 3 + (p shr 8 and 0xFF) * 6 + (p and 0xFF)) / 10
+        return (sum / n.coerceAtLeast(1)).toInt()
     }
 
     private fun show() {
