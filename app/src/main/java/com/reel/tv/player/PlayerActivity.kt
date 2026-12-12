@@ -644,7 +644,8 @@ class PlayerActivity : ComponentActivity() {
             // Proper credits timing first; then the end of the dialogue (if it's in the last 6 minutes and not right at
             // the end); otherwise the last 30 seconds.
             val fromSubs = subCreditsMs?.takeIf { it in (dur - 6 * 60_000) until (dur - 25_000) }
-            val trigger = credits?.startMs?.takeIf { it < dur } ?: fromSubs ?: (dur - 30_000)
+            @Suppress("UNUSED_VARIABLE") val unused = fromSubs // (the subtitle guess came in too early: not used for the pop-up)
+            val trigger = credits?.startMs?.takeIf { it < dur } ?: (dur - 30_000)
             if (pos >= trigger) {
                 if (!player.isPlaying) {
                     upNextShownAt = 0L
@@ -928,7 +929,7 @@ class PlayerActivity : ComponentActivity() {
             // watching credits waiting for the pop-up.
             nextLabel = nextEp?.takeIf { r.isEpisode && dur > 0 && player.currentPosition >= minOf((dur * 0.9).toLong(),
                 segments.firstOrNull { it.kind == SegmentKind.CREDITS }?.startMs ?: Long.MAX_VALUE, subCreditsMs ?: Long.MAX_VALUE) }
-                ?.let { "Next Episode  S${it.season}:E${it.number}" },
+                ?.let { "Next Episode" },
             buttons = hudButtons(),
         )
     }
