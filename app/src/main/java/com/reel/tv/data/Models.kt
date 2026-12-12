@@ -62,6 +62,8 @@ data class TitleDetails(
     val seasons: List<SeasonInfo>,
     val trailerKeys: List<String>,
     val cast: List<Person> = emptyList(),
+    /** A film out in cinemas but not yet released digitally / on disc / on TV anywhere. */
+    val cinemaOnly: Boolean = false,
 )
 
 /** One playable option returned by an addon. */

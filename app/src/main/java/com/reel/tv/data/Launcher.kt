@@ -31,7 +31,11 @@ object Launcher {
         val streams = async { if (!Prefs.hasLinkSources) emptyList() else Addons.streams(t.type, imdb, s, e) }
         val vod = async { if (vodOn) runCatching { com.reel.tv.data.live.Vod.find(t, s, e) }.getOrDefault(emptyList()) else emptyList() }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }
-        val raw = streams.await()
+        var raw = streams.await()
+        // Still only in cinemas: anything that isn't a proper web or disc release is a recording or a fake.
+        if (t.type == MediaType.MOVIE && d.cinemaOnly) raw = raw.filter { s ->
+            ("WEB" in s.tags || "BLURAY" in s.tags || "REMUX" in s.tags) && "CAM" !in s.tags
+        }
         com.reel.tv.Perf.step("search")
         // The cache check never holds things up for long: unknown links just stay unknown.
         val checked = kotlinx.coroutines.withTimeoutOrNull(900) { Debrid.markCached(raw) } ?: raw

@@ -119,6 +119,7 @@ object Tmdb {
             seasons = seasons,
             trailerKeys = videos,
             cast = people(o, type),
+            cinemaOnly = type == MediaType.MOVIE && cinemaOnly(o),
         )
     }
 
@@ -142,6 +143,20 @@ object Tmdb {
             if (job !in wanted) null else Person(name, job, c.str("profile_path"))
         }
         return (cast + creators + crew).distinctBy { it.name + "|" + it.role }
+    }
+
+    /**
+     * Released in cinemas (anywhere) but with no digital, disc or TV release dated today or earlier (anywhere).
+     * Streaming-service films have a digital release, so they never count.
+     */
+    private fun cinemaOnly(o: JSONObject): Boolean {
+        val today = java.time.LocalDate.now().toString()
+        val all = o.optJSONObject("release_dates")?.optJSONArray("results")?.objects().orEmpty()
+            .flatMap { it.optJSONArray("release_dates")?.objects().orEmpty() }
+        if (all.isEmpty()) return false
+        val theatrical = all.any { it.optInt("type") in 2..3 }
+        val home = all.any { it.optInt("type") in 4..6 && it.optString("release_date").take(10).let { d -> d.isNotEmpty() && d <= today } }
+        return theatrical && !home
     }
 
     private fun certification(o: JSONObject, type: MediaType): String? {

@@ -54,12 +54,20 @@ object Addons {
      * New releases often only have trailers (or fakes) posing as the film: YouTube links, files named trailer/
      * teaser/sample, or "films" far too small to be one. Those are never offered (Play used to start a trailer).
      */
-    private val trailerWords = Regex("""(?i)\b(trailer|teaser|sample|promo|featurette)\b""")
+    // "_" counts as a separator too (HungerGamesSOTR_TLR-1_...).
+    private val trailerWords = Regex("""(?i)(?<![a-z0-9])(trailer|teaser|tlr|sample|promo|featurette)(?![a-z])""")
     private fun looksLikeTrailer(s: Source, type: MediaType): Boolean {
         val u = s.url?.lowercase() ?: ""
         if ("youtube.com" in u || "youtu.be" in u || "googlevideo.com" in u) return true
         if (trailerWords.containsMatchIn("${s.name}\n${s.title}\n${s.filename ?: ""}")) return true
         if (type == MediaType.MOVIE && s.sizeBytes in 1 until 300L * 1024 * 1024) return true
+        // Far too small for its quality and the film's length (a "4K" film of 1.1 GB is a trailer or a fake).
+        val mins = Ranker.runtimeMin
+        if (type == MediaType.MOVIE && mins >= 60 && s.sizeBytes > 0) {
+            val gbPerHour = s.sizeBytes / 1e9 / (mins / 60.0)
+            val floor = when { s.resolution >= 2160 -> 1.5; s.resolution >= 1080 -> 0.5; s.resolution >= 720 -> 0.25; else -> 0.0 }
+            if (gbPerHour < floor) return true
+        }
         return false
     }
 
@@ -163,7 +171,7 @@ object SourceParser {
         if (Regex("""\b(2[ .]0|STEREO|AAC2)\b""").containsMatchIn(t)) tags += "STEREO"
         if ("BLURAY" in t || "BLU-RAY" in t || "BDRIP" in t) tags += "BLURAY"
         if (Regex("""WEB.?DL|WEBRIP|\bWEB\b""").containsMatchIn(t)) tags += "WEB"
-        if (Regex("""\bCAM\b|HDCAM|\bTS\b|TELESYNC|\bSCR\b|SCREENER|HDTS""").containsMatchIn(t)) tags += "CAM"
+        if (Regex("""\bCAM\b|HDCAM|\bTS\b|TELESYNC|\bSCR\b|SCREENER|HDTS|TELECINE|\bHDTC\b|\bTC\b|\bMD\b|LINE.?AUDIO|CAMRIP""").containsMatchIn(t)) tags += "CAM"
         if (Regex("""\bHEVC\b|X265|H\.?265""").containsMatchIn(t)) tags += "HEVC"
         if (Regex("""\bAV1\b""").containsMatchIn(t)) tags += "AV1"
         if (Regex("""(DV|DOVI|DOLBY.?VISION).{0,6}P(ROFILE)?[ .]?5\b""").containsMatchIn(t)) tags += "DV-P5"
