@@ -45,9 +45,22 @@ object Addons {
                 }
             }
         }
-        val got = done()
+        val got = done().filterNot { looksLikeTrailer(it, type) }
         jobs.forEach { if (!it.isCompleted) it.cancel() }
         got.distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
+    }
+
+    /**
+     * New releases often only have trailers (or fakes) posing as the film: YouTube links, files named trailer/
+     * teaser/sample, or "films" far too small to be one. Those are never offered (Play used to start a trailer).
+     */
+    private val trailerWords = Regex("""(?i)\b(trailer|teaser|sample|promo|featurette)\b""")
+    private fun looksLikeTrailer(s: Source, type: MediaType): Boolean {
+        val u = s.url?.lowercase() ?: ""
+        if ("youtube.com" in u || "youtu.be" in u || "googlevideo.com" in u) return true
+        if (trailerWords.containsMatchIn("${s.name}\n${s.title}\n${s.filename ?: ""}")) return true
+        if (type == MediaType.MOVIE && s.sizeBytes in 1 until 300L * 1024 * 1024) return true
+        return false
     }
 
     private fun addonHost(base: String) = runCatching { URI(base).host ?: base }.getOrDefault(base)

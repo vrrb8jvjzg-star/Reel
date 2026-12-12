@@ -177,13 +177,17 @@ fun DetailsScreen(app: AppState, title: Title) {
     }
 
     var best by remember { mutableStateOf<com.reel.tv.data.Source?>(null) }
+    // Films: the link search runs as soon as the page opens; if it finds nothing at all, say so quietly.
+    var noStreams by remember(title.key) { mutableStateOf(false) }
     LaunchedEffect(target?.season, target?.episode, details?.imdbId) {
         if (details?.imdbId == null) return@LaunchedEffect
         if (isTv) delay(600) // only once you've settled on an episode; films start straight away
         best = null
         val s = if (isTv) target?.season else null
         val e = if (isTv) target?.episode else null
-        best = runCatching { Launcher.get(title, s, e) }.getOrNull()?.sources?.firstOrNull()
+        val r = runCatching { Launcher.get(title, s, e) }
+        best = r.getOrNull()?.sources?.firstOrNull()
+        if (!isTv) noStreams = r.exceptionOrNull() is com.reel.tv.data.NoStreamException
     }
 
     val playFocus = remember { FocusRequesterHolder() }.requester
@@ -196,6 +200,7 @@ fun DetailsScreen(app: AppState, title: Title) {
         TitlePage(
             app, title, details, inList, playFocus, playLabel = if (frac != null) "Resume" else "Play",
             extra = minsLeft?.let { "${it}m left" }, progress = frac, onPlay = { play(it) },
+            note = if (noStreams) "No Streams Yet" else null,
         )
         return
     }
@@ -383,7 +388,7 @@ private fun PersonCard(app: AppState, screen: String, p: Person, key: String, on
 private fun TitlePage(
     app: AppState, title: Title, details: TitleDetails?, inList: Boolean,
     playFocus: androidx.compose.ui.focus.FocusRequester, playLabel: String, extra: String?, progress: Float?,
-    onPlay: (Boolean) -> Unit, onMoreEpisodes: (() -> Unit)? = null,
+    onPlay: (Boolean) -> Unit, onMoreEpisodes: (() -> Unit)? = null, note: String? = null,
 ) {
     var showInfo by remember(title.key) { mutableStateOf(false) }
     val descFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -450,7 +455,7 @@ private fun TitlePage(
             Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 MovieAction(
                     playLabel, Icons.Default.PlayArrow, focusRequester = playFocus,
-                    extra = extra, progress = progress,
+                    extra = extra, progress = progress, note = note,
                     onLongClick = { onPlay(true) },
                 ) { onPlay(false) }
                 details?.trailerKeys?.firstOrNull()?.let { key ->
@@ -572,7 +577,7 @@ private fun PersonRow(p: com.reel.tv.data.Person) {
 private fun MovieAction(
     label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
-    extra: String? = null, progress: Float? = null,
+    extra: String? = null, progress: Float? = null, note: String? = null,
     onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -594,6 +599,13 @@ private fun MovieAction(
         if (extra != null && focused) {
             Spacer(Modifier.width(6.dp))
             Text(extra, color = if (focused) Color(0xFF555555) else TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        if (note != null) {
+            // A quiet flag, shown focused or not: a small amber dot and the note.
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFFE0A84A)))
+            Spacer(Modifier.width(6.dp))
+            Text(note, color = if (focused) Color(0xFF6B5A3A) else Color(0xFFCFB07A), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
         if (progress != null && focused) {
             Spacer(Modifier.width(14.dp)) // always a clear gap between "25m left" and the bar
