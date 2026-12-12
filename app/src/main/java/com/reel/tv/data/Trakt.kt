@@ -26,6 +26,10 @@ object Trakt {
 
     data class DeviceCode(val deviceCode: String, val userCode: String, val verificationUrl: String, val intervalSec: Int, val expiresSec: Int)
     data class PlaybackItem(val title: Title, val season: Int?, val episode: Int?, val episodeName: String?, val fraction: Float, val pausedAt: Long)
+    /** A film or episode marked watched on Trakt (from any app or device). */
+    data class Watched(val title: Title, val season: Int?, val episode: Int?, val at: Long)
+    /** Where a show stands after something was watched elsewhere: the next aired episode, or null if up to date. */
+    data class ShowState(val title: Title, val watchedAt: Long, val last: Pair<Int, Int>, val next: Triple<Int, Int, String?>?, val watched: Set<Pair<Int, Int>>)
     data class ShowProgress(val watched: Set<Pair<Int, Int>>, val next: Triple<Int, Int, String?>?)
 
     /** Bumped after a sync so screens refresh. */
@@ -203,6 +207,27 @@ object Trakt {
         return ShowProgress(watched, next)
     }
 
+    /** Recent watch history (films and episodes), newest first. */
+    suspend fun history(): List<Watched> {
+        val r = call("GET", "/sync/history?limit=40")
+        if (r.code !in 200..299) return emptyList()
+        return JSONArray(r.body).objects().mapNotNull { o ->
+            val at = runCatching { Instant.parse(o.optString("watched_at")).toEpochMilli() }.getOrDefault(0L)
+            when (o.optString("type")) {
+                "movie" -> {
+                    val id = o.optJSONObject("movie")?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { it > 0 } ?: return@mapNotNull null
+                    Watched(Title(id, MediaType.MOVIE, o.optJSONObject("movie")?.str("title") ?: "", null, null, "", "", 0.0), null, null, at)
+                }
+                "episode" -> {
+                    val id = o.optJSONObject("show")?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { it > 0 } ?: return@mapNotNull null
+                    val ep = o.optJSONObject("episode") ?: return@mapNotNull null
+                    Watched(Title(id, MediaType.TV, o.optJSONObject("show")?.str("title") ?: "", null, null, "", "", 0.0), ep.optInt("season"), ep.optInt("number"), at)
+                }
+                else -> null
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ writes
 
     private fun ids(t: Title) = JSONObject().put("ids", JSONObject().put("tmdb", t.tmdbId))
@@ -266,11 +291,35 @@ object Trakt {
 
     // ------------------------------------------------------------------ sync into the local library
 
+    /**
+     * Episodes and films finished in other apps: Continue Watching moves the show on to its next aired episode (or
+     * puts it in the waiting list if you're up to date), and a film finished elsewhere leaves the row.
+     */
+    private suspend fun syncWatchedElsewhere() {
+        val hist = history()
+        if (hist.isEmpty()) return
+        val films = hist.filter { it.title.type == MediaType.MOVIE }
+        val shows = hist.filter { it.title.type == MediaType.TV && it.season != null }
+            .groupBy { it.title.tmdbId }.mapValues { (_, l) -> l.maxBy { it.at } }.values
+            .filter { w -> Library.isNewerThanLocal(w.title, w.at) }
+        val states = shows.mapNotNull { w ->
+            runCatching {
+                val t = Tmdb.details(w.title.tmdbId, MediaType.TV)
+                val imdb = t.imdbId ?: return@runCatching null
+                val p = showProgress(imdb) ?: return@runCatching null
+                val next = p.next?.takeIf { (s, e, _) -> Tmdb.aired(w.title.tmdbId, s, e) }
+                ShowState(t.title, w.at, w.season!! to w.episode!!, next, p.watched)
+            }.getOrNull()
+        }
+        Library.mergeWatchedElsewhere(films, states)
+    }
+
     fun syncNow() {
         if (!Prefs.traktLinked) return
         scope.launch {
             runCatching { Library.replaceWatchlist(watchlist()) }
             runCatching { Library.mergeTraktPlayback(playback()) }
+            runCatching { syncWatchedElsewhere() }
             synced.value++
         }
     }

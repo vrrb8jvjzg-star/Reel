@@ -135,6 +135,34 @@ object Library {
         persist()
     }
 
+    /** True if this Trakt watch is newer than anything we know about the title (so it should move things on). */
+    fun isNewerThanLocal(t: Title, at: Long): Boolean {
+        val local = continueWatching.value.firstOrNull { it.title.key == t.key }?.updated
+            ?: waiting.firstOrNull { it.title.key == t.key }?.updated ?: 0L
+        return at > local + 60_000
+    }
+
+    /** See Trakt.syncWatchedElsewhere. */
+    fun mergeWatchedElsewhere(films: List<Trakt.Watched>, shows: List<Trakt.ShowState>) {
+        var list = continueWatching.value
+        films.forEach { f ->
+            list = list.filterNot { it.title.key == f.title.key && it.updated < f.at - 60_000 }
+        }
+        shows.forEach { st ->
+            setTraktWatched(st.title, st.watched)
+            list = list.filterNot { it.title.key == st.title.key }
+            val n = st.next
+            if (n != null) {
+                waiting.removeAll { it.title.key == st.title.key }
+                list = list + ContinueItem(st.title, n.first, n.second, n.third, 0, 0, st.watchedAt, upNext = true)
+            } else {
+                wait(st.title, st.last.first, st.last.second)
+            }
+        }
+        continueWatching.value = list.sortedByDescending { it.updated }.take(40)
+        persist()
+    }
+
     /** Resume points that came from Trakt (fraction of runtime), used when we have no local position. */
     private val traktResume = HashMap<String, Float>()
 
