@@ -440,9 +440,11 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
         menu = m
         val w = dpi(280f)
         addView(m, LayoutParams(w, -2).apply {
-            // Centred on the screen.
-            leftMargin = (width - w) / 2
-            topMargin = (height - dpi(3 * 52f + 2 * 4f + 20f)) / 2
+            // Centred on the screen itself (this view can be taller than the screen and scrolled).
+            val loc = IntArray(2); getLocationOnScreen(loc)
+            val dm = resources.displayMetrics
+            leftMargin = (dm.widthPixels - w) / 2 - loc[0]
+            topMargin = (dm.heightPixels - dpi(3 * 52f + 2 * 4f + 20f)) / 2 - loc[1] - scrollY
         })
         m.alpha = 0f
         m.animate().alpha(1f).setDuration(120).start()
