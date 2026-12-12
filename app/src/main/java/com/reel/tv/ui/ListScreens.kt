@@ -66,7 +66,9 @@ private fun groupOf(s: Source) = when {
 @Composable
 fun SourcesScreen(app: AppState, s: Screen.Sources) {
     val indexed = remember(s.found) { s.found.sources.withIndex().toList() }
-    val groups = remember(indexed) { QGroup.values().map { g -> g to indexed.filter { groupOf(it.value) == g } }.filter { it.second.isNotEmpty() } }
+    val groups = remember(indexed) { QGroup.values().map { g -> g to indexed.filter { groupOf(it.value) == g }
+        // Choosing by hand: cached first, then biggest first (Play itself still picks by your preferences).
+        .sortedWith(compareByDescending<IndexedValue<Source>> { it.value.cached == true }.thenByDescending { it.value.sizeBytes }) }.filter { it.second.isNotEmpty() } }
     var sel by rememberSaveable { mutableStateOf(groups.firstOrNull()?.first?.name ?: QGroup.UHD.name) }
     val tabFr = remember(groups) { groups.associate { it.first to FocusRequester() } }
     val listFirst = remember { FocusRequester() }
