@@ -52,6 +52,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
 
     /** The open page's tab in the top bar (so a screen can start with focus up there). */
     var navFocus: androidx.compose.ui.focus.FocusRequester? = null
+    var settingsNavFocus: androidx.compose.ui.focus.FocusRequester? = null
 
     /** True once, when [screen] is opened with no remembered position: the screen chooses where focus starts. */
     fun takeFreshStart(screen: String): Boolean {
