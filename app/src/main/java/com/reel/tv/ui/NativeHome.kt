@@ -188,7 +188,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
         isFocusableInTouchMode = true
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         clipChildren = true
-        addView(wash, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // (The colour wash is no longer added: fixed background colour like the rest of the page.)
         addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { topMargin = dpi(N_PAGE_TOP) })
         // The splash hands over once the first hero picture is up, or after 2.5s at the latest.
         scope.launch { delay(2_500); app.homeReady = true }
@@ -332,7 +332,6 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
         hero?.setSelected(heroSelected, heroUp = slot == -1)
         // Watchlist: the current row keeps its info showing even while you're up on the top bar.
         for ((j, rv) in rowViews) rv.setActive(pageFocused && j == slot, info = (pageFocused || watch) && j == slot)
-        wash.setShown(slot < 0)
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
@@ -1143,7 +1142,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
             if (current()?.key != t.key) return@launch
             bindCopy()
             updateTrailer()
-            WashView.current?.let { w -> washFor(t)?.let { w.setColor(it) } }
+            // No colour wash behind the hero any more: the page keeps its one fixed background colour.
         }
         updateTrailer()
         restartRotation()
