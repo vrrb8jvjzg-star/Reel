@@ -1,5 +1,7 @@
 package com.reel.tv.player
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
@@ -568,6 +570,13 @@ class PlayerActivity : ComponentActivity() {
                 if (gen == generation) nextEp = n
             }
         }
+        subCreditsMs = null
+        if (r.isEpisode && r.subs.isNotEmpty()) {
+            lifecycleScope.launch {
+                val t = withContext(Dispatchers.IO) { r.subs.take(2).firstNotNullOfOrNull { lastDialogueMs(it.url) } }
+                if (gen == generation) subCreditsMs = t?.plus(4_000)
+            }
+        }
         // What shows when you pause for a moment: the title's logo, rating, genres, age rating and the episode's plot.
         pausedInfo = null
         lifecycleScope.launch {
@@ -589,6 +598,31 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Credits guess from the subtitles: when the last line of dialogue ends (credit lines, subtitle-site adverts and
+     * song-only lines ignored). Used for the Next Episode pop-up when there's no proper credits timing.
+     */
+    private var subCreditsMs: Long? = null
+    private val subAd = Regex("(?i)opensubtitles|subtitles? (by|ripped|synced|corrected)|synced (and|&) corrected|sync(ed)? by|www\\.|https?:|addic7ed|subscene|podnapisi|transcript|caption(s|ing) by|advertise your product")
+    private fun lastDialogueMs(url: String): Long? = runCatching {
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", com.reel.tv.data.Http.UA).build()
+        val text = com.reel.tv.data.Http.client.newCall(req).execute().use { it.body?.string() } ?: return null
+        val time = Regex("""(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})""")
+        var last = -1L
+        val blocks = text.replace("\r", "").split(Regex("\n\\s*\n"))
+        for (b in blocks) {
+            val m = time.find(b) ?: continue
+            val body = b.substring(m.range.last + 1).trim()
+            if (body.isEmpty() || subAd.containsMatchIn(body)) continue
+            val letters = body.replace(Regex("<[^>]+>"), "").filter { it.isLetter() }
+            if (letters.isEmpty() || body.trim().startsWith("♪") && body.trim().endsWith("♪")) continue
+            val g = m.groupValues
+            val end = ((g[5].toLong() * 60 + g[6].toLong()) * 60 + g[7].toLong()) * 1000 + g[8].toLong()
+            if (end > last) last = end
+        }
+        last.takeIf { it > 0 }
+    }.getOrNull()
+
     private fun tick() {
         if (released) return
         val r = req ?: run { if (trailerName != null && hud.value.visible) refreshHud(); return }
@@ -607,7 +641,10 @@ class PlayerActivity : ComponentActivity() {
         var upNext: UpNext? = null
         val n = nextEp
         if (r.isEpisode && Prefs.autoplayNext && n != null && !upNextDismissed) {
-            val trigger = credits?.startMs?.takeIf { it < dur } ?: (dur - 30_000)
+            // Proper credits timing first; then the end of the dialogue (if it's in the last 6 minutes and not right at
+            // the end); otherwise the last 30 seconds.
+            val fromSubs = subCreditsMs?.takeIf { it in (dur - 6 * 60_000) until (dur - 25_000) }
+            val trigger = credits?.startMs?.takeIf { it < dur } ?: fromSubs ?: (dur - 30_000)
             if (pos >= trigger) {
                 if (!player.isPlaying) {
                     upNextShownAt = 0L
@@ -887,7 +924,11 @@ class PlayerActivity : ComponentActivity() {
             buffered = player.bufferedPosition,
             clock = System.currentTimeMillis(),
             showTimeLeft = Prefs.showTimeLeft,
-            nextLabel = null, // no permanent Next Episode button
+            // Next Episode only near the end (last 10%, or once the credits/dialogue end is reached): never stuck
+            // watching credits waiting for the pop-up.
+            nextLabel = nextEp?.takeIf { r.isEpisode && dur > 0 && player.currentPosition >= minOf((dur * 0.9).toLong(),
+                segments.firstOrNull { it.kind == SegmentKind.CREDITS }?.startMs ?: Long.MAX_VALUE, subCreditsMs ?: Long.MAX_VALUE) }
+                ?.let { "Next Episode  S${it.season}:E${it.number}" },
             buttons = hudButtons(),
         )
     }
