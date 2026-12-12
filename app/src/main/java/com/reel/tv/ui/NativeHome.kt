@@ -832,6 +832,35 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         return (sum / n.coerceAtLeast(1)).toInt()
     }
 
+    private var watchJob: Job? = null
+
+    /**
+     * Trailers usually end on black (credits card, fade out). DebridStream never shows that: once the picture goes
+     * dark near the end (or stays dark for a while anywhere), the artwork fades back in as if it had ended.
+     */
+    private fun watchForDarkEnding() {
+        watchJob?.cancel()
+        val k = key
+        watchJob = scope.launch {
+            var dark = 0
+            while (showing && key == k && !released) {
+                delay(500)
+                if (!showing || frozen || key != k) return@launch
+                val f = kotlinx.coroutines.suspendCancellableCoroutine<Bitmap?> { c -> grab(24, 14) { b -> if (c.isActive) c.resumeWith(Result.success(b)) } } ?: continue
+                if (brightness(f) > 24) { dark = 0; continue }
+                dark++
+                val left = kotlinx.coroutines.suspendCancellableCoroutine<Long> { c ->
+                    val h = handle ?: run { c.resumeWith(Result.success(Long.MAX_VALUE)); return@suspendCancellableCoroutine }
+                    h.run { val d = duration; val p = currentPosition; val r = if (d > 0) d - p else Long.MAX_VALUE; main.post { if (c.isActive) c.resumeWith(Result.success(r)) } }
+                }
+                if ((left < 25_000 && dark >= 2) || dark >= 6) {
+                    if (showing && key == k) { pause(); hide(500) }
+                    return@launch
+                }
+            }
+        }
+    }
+
     private fun show() {
         handing = false
         unfreezeView()
@@ -840,6 +869,7 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         cover?.let { c -> c.animate().cancel(); c.animate().alpha(0f).setDuration(700).start() }
         handle?.run { volume = if (Prefs.trailerSound) 1f else 0f }
         onShowing(true)
+        watchForDarkEnding()
     }
 
     private fun hide(ms: Long) {
