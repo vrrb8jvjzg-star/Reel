@@ -441,8 +441,9 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
         menu = m
         val w = dpi(280f)
         addView(m, LayoutParams(w, -2).apply {
-            leftMargin = dpi(24f + N_WIDE) - w / 2
-            topMargin = dpi(N_PAGE_TOP + 25f + N_SHELF_H / 2) - dpi(95f)
+            // Centred on the screen.
+            leftMargin = (width - w) / 2
+            topMargin = (height - dpi(3 * 52f + 2 * 4f + 20f)) / 2
         })
         m.alpha = 0f
         m.animate().alpha(1f).setDuration(120).start()
@@ -1697,8 +1698,8 @@ private class CwMenuView(ctx: Context, labels: List<String>, private val onPick:
         setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(10f))
         background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = dp(16f)
-            setColor(0xF0747DA6.toInt())
-            setStroke(dpi(1.5f), 0x66FFFFFF)
+            setColor(0xF2262B40.toInt()) // dark slate, a little see-through
+            setStroke(dpi(1.5f), 0x40FFFFFF)
         }
         elevation = dp(12f)
         labels.forEach { l ->
