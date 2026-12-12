@@ -80,7 +80,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     fun push(s: Screen) {
         if (pushing) return // a second OK while the picture is being taken
         pushing = true
-        val go = { pushing = false; pendingRestore += s.stateKey; stack.add(s) }
+        val go: () -> Unit = { pushing = false; pendingRestore += s.stateKey; stack.add(s) }
         if (HomeSnap.covers(top)) HomeSnap.take(ctx, top.stateKey, go) else go()
     }
 
@@ -96,7 +96,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         navPending?.let { navHandler.removeCallbacks(it) }; navPending = null
         browsingNav = false
         if (stack.size == 1 && top == s) return
-        val go = {
+        val go: () -> Unit = {
             stack.clear()
             HomeSnap.drop()
             pendingRestore += s.stateKey
@@ -143,7 +143,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         val r = Runnable {
             navPending = null
             if (!(stack.size == 1 && top == s)) {
-                val go = {
+                val go: () -> Unit = {
                     if (navPending == null && !(stack.size == 1 && top == s)) {
                         stack.clear(); HomeSnap.drop(); stack.add(s)
                         // Arriving on Home or Watchlist: show how it last looked while it builds (no blank moment).
