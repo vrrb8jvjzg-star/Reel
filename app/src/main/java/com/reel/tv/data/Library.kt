@@ -136,19 +136,19 @@ object Library {
             }
         }
         // Also drop any saved place already behind what you've watched (e.g. S3:E5 after finishing the season).
-        byKey.values.filter { c -> !c.upNext && c.season != null && c.episode != null && isBehind(c.title, c.season, c.episode, c.updated) }
+        byKey.values.filter { c -> !c.upNext && c.season != null && c.episode != null && isBehind(c.title, c.season, c.episode, c.updated, useWatchedSet = c.durationMs == 0L) }
             .forEach { byKey.remove(it.title.key) }
         continueWatching.value = byKey.values.sortedByDescending { it.updated }.take(40)
         persist()
     }
 
     /** An episode earlier than (or the same as) one already watched later, or the show's finished-up-to point. */
-    private fun isBehind(t: Title, s: Int, e: Int, at: Long): Boolean {
+    private fun isBehind(t: Title, s: Int, e: Int, at: Long, useWatchedSet: Boolean = true): Boolean {
         fun after(a: Pair<Int, Int>) = a.first > s || (a.first == s && a.second > e)
         val w = waiting.firstOrNull { it.title.key == t.key }
         // Finished up to (or past) this episode after it was paused.
         if (w?.season != null && w.episode != null && w.updated >= at && (w.season > s || (w.season == s && w.episode >= e))) return true
-        return traktWatched.value[t.key]?.any { after(it) } == true
+        return useWatchedSet && traktWatched.value[t.key]?.any { after(it) } == true
     }
 
     /** True if this Trakt watch is newer than anything we know about the title (so it should move things on). */
