@@ -447,7 +447,15 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
             topMargin = (dm.heightPixels - dpi(3 * 52f + 2 * 4f + 20f)) / 2 - loc[1] - scrollY
         })
         m.alpha = 0f
-        m.animate().alpha(1f).setDuration(120).start()
+        // Home's content moves as you scroll, so centre it on the actual screen once it's laid out.
+        m.post {
+            if (menu !== m) return@post
+            val loc = IntArray(2); m.getLocationOnScreen(loc)
+            val root = m.rootView
+            m.translationX += (root.width - m.width) / 2f - loc[0]
+            m.translationY += (root.height - m.height) / 2f - loc[1]
+            m.animate().alpha(1f).setDuration(120).start()
+        }
     }
 
     private fun closeMenu() {
