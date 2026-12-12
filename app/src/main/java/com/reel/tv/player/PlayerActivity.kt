@@ -224,8 +224,8 @@ class PlayerActivity : ComponentActivity() {
             setStatus(r.displayTitle)
             lifecycleScope.launch {
                 val found = try {
-                    // Never search forever: after 30s with nothing, say so (it was endless dots on new releases).
-                    kotlinx.coroutines.withTimeoutOrNull(30_000) { Launcher.get(r.title, r.season, r.episode) }
+                    // Never search forever: after 10s with nothing, say so (it was endless dots on new releases).
+                    kotlinx.coroutines.withTimeoutOrNull(10_000) { Launcher.get(r.title, r.season, r.episode) }
                         ?: run { setStatus(null); showNoStream(); return@launch }
                 } catch (c: CancellationException) {
                     throw c
@@ -375,7 +375,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             com.reel.tv.Perf.step("player")
             val url = try {
-                kotlinx.coroutines.withTimeoutOrNull(15_000) { Debrid.resolve(src, r.season, r.episode) }
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { Debrid.resolve(src, r.season, r.episode) }
                     ?.also { com.reel.tv.Perf.step("link") }
                     ?: run { sourceFailed("link timed out"); return@launch }
             } catch (c: CancellationException) {
@@ -395,7 +395,7 @@ class PlayerActivity : ComponentActivity() {
             // A link that never starts (still downloading, dead server) moves on to the next one instead of
             // spinning forever.
             val token = ++loadToken
-            delay(25_000)
+            delay(10_000)
             if (token == loadToken && sourceIndex == i && !playedOnThisSource && player.playbackState != Player.STATE_READY) {
                 sourceFailed("link didn't start")
             }
