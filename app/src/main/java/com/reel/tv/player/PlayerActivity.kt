@@ -693,7 +693,7 @@ class PlayerActivity : ComponentActivity() {
         return dur > 0 && dur != C.TIME_UNSET && player.currentPosition >= watchedPoint(dur)
     }
 
-    private fun scrobble(action: String, percent: Double = progressPercent()) {
+    private fun scrobble(action: String, percent: Double = progressPercent(), finished: Boolean = false) {
         val r = req ?: return
         when (action) {
             "start" -> scrobbling = true
@@ -701,7 +701,8 @@ class PlayerActivity : ComponentActivity() {
         }
         // Trakt treats a stop at 80%+ as watched. Keep it in step with our rule: past the watched point → watched;
         // before it → just a saved place, even if that's over 80%.
-        val pct = if (action == "stop") { if (reachedWatched()) maxOf(percent, 95.0) else minOf(percent, 79.0) } else percent
+        // Moving on to the next episode (or skipping the credits) counts as finished, wherever you were.
+        val pct = if (action == "stop") { if (finished || reachedWatched()) maxOf(percent, 95.0) else minOf(percent, 79.0) } else percent
         Trakt.scrobble(action, r.title, r.season, r.episode, pct)
     }
 
@@ -719,13 +720,13 @@ class PlayerActivity : ComponentActivity() {
     private fun onEnded() {
         val r = req ?: return
         saveProgress(ended = true)
-        scrobble("stop", 100.0)
+        scrobble("stop", 100.0, finished = true)
         if (r.isEpisode && Prefs.autoplayNext && nextEp != null) playNext() else finish()
     }
 
     private fun doSkip(seg: Segment) {
         when (seg.kind) {
-            SegmentKind.CREDITS -> { saveProgress(ended = true); scrobble("stop", maxOf(progressPercent(), 95.0)); finish() }
+            SegmentKind.CREDITS -> { saveProgress(ended = true); scrobble("stop", maxOf(progressPercent(), 95.0), finished = true); finish() }
             else -> player.seekTo(seg.endMs ?: (player.currentPosition + 85_000))
         }
         overlay.value = overlay.value.copy(skip = null)
@@ -749,7 +750,7 @@ class PlayerActivity : ComponentActivity() {
         switching = true
         if (finished) {
             saveProgress(ended = true)
-            scrobble("stop", maxOf(progressPercent(), 95.0))
+            scrobble("stop", maxOf(progressPercent(), 95.0), finished = true)
         } else {
             saveProgress()
             scrobble("stop")

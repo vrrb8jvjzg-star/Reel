@@ -123,6 +123,11 @@ object Library {
         val byKey = continueWatching.value.associateBy { it.title.key }.toMutableMap()
         items.forEach { pb ->
             val local = byKey[pb.title.key]
+            // A paused point on an episode you've since gone past (watched a later one, or finished the season) is
+            // stale: ignore it, and clear it from Trakt so it stops coming back.
+            if (pb.season != null && pb.episode != null && isBehind(pb.title, pb.season, pb.episode, pb.pausedAt)) {
+                Trakt.removePlayback(pb.title); return@forEach
+            }
             if (local == null || pb.pausedAt > local.updated) {
                 byKey[pb.title.key] = ContinueItem(
                     pb.title, pb.season, pb.episode, pb.episodeName,
@@ -133,6 +138,15 @@ object Library {
         }
         continueWatching.value = byKey.values.sortedByDescending { it.updated }.take(40)
         persist()
+    }
+
+    /** An episode earlier than (or the same as) one already watched later, or the show's finished-up-to point. */
+    private fun isBehind(t: Title, s: Int, e: Int, at: Long): Boolean {
+        fun after(a: Pair<Int, Int>) = a.first > s || (a.first == s && a.second > e)
+        val w = waiting.firstOrNull { it.title.key == t.key }
+        // Finished up to (or past) this episode after it was paused.
+        if (w?.season != null && w.episode != null && w.updated >= at && (w.season > s || (w.season == s && w.episode >= e))) return true
+        return traktWatched.value[t.key]?.any { after(it) } == true
     }
 
     /** True if this Trakt watch is newer than anything we know about the title (so it should move things on). */
