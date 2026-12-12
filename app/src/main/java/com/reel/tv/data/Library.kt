@@ -119,7 +119,6 @@ object Library {
 
     /** Adds Trakt's paused items (from any device) to Continue Watching when they're newer than ours. */
     fun mergeTraktPlayback(items: List<Trakt.PlaybackItem>) {
-        if (items.isEmpty()) return
         val byKey = continueWatching.value.associateBy { it.title.key }.toMutableMap()
         items.forEach { pb ->
             val local = byKey[pb.title.key]
@@ -136,6 +135,9 @@ object Library {
                 traktResume[pKey(pb.title, pb.season, pb.episode)] = pb.fraction
             }
         }
+        // Also drop any saved place already behind what you've watched (e.g. S3:E5 after finishing the season).
+        byKey.values.filter { c -> !c.upNext && c.season != null && c.episode != null && isBehind(c.title, c.season, c.episode, c.updated) }
+            .forEach { byKey.remove(it.title.key) }
         continueWatching.value = byKey.values.sortedByDescending { it.updated }.take(40)
         persist()
     }
