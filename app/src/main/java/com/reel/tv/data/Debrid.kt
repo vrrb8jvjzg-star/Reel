@@ -1,5 +1,6 @@
 package com.reel.tv.data
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import org.json.JSONArray
@@ -35,12 +36,9 @@ object Debrid {
         pending.computeIfAbsent(k) {
             warmScope.async {
                 resolveNow(source, season, episode).also { url ->
-                    // Open the connection to the file server now and pull its first bytes, so the player's own
-                    // request reuses a warm connection instead of setting one up from scratch.
-                    runCatching {
-                        val req = okhttp3.Request.Builder().url(url).header("Range", "bytes=0-262143").header("User-Agent", Http.UA).build()
-                        Http.client.newCall(req).execute().use { it.body?.bytes() }
-                    }
+                    // Read the start and end of the file now (in the background, not holding up the address), so
+                    // the player has what it needs to begin without fetching it then. See [FilePrefetch].
+                    warmScope.launch { com.reel.tv.player.FilePrefetch.fetch(url) }
                 }
             }.also { d -> d.invokeOnCompletion { pending.remove(k) } }
         }

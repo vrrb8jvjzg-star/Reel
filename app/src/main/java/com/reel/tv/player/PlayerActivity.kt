@@ -281,7 +281,7 @@ class PlayerActivity : ComponentActivity() {
             .setTargetBufferBytes(64 * 1024 * 1024) // kept modest: this TV has little memory
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
-        val dataSource = OkHttpDataSource.Factory(Http.client).setUserAgent(Http.UA)
+        val dataSource = PrefetchDataSource.Factory(OkHttpDataSource.Factory(Http.client).setUserAgent(Http.UA))
         return ExoPlayer.Builder(this, renderers)
             .setTrackSelector(selector)
             .setLoadControl(load)
