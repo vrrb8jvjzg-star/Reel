@@ -182,7 +182,7 @@ private fun chipsFor(s: Source): List<String> = buildList {
     when {
         "AV1" in t -> add("AV1")
         "HEVC" in t -> add("HEVC")
-        Regex("(?i)x264|h\\.?264|avc").containsMatchIn(s.release) -> add("H.264")
+        Regex("(?i)x264|h[ .]?264|avc").containsMatchIn(s.release) -> add("H.264")
     }
     if ("DV" in t) add("DV")
     if ("HDR10+" in t) add("HDR10+") else if ("HDR" in t) add("HDR10")
