@@ -119,9 +119,7 @@ object Ranker {
     /** Your filters applied (if they'd remove everything, all links are kept so something can still play), best first. */
     fun rank(list: List<Source>): List<Source> {
         // Never anything outside your preferences (and never a cinema recording): if nothing fits, nothing is offered.
-        // Cached only: Premiumize can't stream a link it hasn't already got (it would sit downloading). Links whose
-        // cache state couldn't be checked in time are kept, ranked below.
-        val shown = list.filter { visible(it) && "CAM" !in it.tags && it.cached != false }
+        val shown = list.filter { visible(it) && "CAM" !in it.tags }
         return shown.sortedWith(compareByDescending<Source> { score(it) }.thenByDescending { it.sizeBytes })
     }
 

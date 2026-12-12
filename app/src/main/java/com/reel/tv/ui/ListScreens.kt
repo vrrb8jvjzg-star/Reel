@@ -51,6 +51,7 @@ import com.reel.tv.data.Source
 import com.reel.tv.data.Title
 import com.reel.tv.data.Tmdb
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ---------------- Sources ----------------
 
@@ -72,7 +73,21 @@ fun SourcesScreen(app: AppState, s: Screen.Sources) {
     var sel by rememberSaveable { mutableStateOf(groups.firstOrNull()?.first?.name ?: QGroup.UHD.name) }
     val tabFr = remember(groups) { groups.associate { it.first to FocusRequester() } }
     val listFirst = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(100); runCatching { listFirst.requestFocus() } }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Into the list (from a tab, or on arriving / coming back from the player): always the top link, scrolled to it
+    // first — the top row may be scrolled out of view, and then it couldn't take focus (the page froze).
+    fun toTop() = scope.launch {
+        runCatching { listState.scrollToItem(0) }
+        delay(40)
+        runCatching { listFirst.requestFocus() }
+    }
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) toTop() }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
     val cached = s.found.sources.count { it.cached == true }
 
     Column(Modifier.fillMaxSize().background(Bg).padding(start = 56.dp, top = 30.dp, end = 56.dp)) {
@@ -101,7 +116,7 @@ fun SourcesScreen(app: AppState, s: Screen.Sources) {
                             .onFocusChanged { focused = it.isFocused; if (it.isFocused) sel = g.name }
                             .onPreviewKeyEvent { e ->
                                 if (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT && e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
-                                    runCatching { listFirst.requestFocus() }; true
+                                    toTop(); true
                                 } else false
                             }
                             .clip(RoundedCornerShape(8.dp))
@@ -120,7 +135,7 @@ fun SourcesScreen(app: AppState, s: Screen.Sources) {
             Spacer(Modifier.width(24.dp))
             val list = groups.firstOrNull { it.first.name == sel }?.second.orEmpty()
             val back = tabFr[QGroup.valueOf(sel)]
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
+            LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
                 itemsIndexed(list, key = { _, it -> "${sel}:${it.index}" }) { n, (i, src) ->
                     SourceRow(src, if (n == 0) listFirst else null, back) {
                         Launcher.play(app.ctx, s.title, s.found, i, s.season, s.episode, s.episodeName)
