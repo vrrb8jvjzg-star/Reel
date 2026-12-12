@@ -1,5 +1,6 @@
 package com.reel.tv
 
+import androidx.compose.foundation.border
 import kotlinx.coroutines.delay
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusRequester
@@ -287,6 +288,7 @@ private fun App() {
                     .padding(bottom = 40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Surface2)
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp)) // subtle edge, like the other pop-ups
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             )
         }
