@@ -1,6 +1,8 @@
 package com.reel.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -52,30 +54,75 @@ import kotlinx.coroutines.delay
 
 // ---------------- Sources ----------------
 
+/** Quality groups down the left, the links for the chosen one on the right (design B). */
+private enum class QGroup(val label: String) { UHD("4K"), FHD("1080p"), HD("720p"), OTHER("Other") }
+private fun groupOf(s: Source) = when {
+    s.resolution >= 2160 -> QGroup.UHD
+    s.resolution >= 1080 -> QGroup.FHD
+    s.resolution >= 720 -> QGroup.HD
+    else -> QGroup.OTHER
+}
+
 @Composable
 fun SourcesScreen(app: AppState, s: Screen.Sources) {
-    val header = s.title.name + if (s.season != null) " · S${s.season}:E${s.episode}" else ""
-    Column(Modifier.fillMaxSize().background(Bg).padding(start = 56.dp, top = 32.dp, end = 56.dp)) {
-        Text(header, color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text("${s.found.sources.size} Sources · Best Match First", color = TextSecondary, fontSize = 13.sp)
-        Spacer(Modifier.height(16.dp))
-        val first = remember { FocusRequester() }
-        LaunchedEffect(Unit) { delay(100); runCatching { first.requestFocus() } }
-        // Debrid links first, then the IPTV provider's VOD as "Other sources".
-        val indexed = s.found.sources.withIndex().toList()
-        val debrid = indexed.filter { "VOD" !in it.value.tags }
-        val vod = indexed.filter { "VOD" in it.value.tags }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
-            if (debrid.isNotEmpty()) item("h1") { SourceHeader(Prefs.debridProvider.label.uppercase(), Accent) }
-            items(debrid, key = { "d${it.index}" }) { (i, src) ->
-                SourceRow(src, if (i == 0) first else null) {
-                    Launcher.play(app.ctx, s.title, s.found, i, s.season, s.episode, s.episodeName)
+    val indexed = remember(s.found) { s.found.sources.withIndex().toList() }
+    val groups = remember(indexed) { QGroup.values().map { g -> g to indexed.filter { groupOf(it.value) == g } }.filter { it.second.isNotEmpty() } }
+    var sel by rememberSaveable { mutableStateOf(groups.firstOrNull()?.first?.name ?: QGroup.UHD.name) }
+    val tabFr = remember(groups) { groups.associate { it.first to FocusRequester() } }
+    val listFirst = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { listFirst.requestFocus() } }
+    val cached = s.found.sources.count { it.cached == true }
+
+    Column(Modifier.fillMaxSize().background(Bg).padding(start = 56.dp, top = 30.dp, end = 56.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(s.title.name, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            if (s.season != null) {
+                Spacer(Modifier.width(12.dp))
+                Text("S${s.season}:E${s.episode}" + (s.episodeName?.let { "  ·  $it" } ?: ""), color = TextSecondary, fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 2.dp), maxLines = 1)
+            }
+        }
+        Text(
+            "${s.found.sources.size} Sources" + (if (cached > 0) "  ·  $cached Cached Via ${Prefs.debridProvider.label}" else ""),
+            color = TextSecondary, fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxSize()) {
+            // Quality tabs: landing on one shows its links.
+            Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                groups.forEach { (g, list) ->
+                    var focused by remember { mutableStateOf(false) }
+                    val on = sel == g.name
+                    Row(
+                        Modifier.fillMaxWidth().height(40.dp)
+                            .focusRequester(tabFr.getValue(g))
+                            .onFocusChanged { focused = it.isFocused; if (it.isFocused) sel = g.name }
+                            .onPreviewKeyEvent { e ->
+                                if (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT && e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                    runCatching { listFirst.requestFocus() }; true
+                                } else false
+                            }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (focused) Color.White else if (on) Color(0x1FFFFFFF) else Color.Transparent)
+                            .border(1.dp, if (on && !focused) Color(0xB3FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sel = g.name }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val fg = if (focused) Color(0xFF0D0D10) else if (on) TextPrimary else TextSecondary
+                        Text(g.label, color = fg, fontSize = 15.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text("${list.size}", color = if (focused) Color(0xFF555555) else TextSecondary, fontSize = 12.sp)
+                    }
                 }
             }
-            if (vod.isNotEmpty()) item("h2") { SourceHeader("OTHER SOURCES · IPTV VOD", TextSecondary) }
-            items(vod, key = { "v${it.index}" }) { (i, src) ->
-                SourceRow(src, if (i == 0) first else null) {
-                    Launcher.play(app.ctx, s.title, s.found, i, s.season, s.episode, s.episodeName)
+            Spacer(Modifier.width(24.dp))
+            val list = groups.firstOrNull { it.first.name == sel }?.second.orEmpty()
+            val back = tabFr[QGroup.valueOf(sel)]
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
+                itemsIndexed(list, key = { _, it -> "${sel}:${it.index}" }) { n, (i, src) ->
+                    SourceRow(src, if (n == 0) listFirst else null, back) {
+                        Launcher.play(app.ctx, s.title, s.found, i, s.season, s.episode, s.episodeName)
+                    }
                 }
             }
         }
@@ -83,52 +130,80 @@ fun SourcesScreen(app: AppState, s: Screen.Sources) {
 }
 
 @Composable
-private fun SourceHeader(text: String, color: Color) {
-    Text(text, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-}
-
-@Composable
-private fun SourceRow(src: Source, fr: FocusRequester?, onClick: () -> Unit) {
+private fun SourceRow(src: Source, fr: FocusRequester?, back: FocusRequester?, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Row(
+    val fg = if (focused) Color(0xFF0D0D10) else TextPrimary
+    val sub = if (focused) Color(0xFF5A5C64) else TextSecondary
+    Column(
         Modifier
             .fillMaxWidth()
             .then(if (fr != null) Modifier.focusRequester(fr) else Modifier)
             .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { e ->
+                // Left from any link goes back to its quality tab.
+                if (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT && e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && back != null) {
+                    runCatching { back.requestFocus() }; true
+                } else false
+            }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color.White else Surface2)
+            .background(if (focused) Color(0xF2FFFFFF) else Color(0x0EFFFFFF))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.width(150.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val res = when (src.resolution) { 2160 -> "4K"; 0 -> "?"; else -> "${src.resolution}p" }
-                Badge(res, Accent)
-                if ("VOD" in src.tags) Badge("VOD", Color.White.copy(alpha = 0.18f))
-                when (src.cached) {
-                    true -> Badge("⚡ Cached", Green)
-                    false -> Badge("Not cached", Color.DarkGray)
-                    null -> {}
-                }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                chipsFor(src).forEach { SourceChip(it, focused) }
             }
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                src.tags.filter { it in setOf("DV", "HDR10+", "HDR", "REMUX") }.forEach {
-                    Badge(it, if (it == "DV") Purple else if (it == "REMUX") Gold else Color.White.copy(alpha = 0.25f))
-                }
+            when (src.cached) {
+                true -> Text("⚡", color = if (focused) Color(0xFF1E9650) else Green, fontSize = 15.sp)
+                false -> Text("Not Cached", color = sub, fontSize = 11.sp)
+                null -> {}
+            }
+            if (src.sizeText.isNotBlank()) {
+                Spacer(Modifier.width(12.dp))
+                Text(src.sizeText, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        Column(Modifier.weight(1f)) {
-            val fg = if (focused) Color.Black else TextPrimary
-            Text(src.release.ifBlank { src.name }, color = fg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-            val extra = src.tags.filter { it in setOf("ATMOS", "TRUEHD", "DTS-HD", "HEVC", "AV1", "WEB", "BLURAY") }.joinToString(" · ")
-            Text(
-                listOf(src.sizeText, extra, src.addon).filter { it.isNotBlank() }.joinToString("   ·   "),
-                color = if (focused) Color.DarkGray else TextSecondary, fontSize = 12.sp, maxLines = 1,
-            )
-        }
+        Spacer(Modifier.height(5.dp))
+        Text(src.release.ifBlank { src.name }, color = sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Source type · codec · Dolby Vision/HDR · audio, from what the link's name says. */
+private fun chipsFor(s: Source): List<String> = buildList {
+    val t = s.tags
+    when {
+        "VOD" in t -> add("VOD")
+        "REMUX" in t -> add("REMUX")
+        "BLURAY" in t -> add("BluRay")
+        "WEB" in t -> add(if (Regex("(?i)webrip").containsMatchIn(s.release)) "WEBRip" else "WEB-DL")
+        "CAM" in t -> add("CAM")
+    }
+    when {
+        "AV1" in t -> add("AV1")
+        "HEVC" in t -> add("HEVC")
+        Regex("(?i)x264|h\\.?264|avc").containsMatchIn(s.release) -> add("H.264")
+    }
+    if ("DV" in t) add("DV")
+    if ("HDR10+" in t) add("HDR10+") else if ("HDR" in t) add("HDR10")
+    val ch = when { "7.1" in t -> " 7.1"; "5.1" in t -> " 5.1"; else -> "" }
+    when {
+        "ATMOS" in t -> add("Atmos")
+        "TRUEHD" in t -> add("TrueHD$ch")
+        "DTS-HD" in t -> add("DTS-HD$ch")
+        "DD+" in t -> add("DDP$ch")
+        "DD" in t -> add("DD$ch")
+        "DTS" in t -> add("DTS$ch")
+    }
+}
+
+@Composable
+private fun SourceChip(text: String, focused: Boolean) {
+    Text(
+        text, color = if (focused) Color(0xFF0D0D10) else TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(if (focused) Color(0x14000000) else Color(0x1FFFFFFF))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    )
 }
 
 // ---------------- Search ----------------
