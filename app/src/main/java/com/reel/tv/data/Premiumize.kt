@@ -1,5 +1,7 @@
 package com.reel.tv.data
 
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -30,15 +32,18 @@ object Premiumize {
     }
 
     /** Which of these hashes are already cached on Premiumize (so they play instantly). */
-    suspend fun cachedHashes(hashes: List<String>): Set<String> {
-        val out = HashSet<String>()
-        for (chunk in hashes.chunked(100)) {
-            val q = chunk.joinToString("&") { "items[]=$it" }
-            val o = check(Http.getJson("$API/cache/check?apikey=${java.net.URLEncoder.encode(Prefs.premiumizeKey, "UTF-8")}&$q", auth()))
-            val r = o.optJSONArray("response") ?: continue
-            chunk.forEachIndexed { i, h -> if (r.optBoolean(i)) out += h.lowercase() }
-        }
-        return out
+    suspend fun cachedHashes(hashes: List<String>): Set<String> = kotlinx.coroutines.coroutineScope {
+        // All chunks at once (one after another was too slow for the time the link search allows).
+        hashes.chunked(100).map { chunk ->
+            async {
+                runCatching {
+                    val q = chunk.joinToString("&") { "items[]=$it" }
+                    val o = check(Http.getJson("$API/cache/check?apikey=${java.net.URLEncoder.encode(Prefs.premiumizeKey, "UTF-8")}&$q", auth()))
+                    val r = o.optJSONArray("response") ?: return@runCatching emptyList<String>()
+                    chunk.filterIndexed { i, _ -> r.optBoolean(i) }.map { it.lowercase() }
+                }.getOrDefault(emptyList())
+            }
+        }.awaitAll().flatten().toSet()
     }
 
     suspend fun resolveHash(hash: String, filename: String?, season: Int?, episode: Int?): String {

@@ -571,6 +571,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         subCreditsMs = null
+        nextPrefetched = false
         if (r.isEpisode && r.subs.isNotEmpty()) {
             lifecycleScope.launch {
                 val t = withContext(Dispatchers.IO) { r.subs.take(2).firstNotNullOfOrNull { lastDialogueMs(it.url) } }
@@ -603,6 +604,8 @@ class PlayerActivity : ComponentActivity() {
      * song-only lines ignored). Used for the Next Episode pop-up when there's no proper credits timing.
      */
     private var subCreditsMs: Long? = null
+    /** Links for the next episode are looked up in the last 8 minutes, so Next Episode starts in a second or two. */
+    private var nextPrefetched = false
     private val subAd = Regex("(?i)opensubtitles|subtitles? (by|ripped|synced|corrected)|synced (and|&) corrected|sync(ed)? by|www\\.|https?:|addic7ed|subscene|podnapisi|transcript|caption(s|ing) by|advertise your product")
     private fun lastDialogueMs(url: String): Long? = runCatching {
         val req = okhttp3.Request.Builder().url(url).header("User-Agent", com.reel.tv.data.Http.UA).build()
@@ -643,6 +646,12 @@ class PlayerActivity : ComponentActivity() {
         if (r.isEpisode && Prefs.autoplayNext && n != null && !upNextDismissed) {
             // Proper credits timing first; then the end of the dialogue (if it's in the last 6 minutes and not right at
             // the end); otherwise the last 30 seconds.
+            nextEp?.let { n ->
+                if (!nextPrefetched && r.isEpisode && dur - player.currentPosition < 8 * 60_000) {
+                    nextPrefetched = true
+                    com.reel.tv.data.Launcher.prefetch(r.title, n.season, n.number)
+                }
+            }
             val fromSubs = subCreditsMs?.takeIf { it in (dur - 6 * 60_000) until (dur - 25_000) }
             @Suppress("UNUSED_VARIABLE") val unused = fromSubs // (the subtitle guess came in too early: not used for the pop-up)
             val trigger = credits?.startMs?.takeIf { it < dur } ?: (dur - 30_000)

@@ -38,7 +38,7 @@ object Launcher {
         }
         com.reel.tv.Perf.step("search")
         // The cache check never holds things up for long: unknown links just stay unknown.
-        val checked = kotlinx.coroutines.withTimeoutOrNull(900) { Debrid.markCached(raw) } ?: raw
+        val checked = kotlinx.coroutines.withTimeoutOrNull(1_500) { Debrid.markCached(raw) } ?: raw
         val ranked = Ranker.rank(checked) + vod.await()
         if (ranked.isEmpty()) throw NoStreamException()
         // Turn the top link into a playable address straight away, while the rest finishes.

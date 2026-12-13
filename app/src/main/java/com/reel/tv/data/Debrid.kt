@@ -72,8 +72,14 @@ object Debrid {
      * Fills in "cached" for bare hashes whose addon didn't say (e.g. DebridStream scraper lists, which aren't set up for a debrid service).
      * Premiumize and TorBox can check in bulk; Real-Debrid no longer offers this, so those stay unknown.
      */
+    private val hashInUrl = Regex("(?i)(?<![a-f0-9])[a-f0-9]{40}(?![a-f0-9])")
+
     suspend fun markCached(list: List<Source>): List<Source> {
-        val unknown = list.filter { it.url == null && it.infoHash != null && it.cached == null }.mapNotNull { it.infoHash?.lowercase() }.distinct()
+        // Also re-checks links an addon called "not cached": Torrentio's own [PM download] label is often out of date,
+        // so Premiumize itself is asked (its answer wins). The hash is in the link if the addon didn't give it.
+        fun hashOf(s: Source) = (s.infoHash ?: s.url?.let { u -> hashInUrl.find(u)?.value })?.lowercase()
+        val unknown = list.filter { it.cached != true && (it.url == null && it.infoHash != null || it.cached == false) }
+            .mapNotNull { hashOf(it) }.distinct().take(300)
         if (unknown.isEmpty() || Prefs.debridKey.isBlank()) return list
         val hits = runCatching {
             when (provider) {
@@ -83,8 +89,13 @@ object Debrid {
             }
         }.getOrNull() ?: return list
         return list.map { src ->
-            val h = src.infoHash?.lowercase()
-            if (src.url == null && h != null && src.cached == null) src.copy(cached = h in hits) else src
+            val h = hashOf(src)
+            when {
+                h == null -> src
+                src.cached == false && h in hits -> src.copy(cached = true)
+                src.url == null && src.infoHash != null && src.cached == null -> src.copy(cached = h in hits)
+                else -> src
+            }
         }
     }
 
