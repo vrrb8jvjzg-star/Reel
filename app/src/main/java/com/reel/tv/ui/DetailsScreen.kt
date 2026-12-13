@@ -209,6 +209,12 @@ fun DetailsScreen(app: AppState, title: Title) {
     }
     // Shows: the same page first; "More Episodes" opens the season/episode view.
     var showEpisodes by rememberSaveable(title.key) { mutableStateOf(false) }
+    // Back from the episodes list: Resume / Play is selected again.
+    var wasEpisodes by remember { mutableStateOf(false) }
+    LaunchedEffect(showEpisodes) {
+        if (showEpisodes) wasEpisodes = true
+        else if (wasEpisodes) { wasEpisodes = false; delay(60); runCatching { playFocus.requestFocus() } }
+    }
     if (!showEpisodes) {
         val r = resumeTarget
         // "Resume" only when there's a real, released episode to go to; otherwise start from the beginning.
@@ -252,9 +258,16 @@ private fun EpisodesView(
     val seasons = details?.seasons.orEmpty()
     val seasonFr = remember(seasons) { seasons.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
     val epFr = remember(season, episodes) { episodes.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val startIdx = remember(episodes) {
+        episodes.indexOfFirst { resumeTarget != null && it.season == resumeTarget.season && it.number == resumeTarget.episode }.coerceAtLeast(0)
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (startIdx - 1).coerceAtLeast(0))
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var selEp by remember(season) { mutableIntStateOf(-1) }
+    // Until focus actually lands, the episode it's going to is already drawn open (it was drawn closed for a frame
+    // and then opened: the flash).
+    var anyFocused by remember { mutableStateOf(false) }
+    val preOpen = if (anyFocused) -1 else episodes.getOrNull(startIdx)?.number ?: -1
     // First time in: straight to the resume episode (or the first).
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(episodes) {
@@ -324,12 +337,13 @@ private fun EpisodesView(
                     items(episodes, key = { "${it.season}:${it.number}" }) { ep ->
                         val idx = episodes.indexOf(ep)
                         EpisodeRow(
-                            ep, selected = selEp == ep.number, watched = bump.let { watched(ep) },
+                            ep, selected = selEp == ep.number || ep.number == preOpen, watched = bump.let { watched(ep) },
                             progress = Library.fraction(title, ep.season, ep.number),
                             still = Tmdb.img(ep.still, "w300") ?: Tmdb.img(title.backdrop, "w300"),
                             date = ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(dateFmt) }.getOrDefault(d) },
                             fr = epFr[ep.number],
                             onFocus = {
+                                anyFocused = true
                                 selEp = ep.number; onFocusEp(ep)
                                 // Keep the selected episode second from the top once the list is longer than the space.
                                 if (content >= maxHeight) scope.launch { runCatching { listState.animateScrollToItem((idx - 1).coerceAtLeast(0)) } }
@@ -386,7 +400,7 @@ private fun EpisodeRow(
     fr: androidx.compose.ui.focus.FocusRequester?, onFocus: () -> Unit, onLeft: () -> Unit, onPlay: (Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val open = focused
+    val open = focused || selected
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth().height(if (open) 128.dp else 74.dp)
