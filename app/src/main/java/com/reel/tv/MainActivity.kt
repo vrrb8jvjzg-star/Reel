@@ -239,7 +239,7 @@ private fun App() {
         true
     }) {
         Column(Modifier.fillMaxSize()) {
-            if (top.isRoot && top != Screen.Home) Box(Modifier.onGloballyPositioned { navBottom = it.boundsInRoot().bottom }) { TopNav(app, top) }
+            if (top.isRoot && top != Screen.Home && top != Screen.Shows) Box(Modifier.onGloballyPositioned { navBottom = it.boundsInRoot().bottom }) { TopNav(app, top) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // A tab opened from the top bar starts fresh at its top.
                 if (app.resetKey == top.stateKey) { holder.removeState(top.stateKey); app.resetKey = null }
@@ -260,8 +260,8 @@ private fun App() {
                 }
             }
         }
-        if (top == Screen.Home) {
-            // Home: the bar floats over the page (like DebridStream) so the hero and rows get the full height.
+        if (top == Screen.Home || top == Screen.Shows) {
+            // Home (and TV Shows, which has the same hero): the bar floats over the page (like DebridStream) so the hero and rows get the full height.
             // Slides up and fades while Home's Live TV preview is full screen.
             val hide = app.navHidden
             Box(
