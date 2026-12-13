@@ -38,6 +38,7 @@ internal object Rows {
         two("/discover/tv", MediaType.TV, mapOf(
             "with_networks" to networks, "sort_by" to "first_air_date.desc",
             "first_air_date.lte" to today(), "with_original_language" to "en",
+            "without_genres" to "10762|10763|10767", // no kids, news or talk shows
         ))
     }
 
@@ -62,11 +63,11 @@ internal object Rows {
                 "with_original_language" to "en", "without_genres" to "16|10762|10763|10764|10767",
             ))
         },
-        originals("apple", "Apple TV+ Originals", "2552"),
-        originals("netflix", "Netflix Originals", "213"),
-        originals("prime", "Amazon Prime Originals", "1024"),
-        originals("disney", "Disney+ Originals", "2739"),
-        originals("hbo", "HBO Max Originals", "49|3186"),
+        originals("apple2", "Apple TV+ Originals", "2552"),
+        originals("netflix2", "Netflix Originals", "213"),
+        originals("prime2", "Amazon Prime Originals", "1024"),
+        originals("disney2", "Disney+ Originals", "2739"),
+        originals("hbo2", "HBO Max Originals", "49|3186"),
     )
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("rows_cache", Context.MODE_PRIVATE)
