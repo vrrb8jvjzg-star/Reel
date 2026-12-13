@@ -212,6 +212,8 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
         }
     }
 
+    private var cwKeys: List<String> = emptyList()
+
     fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>) {
         val cwChanged = c.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" } != cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }
         movies = m; shows = s; cw = c
@@ -230,8 +232,15 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
             "tm" to movies.take(30).joinToString { it.key },
             "ts" to shows.take(30).joinToString { it.key },
         )
-        val changedKinds = sig.filter { (k, v) -> sigs[k] != v }.keys
+        var changedKinds = sig.filter { (k, v) -> sigs[k] != v }.keys
         val rowsChanged = rows != lastRows
+        // Back from watching: usually the same shows, only an episode number / progress moved on. Those tiles are
+        // updated where they are; rebuilding the row was what made it flash.
+        if (!rowsChanged && "cw" in changedKinds && cwKeys == cw.map { it.title.key }) {
+            rowViews.values.filter { it.kind == "cw" }.forEach { it.updateCw(cw) }
+            changedKinds = changedKinds - "cw"
+        }
+        cwKeys = cw.map { it.title.key }
         sigs.clear(); sigs.putAll(sig); lastRows = rows
         rowViews.keys.filter { j -> rowsChanged || kindAt(j) in changedKinds }.forEach { j ->
             rowViews.remove(j)?.let { page.removeView(it); it.release() }
@@ -429,7 +438,9 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
         val m = CwMenuView(context, listOf("View Details", "Remove", "Close")) { pick ->
             closeMenu()
             when (pick) {
-                0 -> app.openDetails(item.title)
+                // Opened a couple of frames later, once the menu has gone from the screen: the picture of Home
+                // taken for the way back mustn't include it (it lingered there on returning).
+                0 -> postOnAnimation { postOnAnimation { postDelayed({ app.openDetails(item.title) }, 16) } }
                 1 -> {
                     // Stay on the neighbouring card; the row rebuilds without this one.
                     mem.targets[row] = i.coerceAtMost(cw.size - 2).coerceAtLeast(0)
@@ -1369,9 +1380,14 @@ private class RowView(
     private val scope: CoroutineScope,
     private val app: AppState,
     private val movies: List<Title>,
-    private val cw: List<ContinueItem>,
+    private var cw: List<ContinueItem>,
     target: Int,
 ) : FrameLayout(ctx) {
+    /** Continue Watching changed but holds the same shows in the same order: update the tiles in place. */
+    fun updateCw(newCw: List<ContinueItem>) {
+        cw = newCw
+        cards.forEach { (i, c) -> newCw.getOrNull(i)?.let { c.updateCw(it) } }
+    }
     val count = if (kind == "cw") cw.size else movies.size
     var target = target; private set
     private var pos = target.toFloat()
@@ -1589,7 +1605,7 @@ private class RingView(ctx: Context) : View(ctx) {
 
 /** One tile: a poster, opening out to the wide picture with logo (and trailer) when selected. */
 @SuppressLint("ViewConstructor")
-private class CardView(ctx: Context, private val t: Title, private val cwItem: ContinueItem?, private val scope: CoroutineScope) : FrameLayout(ctx) {
+private class CardView(ctx: Context, private val t: Title, private var cwItem: ContinueItem?, private val scope: CoroutineScope) : FrameLayout(ctx) {
     override fun hasOverlappingRendering() = false
     private val poster = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private var wide: FrameLayout? = null
@@ -1599,7 +1615,15 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
     private var backdrop: ImageView? = null
     private var details: TitleDetails? = Tmdb.cachedDetails(t.tmdbId, t.type)
     private var flag: TextView? = null
+    private var progressBar: FrameLayout? = null
     private var job: Job? = null
+
+    /** Same show, new episode or progress (back from watching): change the label and bar, nothing reloads. */
+    fun updateCw(item: ContinueItem) {
+        cwItem = item
+        flag?.text = "S${item.season}:E${item.episode}"
+        progressBar?.let { it.visibility = if (item.fraction > 0.01f) View.VISIBLE else View.GONE; it.requestLayout() }
+    }
     private var wideness = 0f
     var wantW = 0
 
@@ -1644,14 +1668,16 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
         addView(w, 1, LayoutParams(-1, -1))
         wide = w
         flag?.let { addView(it, LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { val m = dpi(10f); setMargins(m, m, m, m) }) }
-        cwItem?.takeIf { it.fraction > 0.01f }?.let { item ->
-            addView(object : FrameLayout(context) {
+        if (cwItem != null) {
+            val bar = object : FrameLayout(context) {
                 override fun onLayout(changed: Boolean, l: Int, tp: Int, r: Int, b: Int) {
                     super.onLayout(changed, l, tp, r, b)
-                    getChildAt(0)?.layout(0, 0, ((r - l) * item.fraction).toInt(), b - tp)
+                    getChildAt(0)?.layout(0, 0, ((r - l) * (cwItem?.fraction ?: 0f)).toInt(), b - tp)
                 }
-            }.apply { setBackgroundColor(0x40FFFFFF); addView(View(context).apply { setBackgroundColor(Accent.toArgb()) }) },
-                LayoutParams(-1, dpi(4f), Gravity.BOTTOM))
+            }.apply { setBackgroundColor(0x40FFFFFF); addView(View(context).apply { setBackgroundColor(Accent.toArgb()) }) }
+            bar.visibility = if ((cwItem?.fraction ?: 0f) > 0.01f) View.VISIBLE else View.GONE
+            progressBar = bar
+            addView(bar, LayoutParams(-1, dpi(4f), Gravity.BOTTOM))
         }
         art?.bind(t, details)
         if (details == null) {
