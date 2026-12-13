@@ -174,7 +174,7 @@ fun SimilarScreen(app: AppState, title: Title) {
     Column(Modifier.fillMaxSize().padding(start = 40.dp, end = 32.dp, top = 28.dp)) {
         Text(cat.name, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(14.dp))
-        PosterGrid(app, "similar:${title.key}", cat, Modifier.fillMaxSize(), defaultFirst = true)
+        PosterGrid(app, "similar:${title.key}", cat, Modifier.fillMaxSize(), defaultFirst = true, columns = 6)
     }
 }
 
@@ -259,7 +259,7 @@ private object GridCache { val map = HashMap<String, List<Title>>() }
 @Composable
 private fun PosterGrid(
     app: AppState, screen: String, cat: Category, modifier: Modifier, defaultFirst: Boolean = false, cacheKey: String = screen,
-    entry: FocusRequester? = null, onLeftEdge: (() -> Boolean)? = null, onBack: (() -> Boolean)? = null,
+    entry: FocusRequester? = null, onLeftEdge: (() -> Boolean)? = null, onBack: (() -> Boolean)? = null, columns: Int = 5,
 ) {
     var items by remember(cat.name) { mutableStateOf(GridCache.map[cacheKey] ?: emptyList()) }
     var page by remember(cat.name) { mutableIntStateOf(if (items.isEmpty()) 1 else (items.size + 19) / 20) }
@@ -299,7 +299,7 @@ private fun PosterGrid(
         // A full poster wall, like DebridStream: no names under the posters, small even gaps.
         LazyVerticalGrid(
             state = state,
-            columns = GridCells.Fixed(5),
+            columns = GridCells.Fixed(columns),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             // Room round the edge for the selected poster's lift and outline, so the top row isn't cut off.
@@ -308,12 +308,15 @@ private fun PosterGrid(
         ) {
             itemsIndexed(showing, key = { _, t -> t.key }) { i, t ->
                 if (!dim && i >= items.size - 6 && !loading && !endReached) LaunchedEffect(items.size) { page++ }
-                val entryIndex = state.firstVisibleItemIndex / 5 * 5
-                GridPoster(
-                    app, screen, t, isDefault = defaultFirst && i == 0,
-                    focusRequester = if (i == entryIndex && !dim) entry else null,
-                    onLeft = if (i % 5 == 0) onLeftEdge else null, onBack = onBack,
-                )
+                val entryIndex = state.firstVisibleItemIndex / columns * columns
+                // The poster keeps its own 2:3 size in the middle of its cell (a wide cell was stretching it).
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    GridPoster(
+                        app, screen, t, isDefault = defaultFirst && i == 0,
+                        focusRequester = if (i == entryIndex && !dim) entry else null,
+                        onLeft = if (i % columns == 0) onLeftEdge else null, onBack = onBack,
+                    )
+                }
             }
         }
     }
