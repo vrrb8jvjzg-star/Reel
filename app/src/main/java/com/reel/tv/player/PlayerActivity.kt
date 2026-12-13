@@ -1,5 +1,6 @@
 package com.reel.tv.player
 
+import android.view.View
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import android.content.Context
@@ -1210,7 +1211,13 @@ class PlayerActivity : ComponentActivity() {
                 if (iv.index != sourceIndex) {
                     flash("Switching Link…")
                     attempts = 0
-                    playSource(iv.index, player.currentPosition)
+                    val at = player.currentPosition
+                    // A fresh picture surface for the new link: reusing the old one (especially going between Dolby
+                    // Vision / HDR / SDR files) left the picture black with the sound playing.
+                    player.stop()
+                    val sv = playerView.videoSurfaceView
+                    sv?.visibility = View.GONE
+                    playerView.post { sv?.visibility = View.VISIBLE; playSource(iv.index, at) }
                 }
                 hud.value = hud.value.copy(panel = null)
                 showHud(HudZone.SEEK)
