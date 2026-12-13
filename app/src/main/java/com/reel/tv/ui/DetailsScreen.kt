@@ -223,11 +223,13 @@ fun DetailsScreen(app: AppState, title: Title) {
             r != null && cw.season == r.season && cw.episode == r.episode
         val label = if (hasHistory && r != null) "Resume S${r.season}:E${r.episode}" else "Play S${r?.season ?: 1}:E${r?.episode ?: 1}"
         val left = if (inProgress) ((cw!!.durationMs - cw.positionMs) / 60_000L).toInt().coerceAtLeast(1) else null
+        val notOut = details?.notOut == true
         TitlePage(
             app, title, details, inList, playFocus, playLabel = label,
             extra = left?.let { "${it}m left" }, progress = if (inProgress) cw!!.fraction else null,
             onPlay = { hovered = null; play(it) },
             onMoreEpisodes = { showEpisodes = true },
+            premiere = if (notOut) premiereLine(details?.firstAir) else null,
         )
         return
     }
@@ -484,6 +486,8 @@ private fun TitlePage(
     app: AppState, title: Title, details: TitleDetails?, inList: Boolean,
     playFocus: androidx.compose.ui.focus.FocusRequester, playLabel: String, extra: String?, progress: Float?,
     onPlay: (Boolean) -> Unit, onMoreEpisodes: (() -> Unit)? = null, note: String? = null,
+    /** Set for a show that isn't out yet: no Play or episodes, and the "Not Out Yet" note with this line. */
+    premiere: String? = null,
 ) {
     var showInfo by remember(title.key) { mutableStateOf(false) }
     val descFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -548,21 +552,29 @@ private fun TitlePage(
             )
             Spacer(Modifier.height(22.dp))
             Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                MovieAction(
+                val trailerKey = details?.trailerKeys?.firstOrNull()
+                if (premiere == null) MovieAction(
                     playLabel, Icons.Default.PlayArrow, focusRequester = playFocus,
                     extra = extra, progress = progress,
                     onLongClick = { onPlay(true) },
                 ) { onPlay(false) }
-                details?.trailerKeys?.firstOrNull()?.let { key ->
-                    MovieAction("Trailer", TrailerIcon) { Launcher.playTrailer(app.ctx, key, title.name) }
+                else LaunchedEffect(Unit) { delay(30); runCatching { playFocus.requestFocus() } }
+                trailerKey?.let { key ->
+                    MovieAction("Trailer", TrailerIcon, focusRequester = if (premiere != null) playFocus else null) {
+                        Launcher.playTrailer(app.ctx, key, title.name)
+                    }
                 }
-                if (onMoreEpisodes != null) MovieAction("More Episodes", EpisodesIcon) { onMoreEpisodes() }
-                MovieAction(if (inList) "In Watchlist" else "Add To Watchlist", if (inList) BookmarkIcon else BookmarkBorderIcon) {
+                if (onMoreEpisodes != null && premiere == null) MovieAction("More Episodes", EpisodesIcon) { onMoreEpisodes() }
+                MovieAction(
+                    if (inList) "In Watchlist" else "Add To Watchlist", if (inList) BookmarkIcon else BookmarkBorderIcon,
+                    focusRequester = if (premiere != null && trailerKey == null) playFocus else null,
+                ) {
                     Library.toggleWatchlist(title)
                     app.showToast(if (inList) "Removed From Your Watchlist" else "Added To Your Watchlist")
                 }
                 MovieAction("More Like This", GridIcon) { app.push(Screen.Similar(title)) }
                 if (note != null) NoStreamsNote()
+                if (premiere != null) NoStreamsNote("NOT OUT YET", premiere, calendar = true)
             }
         }
         androidx.compose.animation.AnimatedVisibility(
@@ -717,7 +729,7 @@ private fun MovieAction(
 
 /** Under the buttons when the link search found nothing: amber bar, clock, "NO STREAMS YET", why. */
 @Composable
-private fun NoStreamsNote() {
+private fun NoStreamsNote(head: String = "NO STREAMS YET", line: String = "Likely Still In Cinemas", calendar: Boolean = false) {
     val amber = Color(0xFFE2AA4E)
     Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(46.dp).clip(RoundedCornerShape(7.dp)).background(Color(0x0EFFFFFF))) {
         Box(Modifier.fillMaxHeight().width(2.dp).background(amber))
@@ -725,15 +737,33 @@ private fun NoStreamsNote() {
             androidx.compose.foundation.Canvas(Modifier.size(15.dp)) {
                 val r = size.minDimension / 2f
                 val w = 1.6.dp.toPx()
+                if (calendar) {
+                    val st = androidx.compose.ui.graphics.drawscope.Stroke(w)
+                    val top = size.height * 0.16f
+                    drawRoundRect(amber, androidx.compose.ui.geometry.Offset(w / 2, top), androidx.compose.ui.geometry.Size(size.width - w, size.height - top - w / 2),
+                        androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = st)
+                    val bar = top + size.height * 0.24f
+                    drawLine(amber, androidx.compose.ui.geometry.Offset(0f, bar), androidx.compose.ui.geometry.Offset(size.width, bar), w)
+                    for (x in listOf(size.width * 0.3f, size.width * 0.7f))
+                        drawLine(amber, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, top + 2.dp.toPx()), w, androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawRect(amber, androidx.compose.ui.geometry.Offset(size.width * 0.55f, bar + size.height * 0.14f), androidx.compose.ui.geometry.Size(size.width * 0.22f, size.height * 0.2f))
+                    return@Canvas
+                }
                 drawCircle(amber, radius = r - w / 2, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
                 drawLine(amber, center, androidx.compose.ui.geometry.Offset(center.x, center.y - r * 0.55f), w, androidx.compose.ui.graphics.StrokeCap.Round)
                 drawLine(amber, center, androidx.compose.ui.geometry.Offset(center.x + r * 0.45f, center.y), w, androidx.compose.ui.graphics.StrokeCap.Round)
             }
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("NO STREAMS YET", color = amber, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp, maxLines = 1)
-                Text("Likely Still In Cinemas", color = Color(0xFFF4DE96), fontSize = 12.5.sp, maxLines = 1)
+                Text(head, color = amber, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp, maxLines = 1)
+                Text(line, color = Color(0xFFF4DE96), fontSize = 12.5.sp, maxLines = 1)
             }
         }
     }
 }
+
+/** "Premieres Friday 5 March 2027", or "Date To Be Announced". */
+private fun premiereLine(date: String?): String = runCatching {
+    val d = java.time.LocalDate.parse(date!!)
+    "Premieres " + d.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", java.util.Locale.UK))
+}.getOrDefault("Date To Be Announced")

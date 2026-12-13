@@ -67,6 +67,8 @@ data class TitleDetails(
     val isAnime: Boolean = false,
     /** First release / first air date (yyyy-MM-dd), if known. */
     val firstAir: String? = null,
+    /** A show with nothing aired yet (premiere in the future, or no date at all while it's still being made). */
+    val notOut: Boolean = false,
 )
 
 /** One playable option returned by an addon. */

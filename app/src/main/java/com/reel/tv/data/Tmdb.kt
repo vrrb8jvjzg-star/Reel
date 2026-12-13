@@ -131,6 +131,10 @@ object Tmdb {
             cinemaOnly = type == MediaType.MOVIE && cinemaOnly(o),
             isAnime = isAnime(o),
             firstAir = o.optString(if (type == MediaType.MOVIE) "release_date" else "first_air_date").take(10).ifBlank { null },
+            notOut = type == MediaType.TV && o.optString("first_air_date").take(10).let { d ->
+                if (d.isBlank()) o.optString("status") in setOf("Planned", "In Production", "Pilot", "Rumored")
+                else d > java.time.LocalDate.now().toString()
+            },
         )
     }
 
