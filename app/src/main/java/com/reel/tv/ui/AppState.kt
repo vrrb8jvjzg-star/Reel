@@ -105,6 +105,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         val wasTop = when (s) {
             Screen.Home -> HomeMemory.slot == -1 && HeroMemory.index == 0
             Screen.Watchlist -> WatchMemory.slot == 0
+            Screen.Shows -> ShowsMemory.slot == -1 && ShowsMemory.heroIndex == 0
             else -> false
         }
         when (s) {

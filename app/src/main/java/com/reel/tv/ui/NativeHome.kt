@@ -241,6 +241,7 @@ internal class NativeHomeView(
 
     fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>, more: List<Pair<String, List<Title>>> = emptyList()) {
         extra = more.filter { it.second.isNotEmpty() }
+        if (extra.isNotEmpty()) post { warmExtra() }
         val cwChanged = c.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" } != cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }
         movies = m; shows = s; cw = c
         if (rotation.isEmpty() && rot.isNotEmpty()) rotation = rot
@@ -527,11 +528,37 @@ internal class NativeHomeView(
             delay(600)
             val loader = coil.Coil.imageLoader(context)
             val urls = cw.take(4).flatMap { listOf(Tmdb.img(it.title.poster, "w500"), Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280")) } +
-                (movies.take(5) + shows.take(5)).flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) }
+                (movies.take(5) + shows.take(5) + extra.take(3).flatMap { it.second.take(5) })
+                    .flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) }
             for (u in urls.filterNotNull().distinct()) {
                 runCatching {
                     loader.execute(coil.request.ImageRequest.Builder(context).data(u).size(if ("/w500/" in u) POSTER_SIZE else WIDE_SIZE)
                         .apply { if ("/w500/" in u) transformations(TrimPosterFrame) }.build())
+                }
+            }
+        }
+    }
+
+    /**
+     * The extra rows' details (for the logos) and the next few pictures, a row at a time as the rows come in, so
+     * a tile opens with its picture and logo already there instead of them arriving a moment later.
+     */
+    private val warmedRows = HashSet<String>()
+    private fun warmExtra() {
+        val todo = extra.filter { it.first !in warmedRows }
+        if (todo.isEmpty()) return
+        todo.forEach { warmedRows += it.first }
+        scope.launch {
+            while (!app.homeReady) delay(100)
+            delay(800)
+            val loader = coil.Coil.imageLoader(context)
+            for ((_, list) in todo) for (t in list.take(10)) {
+                val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
+                d?.logo?.let { LogoCache.put(t.key, it); loader.enqueue(coil.request.ImageRequest.Builder(context).data(Tmdb.img(it, "w500")).build()) }
+            }
+            for ((_, list) in todo) for (t in list.drop(5).take(5)) {
+                Tmdb.img(t.backdrop, "w1280")?.let {
+                    loader.enqueue(coil.request.ImageRequest.Builder(context).data(it).memoryCachePolicy(coil.request.CachePolicy.DISABLED).size(64, 64).build())
                 }
             }
         }
@@ -641,6 +668,12 @@ private class MetaLineView(ctx: Context, private val sizeSp: Float, private val 
 
     private fun TextView.set(v: String?) {
         if (v.isNullOrBlank()) { visibility = View.GONE } else { if (text?.toString() != v) text = v; visibility = View.VISIBLE }
+    }
+
+    /** Details never came: at least the name, never an empty corner. */
+    fun showName(t: Title) {
+        if (logo.drawable != null && key == t.key) return
+        key = t.key; logo.visibility = View.GONE; name.text = t.name; name.visibility = View.VISIBLE
     }
 
     fun bind(t: Title?, d: TitleDetails?) {
@@ -1716,7 +1749,8 @@ private class CardView(ctx: Context, private val t: Title, private var cwItem: C
         if (details == null) {
             job = scope.launch {
                 details = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
-                art?.bind(t, details)
+                    ?: run { delay(1_500); runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
+                if (details != null) art?.bind(t, details) else art?.showName(t)
                 // Look the trailer up in advance so it's ready to start when you land.
                 details?.trailerKeys?.firstOrNull()?.let { runCatching { Trailers.resolve(it) } }
             }
@@ -1858,7 +1892,7 @@ object HomeSnap {
         private set
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
-    fun covers(s: Screen) = s == Screen.Home || s == Screen.Watchlist
+    fun covers(s: Screen) = s == Screen.Home || s == Screen.Watchlist || s == Screen.Shows
 
     /**
      * Takes the picture, then calls [then] (which changes screen). The screen must not change before the copy is

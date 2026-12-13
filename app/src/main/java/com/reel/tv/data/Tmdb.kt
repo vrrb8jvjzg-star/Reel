@@ -1,5 +1,6 @@
 package com.reel.tv.data
 
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -12,6 +13,8 @@ object Tmdb {
 
     fun img(path: String?, size: String): String? = path?.let { "https://image.tmdb.org/t/p/$size$it" }
 
+    private val gate = kotlinx.coroutines.sync.Semaphore(8)
+
     private suspend fun call(path: String, params: Map<String, String> = emptyMap()): JSONObject {
         val key = Prefs.tmdbKey
         if (key.isBlank()) throw IllegalStateException("Add your TMDB API key in Settings")
@@ -22,7 +25,17 @@ object Tmdb {
         cache[cacheKey]?.let { (t, o) -> if (System.currentTimeMillis() - t < CACHE_MS) return o }
         if (!bearer) sb.append("&api_key=").append(key)
         val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
-        val o = Http.getJson(sb.toString(), headers)
+        // Many lists load at once now: a few calls at a time, and a failed one (often TMDB's "too many requests")
+        // tried again rather than leaving a card without its logo.
+        var o: JSONObject? = null
+        for (attempt in 0..2) {
+            val r = gate.withPermit { runCatching { Http.getJson(sb.toString(), headers) } }
+            o = r.getOrNull()
+            if (o != null) break
+            if (attempt == 2) throw r.exceptionOrNull() ?: IllegalStateException("TMDB failed")
+            kotlinx.coroutines.delay(400L * (attempt + 1))
+        }
+        o!!
         cache[cacheKey] = System.currentTimeMillis() to o
         return o
     }
