@@ -15,7 +15,7 @@ object Tmdb {
 
     private val gate = kotlinx.coroutines.sync.Semaphore(8)
 
-    private suspend fun call(path: String, params: Map<String, String> = emptyMap()): JSONObject {
+    private suspend fun call(path: String, params: Map<String, String> = emptyMap(), keep: Boolean = true): JSONObject {
         val key = Prefs.tmdbKey
         if (key.isBlank()) throw IllegalStateException("Add your TMDB API key in Settings")
         val bearer = key.length > 40 // v4 read access tokens are long JWTs
@@ -35,9 +35,10 @@ object Tmdb {
             if (attempt == 2) throw r.exceptionOrNull() ?: IllegalStateException("TMDB failed")
             kotlinx.coroutines.delay(400L * (attempt + 1))
         }
-        o!!
-        cache[cacheKey] = System.currentTimeMillis() to o
-        return o
+        // A full details answer (cast, pictures, videos) is big; only the parsed result is kept, or the new rows'
+        // hundred-odd titles filled memory and the TV paused for seconds at a time to clear it.
+        if (keep) { if (cache.size > 120) cache.clear(); cache[cacheKey] = System.currentTimeMillis() to o!! }
+        return o!!
     }
 
     /** Japanese animation: never in the app's lists (search still finds it). */
@@ -84,7 +85,11 @@ object Tmdb {
             ?.filter { it.poster != null }
             ?: emptyList()
 
-    private val detailsCache = ConcurrentHashMap<String, TitleDetails>()
+    /** Parsed details, most recently used kept (a few hundred is plenty and stays small). */
+    private val detailsCache: MutableMap<String, TitleDetails> = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<String, TitleDetails>(256, 0.75f, true) {
+            override fun removeEldestEntry(e: MutableMap.MutableEntry<String, TitleDetails>?) = size > 300
+        })
 
     /** Details already fetched this session (no network), so title logos can be drawn on the first frame. */
     fun cachedDetails(id: Int, type: MediaType): TitleDetails? = detailsCache["${type.tmdb}:$id"]
@@ -102,7 +107,8 @@ object Tmdb {
                     if (type == MediaType.MOVIE) "credits" else "aggregate_credits",
                 "include_image_language" to "en,null",
                 "include_video_language" to "en,null",
-            )
+            ),
+            keep = false,
         )
         val title = parseTitle(o, type) ?: throw IllegalStateException("Title not found")
         val imdb = o.str("imdb_id") ?: o.optJSONObject("external_ids")?.str("imdb_id")
@@ -171,7 +177,7 @@ object Tmdb {
             val job = c.str("job") ?: c.optJSONArray("jobs")?.optJSONObject(0)?.str("job") ?: return@mapNotNull null
             if (job !in wanted) null else Person(name, job, c.str("profile_path"))
         }
-        return (cast + creators + crew).distinctBy { it.name + "|" + it.role }
+        return (cast.take(20) + creators + crew).distinctBy { it.name + "|" + it.role }
     }
 
     /**
