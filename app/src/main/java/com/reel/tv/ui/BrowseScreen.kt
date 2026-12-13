@@ -1,5 +1,6 @@
 package com.reel.tv.ui
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -188,6 +189,9 @@ private fun SearchItem(app: AppState, screen: String, query: String, onQuery: (S
     val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     // A fresh visit to Search starts here, ready to type.
     LaunchedEffect(Unit) { delay(120); if (!app.browsingNav && app.takeFreshStart(screen)) runCatching { rest.requestFocus() } }
+    // Opened from the top bar's search button: always straight to the search box.
+    val ask = app.focusSearch
+    LaunchedEffect(ask) { if (ask > 0) { delay(200); runCatching { rest.requestFocus() } } }
     val lit = focused || editing
     Row(
         Modifier
@@ -329,6 +333,8 @@ private fun GridPoster(
 ) {
     TvCard(
         app, screen, focusKey = t.key, width = 128.dp, height = 192.dp,
+        // Landing on a poster gets its page's details (and a show's progress) ready, so opening it is instant.
+        onFocus = { warmDetails(t) },
         modifier = Modifier.onPreviewKeyEvent { e ->
             val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
             when {
@@ -348,5 +354,18 @@ private fun GridPoster(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
+    }
+}
+
+
+private val warmScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+private var warmJob: kotlinx.coroutines.Job? = null
+/** Fetched shortly after you settle on a poster (not for every poster you pass). */
+internal fun warmDetails(t: Title) {
+    warmJob?.cancel()
+    warmJob = warmScope.launch {
+        kotlinx.coroutines.delay(250)
+        if (Tmdb.cachedDetails(t.tmdbId, t.type) == null) runCatching { Tmdb.details(t.tmdbId, t.type) }
+        if (t.type == com.reel.tv.data.MediaType.TV) ShowWarm.warm(t)
     }
 }

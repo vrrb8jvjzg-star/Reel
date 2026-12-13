@@ -140,7 +140,11 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
      * Opens a tab from the top bar (OK pressed) and puts focus on its first thing: the hero on Home, the first
      * row/card elsewhere (pages focus their own first item when opened this way).
      */
+    /** Bumped each time Search is opened from the top bar: the search box takes focus. */
+    var focusSearch by mutableStateOf(0)
+
     fun openTab(s: Screen) {
+        if (s == Screen.Search) focusSearch++
         val same = stack.size == 1 && top == s
         setRoot(s)
         if (s == Screen.Home || same) {
