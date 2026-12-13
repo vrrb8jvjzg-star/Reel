@@ -322,7 +322,13 @@ fun HeroBackground(
                 HeroPreload.backdropFor(title?.key)?.let {
                     androidx.compose.foundation.Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
-                AsyncImage(model = Tmdb.img(path, "w1280"), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                // The tile's smaller copy of the same picture shows straight away while the full one loads (no black).
+                val url = Tmdb.img(path, "w1280")
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                AsyncImage(
+                    model = remember(url) { coil.request.ImageRequest.Builder(ctx).data(url).placeholderMemoryCacheKey(url).crossfade(false).build() },
+                    contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                )
                 AsyncImage(model = Tmdb.img(path, "original"), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
         }

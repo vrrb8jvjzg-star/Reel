@@ -1671,6 +1671,8 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
     private fun artAlpha(f: Float) = ((f - 0.8f) / 0.2f).coerceIn(0f, 1f)
 
     fun setWideness(f: Float) {
+        // Landed on (fully widened): get the show's state ready now, so its page opens without a wait.
+        if (f >= 1f && wideness < 1f && t.type == MediaType.TV) ShowWarm.warm(t)
         wideness = f
         art?.alpha = artAlpha(f)
         wide?.alpha = f

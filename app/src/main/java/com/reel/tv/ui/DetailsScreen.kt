@@ -130,7 +130,7 @@ fun DetailsScreen(app: AppState, title: Title) {
     LaunchedEffect(title.key) {
         val d = runCatching { Tmdb.details(title.tmdbId, title.type) }.onFailure { error = it.message }.getOrNull() ?: return@LaunchedEffect
         if (isTv && warmNow == null) {
-            kotlinx.coroutines.withTimeoutOrNull(2_000) { ShowWarm.get(title) }?.let { traktNext = it.next; airedMap = it.cwAired }
+            kotlinx.coroutines.withTimeoutOrNull(500) { ShowWarm.get(title) }?.let { traktNext = it.next; airedMap = it.cwAired }
         }
         details = d
     }

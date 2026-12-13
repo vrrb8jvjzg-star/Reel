@@ -94,6 +94,28 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** A tab to open fresh at its top (its saved scroll/row is dropped before it's shown). */
+    var resetKey by mutableStateOf<String?>(null)
+
+    /**
+     * Switching tabs: the new tab starts at its top (Home on the hero, Watchlist on its first row, the others
+     * scrolled to the top). Returns whether it was already there (then its last picture can cover the build).
+     */
+    private fun resetTab(s: Screen): Boolean {
+        val wasTop = when (s) {
+            Screen.Home -> HomeMemory.slot == -1 && HeroMemory.index == 0
+            Screen.Watchlist -> WatchMemory.slot == 0
+            else -> false
+        }
+        when (s) {
+            Screen.Home -> { HomeMemory.slot = -1; HomeMemory.targets.clear(); HeroMemory.index = 0 }
+            Screen.Watchlist -> { WatchMemory.slot = 0; WatchMemory.targets.clear() }
+            else -> {}
+        }
+        if (s != Screen.Settings) resetKey = s.stateKey
+        return wasTop
+    }
+
     fun setRoot(s: Screen) {
         navPending?.let { navHandler.removeCallbacks(it) }; navPending = null
         browsingNav = false
@@ -101,10 +123,12 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         val go: () -> Unit = {
             stack.clear()
             HomeSnap.drop()
+            val wasTop = resetTab(s)
             pendingRestore += s.stateKey
             stack.add(s)
-            // Arriving on Home or Watchlist: show how it last looked while it builds (no blank moment).
-            if (HomeSnap.covers(s)) HomeSnap.cover(s.stateKey, nav = true)
+            // Arriving on Home or Watchlist: show how it last looked while it builds (no blank moment) — only if
+            // that was its top, since it now always opens at the top.
+            if (HomeSnap.covers(s) && wasTop) HomeSnap.cover(s.stateKey, nav = true)
         }
         if (HomeSnap.covers(top)) HomeSnap.take(ctx, top.stateKey, go) else go()
     }
@@ -147,9 +171,11 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
             if (!(stack.size == 1 && top == s)) {
                 val go: () -> Unit = {
                     if (navPending == null && !(stack.size == 1 && top == s)) {
-                        stack.clear(); HomeSnap.drop(); stack.add(s)
-                        // Arriving on Home or Watchlist: show how it last looked while it builds (no blank moment).
-                        if (HomeSnap.covers(s)) HomeSnap.cover(s.stateKey, nav = true)
+                        stack.clear(); HomeSnap.drop()
+                        val wasTop = resetTab(s)
+                        stack.add(s)
+                        // Arriving on Home or Watchlist: its last picture covers the build, if that was its top.
+                        if (HomeSnap.covers(s) && wasTop) HomeSnap.cover(s.stateKey, nav = true)
                     }
                 }
                 if (HomeSnap.covers(top)) HomeSnap.take(ctx, top.stateKey, go) else go()

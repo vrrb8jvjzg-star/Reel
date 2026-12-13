@@ -240,6 +240,8 @@ private fun App() {
         Column(Modifier.fillMaxSize()) {
             if (top.isRoot && top != Screen.Home) Box(Modifier.onGloballyPositioned { navBottom = it.boundsInRoot().bottom }) { TopNav(app, top) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                // A tab opened from the top bar starts fresh at its top.
+                if (app.resetKey == top.stateKey) { holder.removeState(top.stateKey); app.resetKey = null }
                 holder.SaveableStateProvider(top.stateKey) {
                     when (top) {
                         Screen.Home -> HomeScreen(app)
