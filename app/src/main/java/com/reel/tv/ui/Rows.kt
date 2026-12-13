@@ -55,10 +55,12 @@ internal object Rows {
     }
     val showsRows = listOf(
         Spec("tvpop", "Popular Shows") { traktOr("popular", MediaType.TV) { two("/tv/popular", MediaType.TV) } },
-        // TMDB's top rated (anime taken out, so three pages to still fill the row).
-        Spec("tvtop", "Top Rated Shows") {
-            (1..3).flatMap { pg -> runCatching { Tmdb.list("/tv/top_rated", MediaType.TV, page = pg) }.getOrDefault(emptyList()) }
-                .distinctBy { it.key }.take(30)
+        // Highest rated English-language shows with plenty of votes; no animation, kids, news, reality or talk shows.
+        Spec("tvtop2", "Top Rated Shows") {
+            two("/discover/tv", MediaType.TV, mapOf(
+                "sort_by" to "vote_average.desc", "vote_count.gte" to "800",
+                "with_original_language" to "en", "without_genres" to "16|10762|10763|10764|10767",
+            ))
         },
         originals("apple", "Apple TV+ Originals", "2552"),
         originals("netflix", "Netflix Originals", "213"),
