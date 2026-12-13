@@ -676,7 +676,7 @@ private class TitleArtView(ctx: Context, private val maxW: Float, private val ma
             logo.visibility = View.VISIBLE
             if (!sameTitle || logo.drawable == null) {
                 logo.load(Tmdb.img(path, "w500")) {
-                    crossfade(false)
+                    crossfade(160) // a logo that arrives late fades in instead of popping
                     listener(onError = { _, _ -> if (key == t.key) { logo.visibility = View.GONE; name.text = t.name; name.visibility = View.VISIBLE } })
                 }
             }
@@ -1639,6 +1639,7 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
         val a = TitleArtView(context, 200f, 60f, 24f)
         w.addView(a, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { val m = dpi(14f); setMargins(m, m, m, m) })
         art = a
+        a.alpha = artAlpha(wideness)
         w.alpha = wideness
         addView(w, 1, LayoutParams(-1, -1))
         wide = w
@@ -1665,8 +1666,13 @@ private class CardView(ctx: Context, private val t: Title, private val cwItem: C
         }
     }
 
+    // The title art only comes in once the tile has (nearly) finished widening, so it doesn't appear mid-way and
+    // then jump into the corner as the tile grows.
+    private fun artAlpha(f: Float) = ((f - 0.8f) / 0.2f).coerceIn(0f, 1f)
+
     fun setWideness(f: Float) {
         wideness = f
+        art?.alpha = artAlpha(f)
         wide?.alpha = f
         flag?.alpha = f
     }
