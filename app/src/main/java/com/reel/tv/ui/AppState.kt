@@ -81,13 +81,14 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     fun push(s: Screen) {
         if (pushing) return // a second OK while the picture is being taken
         pushing = true
-        val go: () -> Unit = { pushing = false; pendingRestore += s.stateKey; stack.add(s) }
+        val go: () -> Unit = { pushing = false; OkHold.screenChanged(); pendingRestore += s.stateKey; stack.add(s) }
         if (HomeSnap.covers(top)) HomeSnap.take(ctx, top.stateKey, go) else go()
     }
 
     fun pop() {
         if (stack.size > 1) {
             stack.removeAt(stack.lastIndex)
+            OkHold.screenChanged()
             pendingRestore += top.stateKey
             if (HomeSnap.covers(top)) HomeSnap.cover(top.stateKey, nav = false) else HomeSnap.drop()
         }

@@ -213,6 +213,11 @@ private fun App() {
 
     Box(Modifier.fillMaxSize().background(Bg).onPreviewKeyEvent { ev ->
         if (com.reel.tv.ui.HomeSnap.shown != null && ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) com.reel.tv.ui.HomeSnap.drop()
+        run {
+            val k = ev.nativeKeyEvent
+            if (k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || k.keyCode == android.view.KeyEvent.KEYCODE_ENTER || k.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)
+                com.reel.tv.ui.OkHold.down = k.action == android.view.KeyEvent.ACTION_DOWN
+        }
         if (com.reel.tv.ui.OkHold.held) {
             val k = ev.nativeKeyEvent
             if (k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || k.keyCode == android.view.KeyEvent.KEYCODE_ENTER || k.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) {

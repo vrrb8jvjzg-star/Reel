@@ -551,7 +551,13 @@ private val okKeys = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
  * After a hold has done its one thing (e.g. opened the links list), the rest of that same hold — however long —
  * and its release are swallowed, so it can't go on to pick a link on the next screen.
  */
-object OkHold { @Volatile var held = false }
+object OkHold {
+    @Volatile var held = false
+    /** OK is physically down right now. */
+    @Volatile var down = false
+    /** The screen is changing: if OK is still held, the rest of that hold belongs to the old screen. */
+    fun screenChanged() { if (down) held = true }
+}
 
 fun Modifier.dpadClickable(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier = composed {
     var longFired by remember { mutableStateOf(false) }
