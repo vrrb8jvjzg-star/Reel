@@ -1437,7 +1437,7 @@ object LogoCache {
         sp = p
         p.all.forEach { (k, v) -> (v as? String)?.let { map[k] = it } }
     }
-    fun get(key: String): String? = map[key]
+    fun get(key: String): String? = map[key]?.let { if (it.endsWith(".svg")) it.removeSuffix(".svg") + ".png" else it }
     fun put(key: String, path: String) {
         if (map.put(key, path) != path) sp?.edit()?.putString(key, path)?.apply()
     }

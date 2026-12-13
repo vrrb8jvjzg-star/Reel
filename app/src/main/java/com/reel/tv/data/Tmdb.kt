@@ -114,7 +114,13 @@ object Tmdb {
         val imdb = o.str("imdb_id") ?: o.optJSONObject("external_ids")?.str("imdb_id")
 
         val logos = o.optJSONObject("images")?.optJSONArray("logos")?.objects().orEmpty()
-        val logo = (logos.firstOrNull { it.str("iso_639_1") == "en" } ?: logos.firstOrNull())?.str("file_path")
+        // Many logos (Stranger Things, most Netflix shows) are SVG files, which the picture loader can't draw, so
+        // the name showed instead. A PNG logo is preferred; otherwise TMDB serves the SVG as a PNG with the
+        // extension swapped.
+        val en = logos.filter { it.str("iso_639_1") == "en" }
+        val logo = (en.firstOrNull { it.str("file_path")?.endsWith(".png") == true } ?: en.firstOrNull()
+            ?: logos.firstOrNull { it.str("file_path")?.endsWith(".png") == true } ?: logos.firstOrNull())
+            ?.str("file_path")?.let { if (it.endsWith(".svg")) it.removeSuffix(".svg") + ".png" else it }
 
         val videos = o.optJSONObject("videos")?.optJSONArray("results")?.objects().orEmpty()
             .filter { it.optString("site") == "YouTube" && it.optString("type") in setOf("Trailer", "Teaser") }
