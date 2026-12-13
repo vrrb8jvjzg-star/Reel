@@ -296,7 +296,20 @@ class PlayerActivity : ComponentActivity() {
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(30_000)
-            .build()
+            .build().also { p ->
+                // With the smoothness meter on: say which video decoder is in use and when it changes, to track
+                // down Dolby Vision turning washed-out partway through.
+                p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                    override fun onVideoDecoderInitialized(e: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                        if (Prefs.perfOverlay) runOnUiThread { flash("Video Decoder: $name") }
+                    }
+                    override fun onVideoInputFormatChanged(e: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, f: androidx.media3.common.Format, r: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
+                        if (!Prefs.perfOverlay) return
+                        val hdr = when (f.colorInfo?.colorTransfer) { C.COLOR_TRANSFER_ST2084 -> "PQ (HDR10/DV)"; C.COLOR_TRANSFER_HLG -> "HLG"; C.COLOR_TRANSFER_SDR -> "SDR"; else -> "Unknown" }
+                        runOnUiThread { flash("Video: ${f.sampleMimeType?.substringAfter('/')} ${f.codecs ?: ""} · $hdr") }
+                    }
+                })
+            }
     }
 
     private val listener = object : Player.Listener {
