@@ -36,6 +36,14 @@ object Launcher {
         if (t.type == MediaType.MOVIE && d.cinemaOnly) raw = raw.filter { s ->
             ("WEB" in s.tags || "BLURAY" in s.tags || "REMUX" in s.tags) && "CAM" !in s.tags
         }
+        // Not out yet, or only weeks into its cinema run: any "WEB" copy is fake (e.g. Dune: Part Three).
+        if (t.type == MediaType.MOVIE && d.cinemaFresh) raw = emptyList()
+        // A film's links must be for that film's year: stops The Beekeeper (2024) turning up for The Beekeeper 2.
+        val year = (d.title.year.ifBlank { t.year }).take(4).toIntOrNull()
+        if (t.type == MediaType.MOVIE && year != null) raw = raw.filter { s ->
+            val years = Regex("(?<!\\d)(19[2-9]\\d|20[0-4]\\d)(?!\\d)").findAll(s.filename ?: s.title).map { it.value.toInt() }.toList()
+            years.isEmpty() || years.any { kotlin.math.abs(it - year) <= 1 }
+        }
         com.reel.tv.Perf.step("search")
         // The cache check never holds things up for long: unknown links just stay unknown.
         val checked = kotlinx.coroutines.withTimeoutOrNull(1_500) { Debrid.markCached(raw) } ?: raw

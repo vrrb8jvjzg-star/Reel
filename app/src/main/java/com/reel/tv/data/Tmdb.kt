@@ -143,6 +143,7 @@ object Tmdb {
             cast = people(o, type),
             cinemaOnly = type == MediaType.MOVIE && cinemaOnly(o),
             isAnime = isAnime(o),
+            cinemaFresh = type == MediaType.MOVIE && cinemaOnly(o) && cinemaFresh(o),
             firstAir = o.optString(if (type == MediaType.MOVIE) "release_date" else "first_air_date").take(10).ifBlank { null },
             notOut = type == MediaType.TV && o.optString("first_air_date").take(10).let { d ->
                 if (d.isBlank()) o.optString("status") in setOf("Planned", "In Production", "Pilot", "Rumored")
@@ -177,6 +178,15 @@ object Tmdb {
      * Released in cinemas (anywhere) but with no digital, disc or TV release dated today or earlier (anywhere).
      * Streaming-service films have a digital release, so they never count.
      */
+    /** First cinema release less than 60 days ago (or still to come). */
+    private fun cinemaFresh(o: JSONObject): Boolean {
+        val first = o.optJSONObject("release_dates")?.optJSONArray("results")?.objects().orEmpty()
+            .flatMap { it.optJSONArray("release_dates")?.objects().orEmpty() }
+            .filter { it.optInt("type") in 1..3 }.mapNotNull { it.optString("release_date").take(10).ifBlank { null } }.minOrNull()
+            ?: return false
+        return first > java.time.LocalDate.now().minusDays(60).toString()
+    }
+
     private fun cinemaOnly(o: JSONObject): Boolean {
         val today = java.time.LocalDate.now().toString()
         val all = o.optJSONObject("release_dates")?.optJSONArray("results")?.objects().orEmpty()

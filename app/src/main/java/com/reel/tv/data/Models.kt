@@ -65,6 +65,8 @@ data class TitleDetails(
     /** A film out in cinemas but not yet released digitally / on disc / on TV anywhere. */
     val cinemaOnly: Boolean = false,
     val isAnime: Boolean = false,
+    /** Only in cinemas, and either not out yet or out for under ~2 months: nothing genuine can exist yet. */
+    val cinemaFresh: Boolean = false,
     /** First release / first air date (yyyy-MM-dd), if known. */
     val firstAir: String? = null,
     /** A show with nothing aired yet (premiere in the future, or no date at all while it's still being made). */
