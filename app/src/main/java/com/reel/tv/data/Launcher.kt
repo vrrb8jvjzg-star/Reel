@@ -44,6 +44,15 @@ object Launcher {
             val years = Regex("(?<!\\d)(19[2-9]\\d|20[0-4]\\d)(?!\\d)").findAll(s.filename ?: s.title).map { it.value.toInt() }.toList()
             years.isEmpty() || years.any { kotlin.math.abs(it - year) <= 1 }
         }
+        // ...and must name the film: most of its words have to be in the file name ("Avengers Infinity War" isn't
+        // "Avengers: Doomsday"; "The Beekeeper" isn't "The Beekeeper 2").
+        if (t.type == MediaType.MOVIE) {
+            val names = listOf(t.name, d.title.name).map { titleWords(it) }.filter { it.isNotEmpty() }.distinct()
+            if (names.isNotEmpty()) raw = raw.filter { s ->
+                val have = titleWords(s.filename ?: s.title).toSet()
+                names.any { w -> w.count { it in have } * 3 >= w.size * 2 }
+            }
+        }
         com.reel.tv.Perf.step("search")
         // The cache check never holds things up for long: unknown links just stay unknown.
         val checked = kotlinx.coroutines.withTimeoutOrNull(1_500) { Debrid.markCached(raw) } ?: raw
@@ -108,3 +117,14 @@ object Launcher {
         )
     }
 }
+
+private val numberWords = mapOf("one" to "1", "two" to "2", "three" to "3", "four" to "4", "five" to "5", "six" to "6",
+    "seven" to "7", "eight" to "8", "nine" to "9", "ten" to "10", "ii" to "2", "iii" to "3", "iv" to "4", "v" to "5", "vi" to "6")
+private val skipWords = setOf("the", "a", "an", "of", "and", "part", "chapter", "vol", "volume")
+
+/** A name's words for matching links: lower case, accents and punctuation gone, numbers as digits. */
+internal fun titleWords(s: String): List<String> =
+    java.text.Normalizer.normalize(s.substringBefore('\n'), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+        .lowercase().replace("&", " and ").split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        .map { numberWords[it] ?: it }.filter { it !in skipWords }
+
