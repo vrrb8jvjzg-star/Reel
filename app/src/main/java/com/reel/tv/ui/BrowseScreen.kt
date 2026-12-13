@@ -229,7 +229,8 @@ private fun SearchItem(app: AppState, screen: String, query: String, onQuery: (S
     }
     // Opened from the top bar's search button: always straight to the search box.
     val ask = app.focusSearch
-    LaunchedEffect(ask) { if (ask > 0) { delay(200); runCatching { rest.requestFocus() } } }
+    // Only once per press (coming back from a title's page rebuilds this, and must stay on the poster).
+    LaunchedEffect(ask) { if (ask > app.focusSearchDone) { app.focusSearchDone = ask; delay(200); runCatching { rest.requestFocus() } } }
     val lit = focused || editing
     Row(
         Modifier

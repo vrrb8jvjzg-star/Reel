@@ -142,6 +142,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
      */
     /** Bumped each time Search is opened from the top bar: the search box takes focus. */
     var focusSearch by mutableStateOf(0)
+    var focusSearchDone = 0
 
     fun openTab(s: Screen) {
         if (s == Screen.Search) focusSearch++
