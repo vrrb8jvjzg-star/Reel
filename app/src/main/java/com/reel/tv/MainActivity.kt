@@ -84,6 +84,7 @@ import com.reel.tv.ui.Screen
 import com.reel.tv.ui.Accent
 import com.reel.tv.ui.BrowseKind
 import com.reel.tv.ui.BrowseScreen
+import com.reel.tv.ui.ShowsHome
 import com.reel.tv.ui.SimilarScreen
 import com.reel.tv.ui.UpdateDialog
 import com.reel.tv.data.Updater
@@ -246,7 +247,7 @@ private fun App() {
                     when (top) {
                         Screen.Home -> HomeScreen(app)
                         Screen.Live -> LiveScreen(app)
-                        Screen.Shows -> BrowseScreen(app, BrowseKind.SHOWS)
+                        Screen.Shows -> ShowsHome(app)
                         Screen.Movies -> BrowseScreen(app, BrowseKind.MOVIES)
                         Screen.Search -> BrowseScreen(app, BrowseKind.SEARCH)
                         Screen.Watchlist -> WatchlistScreen(app)

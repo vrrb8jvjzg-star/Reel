@@ -27,6 +27,14 @@ object Tmdb {
         return o
     }
 
+    /** Japanese animation: never in the app's lists (search still finds it). */
+    fun isAnime(o: JSONObject): Boolean {
+        val ja = o.optString("original_language") == "ja" || o.optJSONArray("origin_country")?.let { a -> (0 until a.length()).any { a.optString(it) == "JP" } } == true
+        val ids = o.optJSONArray("genre_ids")?.let { a -> (0 until a.length()).map { a.optInt(it) } }
+            ?: o.optJSONArray("genres")?.objects()?.map { it.optInt("id") }.orEmpty()
+        return ja && 16 in ids
+    }
+
     fun parseTitle(o: JSONObject, forced: MediaType? = null): Title? {
         val type = forced ?: when (o.optString("media_type")) {
             "movie" -> MediaType.MOVIE
@@ -51,6 +59,7 @@ object Tmdb {
     /** e.g. list("/trending/movie/week", MediaType.MOVIE) */
     suspend fun list(path: String, type: MediaType?, params: Map<String, String> = emptyMap(), page: Int = 1): List<Title> =
         call(path, params + ("page" to page.toString())).optJSONArray("results")?.objects()
+            ?.filterNot { isAnime(it) }
             ?.mapNotNull { parseTitle(it, type) }
             ?.filter { it.poster != null }
             ?: emptyList()
@@ -120,6 +129,8 @@ object Tmdb {
             trailerKeys = videos,
             cast = people(o, type),
             cinemaOnly = type == MediaType.MOVIE && cinemaOnly(o),
+            isAnime = isAnime(o),
+            firstAir = o.optString(if (type == MediaType.MOVIE) "release_date" else "first_air_date").take(10).ifBlank { null },
         )
     }
 

@@ -104,7 +104,7 @@ private fun TextView.style(sp: Float, color: Int, bold: Boolean = false, lines: 
 
 /** Compose entry point: hands the lists to the view-based Home and wires focus to the top bar. */
 @Composable
-fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<Title>, cw: List<ContinueItem>, rotation: List<Title>) {
+fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<Title>, cw: List<ContinueItem>, rotation: List<Title>, more: List<Pair<String, List<Title>>> = emptyList()) {
     val ctx = LocalContext.current
     val view = remember { NativeHomeView(ctx, app) }
     val fr = remember { FocusRequester() }
@@ -115,7 +115,7 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
             view.release()
         }
     }
-    LaunchedEffect(trendingMovies, trendingShows, cw, rotation) { view.setData(trendingMovies, trendingShows, cw, rotation) }
+    LaunchedEffect(trendingMovies, trendingShows, cw, rotation, more) { view.setData(trendingMovies, trendingShows, cw, rotation, more) }
     LaunchedEffect(Unit) {
         if (HomeSnap.shown == null) return@LaunchedEffect
         var n = 0
@@ -136,6 +136,27 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
 }
 
 /** Watchlist: a Watchlist Movies row and a Watchlist Series row, laid out and moving exactly like Home. */
+/** A hero plus named rows, on its own memory (the TV Shows tab). */
+@Composable
+internal fun NativeRowsPage(app: AppState, memory: RowMemory, rotation: List<Title>, rows: List<Pair<String, List<Title>>>) {
+    val ctx = LocalContext.current
+    val view = remember { NativeHomeView(ctx, app, memory = memory) }
+    val fr = remember { FocusRequester() }
+    DisposableEffect(Unit) {
+        app.contentEntry = fr
+        onDispose {
+            if (app.contentEntry === fr) app.contentEntry = null
+            view.release()
+        }
+    }
+    LaunchedEffect(rotation, rows) { view.setData(emptyList(), emptyList(), emptyList(), rotation, rows) }
+    LaunchedEffect(Unit) {
+        delay(120)
+        if (!app.browsingNav && !app.navFocused) runCatching { fr.requestFocus() }
+    }
+    AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().focusRequester(fr))
+}
+
 @Composable
 fun NativeWatchlist(app: AppState, movies: List<Title>, shows: List<Title>) {
     val ctx = LocalContext.current
@@ -159,9 +180,13 @@ fun NativeWatchlist(app: AppState, movies: List<Title>, shows: List<Title>) {
 // ------------------------------------------------------------------------------------------------ the page
 
 @SuppressLint("ViewConstructor")
-internal class NativeHomeView(ctx: Context, private val app: AppState, private val watch: Boolean = false) : FrameLayout(ctx) {
-    /** Watchlist uses the same rows as Home (like DebridStream), without the hero. */
-    private val mem: RowMemory = if (watch) WatchMemory else HomeMemory
+internal class NativeHomeView(
+    ctx: Context, private val app: AppState, private val watch: Boolean = false, memory: RowMemory? = null,
+) : FrameLayout(ctx) {
+    /** Watchlist uses the same rows as Home (like DebridStream), without the hero. The TV Shows tab has its own. */
+    private val mem: RowMemory = memory ?: if (watch) WatchMemory else HomeMemory
+    /** Extra named rows after the built-in ones (Most Anticipated…, the TV Shows tab's rows). */
+    private var extra: List<Pair<String, List<Title>>> = emptyList()
     private val scope = MainScope()
     private var movies: List<Title> = emptyList()
     private var shows: List<Title> = emptyList()
@@ -214,14 +239,18 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
 
     private var cwKeys: List<String> = emptyList()
 
-    fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>) {
+    fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>, more: List<Pair<String, List<Title>>> = emptyList()) {
+        extra = more.filter { it.second.isNotEmpty() }
         val cwChanged = c.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" } != cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }
         movies = m; shows = s; cw = c
         if (rotation.isEmpty() && rot.isNotEmpty()) rotation = rot
-        rows = buildList { if (cw.isNotEmpty()) add("cw"); if (movies.isNotEmpty()) add("tm"); if (shows.isNotEmpty()) add("ts") }
+        rows = buildList {
+            if (cw.isNotEmpty()) add("cw"); if (movies.isNotEmpty()) add("tm"); if (shows.isNotEmpty()) add("ts")
+            extra.forEach { add("x:" + it.first) }
+        }
         if (cwChanged && cw.isNotEmpty()) mem.targets.keys.toList().forEach { j -> if (j >= 0 && kindAt(j) == "cw") mem.targets[j] = 0 }
         if (hero == null && !watch) {
-            hero = HeroView(context, app, scope) { app.homeReady = true }.also {
+            hero = HeroView(context, app, scope, mem) { app.homeReady = true }.also {
                 page.addView(it, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_HERO_SLOT)))
             }
         }
@@ -231,7 +260,7 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
             "cw" to cw.joinToString { "${it.title.key}:${it.season}:${it.episode}:${(it.fraction * 100).toInt()}" },
             "tm" to movies.take(30).joinToString { it.key },
             "ts" to shows.take(30).joinToString { it.key },
-        )
+        ) + extra.associate { (name, list) -> "x:$name" to list.take(30).joinToString { it.key } }
         var changedKinds = sig.filter { (k, v) -> sigs[k] != v }.keys
         val rowsChanged = rows != lastRows
         // Back from watching: usually the same shows, only an episode number / progress moved on. Those tiles are
@@ -251,6 +280,8 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
         if (rows.isNotEmpty()) prefetch()
     }
 
+    private fun extraList(kind: String) = extra.firstOrNull { "x:" + it.first == kind }?.second.orEmpty()
+
     private val n get() = rows.size
     private fun kindAt(j: Int) = if (j < 0 || n == 0) null else rows[j % n]
 
@@ -258,7 +289,8 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
         "cw" -> cw.size
         "tm" -> movies.size.coerceAtMost(30)
         "ts" -> shows.size.coerceAtMost(30)
-        else -> 0
+        null -> 0
+        else -> extraList(kind).size.coerceAtMost(30)
     }
 
     private fun slotY(j: Float): Float =
@@ -289,10 +321,11 @@ internal class NativeHomeView(ctx: Context, private val app: AppState, private v
             val title = when (kind) {
                 "cw" -> "Continue Watching"
                 "tm" -> if (watch) "Watchlist Movies" else "Trending Movies"
-                else -> if (watch) "Watchlist Series" else "Trending TV Shows"
+                "ts" -> if (watch) "Watchlist Series" else "Trending TV Shows"
+                else -> kind.removePrefix("x:")
             }
             val rv = RowView(context, kind, title, scope, app,
-                movies = if (kind == "tm") movies.take(30) else if (kind == "ts") shows.take(30) else emptyList(),
+                movies = when (kind) { "tm" -> movies.take(30); "ts" -> shows.take(30); "cw" -> emptyList(); else -> extraList(kind).take(30) },
                 cw = if (kind == "cw") cw else emptyList(),
                 target = (mem.targets[j] ?: 0).coerceIn(0, maxOf(0, countFor(kind) - 1)),
             )
@@ -1062,7 +1095,7 @@ internal fun captureLiveTrailers(done: (List<(android.graphics.Canvas) -> Unit>)
 // ------------------------------------------------------------------------------------------------ hero
 
 @SuppressLint("ViewConstructor")
-private class HeroView(ctx: Context, private val app: AppState, private val scope: CoroutineScope, private val onFirstPicture: () -> Unit) : FrameLayout(ctx) {
+private class HeroView(ctx: Context, private val app: AppState, private val scope: CoroutineScope, private val hm: RowMemory, private val onFirstPicture: () -> Unit) : FrameLayout(ctx) {
     private val box = FrameLayout(ctx)
     private val backdrops = object : FrameLayout(ctx) { override fun hasOverlappingRendering() = false } // also the trailer's cover
     private val shade = ShadeView(ctx)
@@ -1123,7 +1156,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         if (r.isEmpty() || rotation.isNotEmpty()) return
         rotation = r
         // Back from a details page: the same title as before (it resets to the first once the hero leaves view).
-        index = HeroMemory.index.coerceIn(0, r.size - 1)
+        index = hm.heroIndex.coerceIn(0, r.size - 1)
         showTitle(animate = false)
         // Get the first couple of hero trailers ready before they're needed.
         r.take(2).forEach { t -> scope.launch { runCatching { Tmdb.details(t.tmdbId, t.type).trailerKeys.firstOrNull()?.let { Trailers.resolve(it) } } } }
@@ -1137,7 +1170,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
 
     private fun showTitle(animate: Boolean) {
         val t = current() ?: return
-        HeroMemory.index = index
+        hm.heroIndex = index
         if (t.type == MediaType.TV) ShowWarm.warm(t)
         details = Tmdb.cachedDetails(t.tmdbId, t.type)
         val tv = trailer
@@ -1884,4 +1917,4 @@ object HomeSnap {
 
 
 /** Which hero title was showing (kept while Home is rebuilt behind a details page). */
-internal object HeroMemory { var index = 0 }
+internal object HeroMemory { var index: Int get() = HomeMemory.heroIndex; set(v) { HomeMemory.heroIndex = v } }

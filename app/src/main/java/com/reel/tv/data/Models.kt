@@ -64,6 +64,9 @@ data class TitleDetails(
     val cast: List<Person> = emptyList(),
     /** A film out in cinemas but not yet released digitally / on disc / on TV anywhere. */
     val cinemaOnly: Boolean = false,
+    val isAnime: Boolean = false,
+    /** First release / first air date (yyyy-MM-dd), if known. */
+    val firstAir: String? = null,
 )
 
 /** One playable option returned by an addon. */

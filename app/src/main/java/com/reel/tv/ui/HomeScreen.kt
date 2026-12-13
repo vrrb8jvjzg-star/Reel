@@ -144,10 +144,23 @@ fun HomeScreen(app: AppState) {
     // first tile (the one you just watched).
     LaunchedEffect(cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }) {
         if (cw.isEmpty()) return@LaunchedEffect
-        val rowsN = 1 + (if (trendingMovies.isNotEmpty()) 1 else 0) + (if (trendingShows.isNotEmpty()) 1 else 0)
+        val rowsN = 1 + (if (trendingMovies.isNotEmpty()) 1 else 0) + (if (trendingShows.isNotEmpty()) 1 else 0) +
+            Rows.cached(appCtx, Rows.anticipatedMovies.key).let { if (it.isEmpty()) 0 else 1 } +
+            Rows.cached(appCtx, Rows.anticipatedShows.key).let { if (it.isEmpty()) 0 else 1 }
         HomeMemory.targets.keys.toList().forEach { j -> if (j >= 0 && j % rowsN == 0) HomeMemory.targets[j] = 0 }
     }
     var error by remember { mutableStateOf<String?>(null) }
+    // Most Anticipated Movies / Shows: last session's lists at once, refreshed a little after Home settles.
+    val homeCtx = LocalContext.current
+    var anticipated by remember {
+        mutableStateOf(listOf(Rows.anticipatedMovies, Rows.anticipatedShows).map { it.title to Rows.cached(homeCtx, it.key) })
+    }
+    LaunchedEffect(prefsVersion, traktSynced) {
+        if (!Prefs.hasCatalogue) return@LaunchedEffect
+        delay(8_000)
+        val fresh = Rows.refresh(homeCtx, listOf(Rows.anticipatedMovies, Rows.anticipatedShows))
+        anticipated = listOf(Rows.anticipatedMovies, Rows.anticipatedShows).map { s -> s.title to (fresh[s.key] ?: Rows.cached(homeCtx, s.key)) }
+    }
 
     // Trakt trending when a Trakt app is set up, TMDB trending otherwise. Movies and shows load side by side.
     LaunchedEffect(prefsVersion, traktSynced) {
@@ -225,7 +238,7 @@ fun HomeScreen(app: AppState) {
 
     // Home is the view-based NativeHome (the old Compose layout below is no longer used).
     if (Prefs.hasCatalogue) {
-        NativeHome(app, trendingMovies, trendingShows, cw, rotation)
+        NativeHome(app, trendingMovies, trendingShows, cw, rotation, anticipated)
         return
     }
     if (!Prefs.hasCatalogue) {
@@ -577,12 +590,15 @@ private const val ROW_SLOT = 378f
 /** Where Home was (hero or which row), so coming back from a details page lands in the same place. */
 /** Where you were on a page of rows: which row, and which card in each row. */
 internal open class RowMemory(var slot: Int) {
+    /** Which hero title was showing (kept while the page is rebuilt behind a details page). */
+    var heroIndex = 0
     /** Set after the app's first Home open (only then does focus start on the top bar). */
     var started = false
     val targets = androidx.compose.runtime.mutableStateMapOf<Int, Int>()
 }
 internal object HomeMemory : RowMemory(-1)
 internal object WatchMemory : RowMemory(0)
+internal object ShowsMemory : RowMemory(-1)
 
 /** Continue Watching: a still of the show with its title and episode on the picture (no trailer). */
 @Composable

@@ -126,8 +126,8 @@ object Trakt {
     // ------------------------------------------------------------------ lists
 
     private suspend fun titlesFromTmdbIds(ids: List<Int>, type: MediaType): List<Title> = coroutineScope {
-        ids.distinct().map { id -> async { runCatching { Tmdb.details(id, type).title }.getOrNull() } }
-            .awaitAll().filterNotNull()
+        ids.distinct().map { id -> async { runCatching { Tmdb.details(id, type) }.getOrNull() } }
+            .awaitAll().filterNotNull().filterNot { it.isAnime }.map { it.title }
     }
 
     /** Public: works with just a client ID. */
