@@ -203,7 +203,7 @@ fun DetailsScreen(app: AppState, title: Title) {
         TitlePage(
             app, title, details, inList, playFocus, playLabel = if (frac != null) "Resume" else "Play",
             extra = minsLeft?.let { "${it}m left" }, progress = frac, onPlay = { play(it) },
-            note = if (noStreams) "No Streams Yet" else null,
+            note = if (noStreams) filmNote(details) else null,
         )
         return
     }
@@ -573,7 +573,10 @@ private fun TitlePage(
                     app.showToast(if (inList) "Removed From Your Watchlist" else "Added To Your Watchlist")
                 }
                 MovieAction("More Like This", GridIcon) { app.push(Screen.Similar(title)) }
-                if (note != null) NoStreamsNote()
+                if (note != null) {
+                    val (head, line) = note.split("|").let { it[0] to it.getOrElse(1) { "" } }
+                    NoStreamsNote(head, line, calendar = head == "NOT OUT YET")
+                }
                 if (premiere != null) NoStreamsNote("NOT OUT YET", premiere, calendar = true)
             }
         }
@@ -767,3 +770,20 @@ private fun premiereLine(date: String?): String = runCatching {
     val d = java.time.LocalDate.parse(date!!)
     "Premieres " + d.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", java.util.Locale.UK))
 }.getOrDefault("Date To Be Announced")
+
+/**
+ * Why a film has no links, as "HEADING|line":
+ * not out yet → its cinema date; in its first three months → In Cinemas Now; later → Awaiting Digital Release.
+ */
+private fun filmNote(d: TitleDetails?): String {
+    val today = java.time.LocalDate.now()
+    val date = runCatching { java.time.LocalDate.parse(d?.firstAir) }.getOrNull()
+    return when {
+        date == null && d?.cinemaOnly != true -> "NO STREAMS YET|Release Date To Be Announced"
+        date != null && date.isAfter(today) ->
+            "NOT OUT YET|In Cinemas " + date.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.UK))
+        d?.cinemaOnly == true && date != null && date.isAfter(today.minusDays(90)) -> "NO STREAMS YET|In Cinemas Now"
+        d?.cinemaOnly == true -> "NO STREAMS YET|Awaiting Digital Release"
+        else -> "NO STREAMS YET|None Found Right Now"
+    }
+}
