@@ -1,5 +1,6 @@
 package com.reel.tv.ui
 
+import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -139,6 +140,15 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
     val catFrs = remember { HashMap<String, FocusRequester>() }
     fun catFr(name: String) = catFrs.getOrPut(name) { FocusRequester() }
     val toCategory: () -> Boolean = { runCatching { catFr(cat.name).requestFocus() }.isSuccess }
+    // Down from the top bar: the search box on Search, the category you're in on Movies / TV Shows
+    // (otherwise it went to whichever poster sat nearest).
+    if (kind != BrowseKind.SEARCH) {
+        val entryFr = catFr(cat.name)
+        DisposableEffect(entryFr) {
+            app.contentEntry = entryFr
+            onDispose { if (app.contentEntry === entryFr) app.contentEntry = null }
+        }
+    }
 
     // Every category's first page (and its first posters' pictures) is fetched in the background as soon as the
     // tab opens, so moving to one you haven't visited shows its posters straight away instead of after 1-3s.
@@ -213,6 +223,10 @@ private fun SearchItem(app: AppState, screen: String, query: String, onQuery: (S
     val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     // A fresh visit to Search starts here, ready to type.
     LaunchedEffect(Unit) { delay(120); if (!app.browsingNav && app.takeFreshStart(screen)) runCatching { rest.requestFocus() } }
+    DisposableEffect(rest) {
+        app.contentEntry = rest
+        onDispose { if (app.contentEntry === rest) app.contentEntry = null }
+    }
     // Opened from the top bar's search button: always straight to the search box.
     val ask = app.focusSearch
     LaunchedEffect(ask) { if (ask > 0) { delay(200); runCatching { rest.requestFocus() } } }
