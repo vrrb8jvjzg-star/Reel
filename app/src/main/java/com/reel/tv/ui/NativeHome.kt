@@ -670,12 +670,6 @@ private class MetaLineView(ctx: Context, private val sizeSp: Float, private val 
         if (v.isNullOrBlank()) { visibility = View.GONE } else { if (text?.toString() != v) text = v; visibility = View.VISIBLE }
     }
 
-    /** Details never came: at least the name, never an empty corner. */
-    fun showName(t: Title) {
-        if (logo.drawable != null && key == t.key) return
-        key = t.key; logo.visibility = View.GONE; name.text = t.name; name.visibility = View.VISIBLE
-    }
-
     fun bind(t: Title?, d: TitleDetails?) {
         if (t == null) { for (i in 0 until childCount) getChildAt(i).visibility = View.GONE; return }
         if (t.rating > 0) {
@@ -737,6 +731,12 @@ private class TitleArtView(ctx: Context, private val maxW: Float, private val ma
     init {
         addView(logo, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START))
         addView(name, LayoutParams(dpi(maxW), -2, Gravity.BOTTOM or Gravity.START))
+    }
+
+    /** Details never came: at least the name, never an empty corner. */
+    fun showName(t: Title) {
+        if (logo.drawable != null && key == t.key) return
+        key = t.key; logo.visibility = View.GONE; name.text = t.name; name.visibility = View.VISIBLE
     }
 
     fun bind(t: Title?, d: TitleDetails?) {
