@@ -275,6 +275,15 @@ object Trakt {
         }
     }
 
+    /** Marks one episode watched / not watched on Trakt. */
+    fun setEpisodeHistory(t: Title, s: Int, e: Int, watched: Boolean) {
+        if (!Prefs.traktLinked) return
+        scope.launch {
+            val show = ids(t).put("seasons", JSONArray().put(JSONObject().put("number", s).put("episodes", JSONArray().put(JSONObject().put("number", e)))))
+            runCatching { call("POST", if (watched) "/sync/history" else "/sync/history/remove", JSONObject().put("shows", JSONArray().put(show))) }
+        }
+    }
+
     /** Removes a title from Trakt's continue-watching (playback) list. */
     fun removePlayback(t: Title) {
         if (!Prefs.traktLinked) return

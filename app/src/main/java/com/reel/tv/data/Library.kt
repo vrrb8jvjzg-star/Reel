@@ -211,6 +211,22 @@ object Library {
     fun isWatched(t: Title, s: Int?, e: Int?): Boolean =
         fraction(t, s, e) >= WATCHED_AT || (s != null && e != null && traktWatched.value[t.key]?.contains(s to e) == true)
 
+    /** Mark as Watched / Unwatched from the episodes list (here and on Trakt). */
+    fun setEpisodeWatched(t: Title, s: Int, e: Int, watched: Boolean) {
+        val k = pKey(t, s, e)
+        val set = traktWatched.value[t.key].orEmpty()
+        if (watched) {
+            progress[k] = longArrayOf(1, 1)
+            traktWatched.value = traktWatched.value + (t.key to (set + (s to e)))
+        } else {
+            progress.remove(k)
+            traktResume.remove(k)
+            traktWatched.value = traktWatched.value + (t.key to (set - (s to e)))
+        }
+        persist()
+        Trakt.setEpisodeHistory(t, s, e, watched)
+    }
+
     fun continueFor(t: Title): ContinueItem? = continueWatching.value.firstOrNull { it.title.key == t.key }
 
     /**

@@ -229,6 +229,7 @@ fun DetailsScreen(app: AppState, title: Title) {
     EpisodesView(
         title, details, season, onSeason = { season = it }, episodes = episodes, resumeTarget = resumeTarget,
         watched = { ep -> Library.isWatched(title, ep.season, ep.number) || traktWatched[title.key]?.contains(ep.season to ep.number) == true },
+        onSetWatched = { ep, w -> Library.setEpisodeWatched(title, ep.season, ep.number, w); app.showToast(if (w) "Marked As Watched" else "Marked As Unwatched") },
         onFocusEp = { ep -> hovered = EpTarget(ep.season, ep.number, ep.name) },
         onPlay = { ep, choose -> app.play(title, ep.season, ep.number, ep.name, chooseSource = choose) },
     )
@@ -243,7 +244,11 @@ fun DetailsScreen(app: AppState, title: Title) {
 private fun EpisodesView(
     title: Title, details: TitleDetails?, season: Int, onSeason: (Int) -> Unit, episodes: List<Episode>,
     resumeTarget: EpTarget?, watched: (Episode) -> Boolean, onFocusEp: (Episode) -> Unit, onPlay: (Episode, Boolean) -> Unit,
+    onSetWatched: (Episode, Boolean) -> Unit,
 ) {
+    // Long-press menu on an episode: Select Source / Mark As Watched or Unwatched / Close.
+    var menuEp by remember { mutableStateOf<Episode?>(null) }
+    var bump by remember { mutableIntStateOf(0) }
     val seasons = details?.seasons.orEmpty()
     val seasonFr = remember(seasons) { seasons.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
     val epFr = remember(season, episodes) { episodes.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
@@ -319,7 +324,7 @@ private fun EpisodesView(
                     items(episodes, key = { "${it.season}:${it.number}" }) { ep ->
                         val idx = episodes.indexOf(ep)
                         EpisodeRow(
-                            ep, selected = selEp == ep.number, watched = watched(ep),
+                            ep, selected = selEp == ep.number, watched = bump.let { watched(ep) },
                             progress = Library.fraction(title, ep.season, ep.number),
                             still = Tmdb.img(ep.still, "w300") ?: Tmdb.img(title.backdrop, "w300"),
                             date = ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(dateFmt) }.getOrDefault(d) },
@@ -330,12 +335,48 @@ private fun EpisodesView(
                                 if (content >= maxHeight) scope.launch { runCatching { listState.animateScrollToItem((idx - 1).coerceAtLeast(0)) } }
                             },
                             onLeft = { runCatching { seasonFr[season]?.requestFocus() } },
-                            onPlay = { choose -> onPlay(ep, choose) },
+                            onPlay = { choose -> if (choose) menuEp = ep else onPlay(ep, false) },
                         )
                     }
                 }
             }
         }
+        menuEp?.let { ep ->
+            val isW = bump.let { watched(ep) }
+            BackHandler { menuEp = null; runCatching { epFr[ep.number]?.requestFocus() } }
+            val first = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(ep) { delay(30); runCatching { first.requestFocus() } }
+            fun close() { menuEp = null; scope.launch { delay(30); runCatching { epFr[ep.number]?.requestFocus() } } }
+            Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.width(300.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xF2262B40))
+                        .border(1.5.dp, Color(0x40FFFFFF), RoundedCornerShape(14.dp)).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("S${ep.season}:E${ep.number}  ${ep.name}", color = TextSecondary, fontSize = 12.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 6.dp))
+                    MenuItem("Select Source", first) { close(); onPlay(ep, true) }
+                    MenuItem(if (isW) "Mark As Unwatched" else "Mark As Watched", null) { onSetWatched(ep, !isW); bump++; close() }
+                    MenuItem("Close", null) { close() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(label: String, fr: androidx.compose.ui.focus.FocusRequester?, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier.fillMaxWidth().height(44.dp)
+            .then(if (fr != null) Modifier.focusRequester(fr) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (focused) Color.White else Color.Transparent)
+            .dpadClickable({ onClick() }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (focused) Color(0xFF0D0D10) else TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
