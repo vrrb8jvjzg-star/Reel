@@ -1125,17 +1125,6 @@ class PlayerActivity : ComponentActivity() {
         playerView.resizeMode = if (aspectMode == 0) AspectRatioFrameLayout.RESIZE_MODE_FIT else AspectRatioFrameLayout.RESIZE_MODE_FILL
         player.videoScalingMode = if (aspectMode == 1) androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
             else androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-        // A 16:9 file with the bars inside the picture (most streaming 4K): the picture itself is scaled up past
-        // the screen edges, centred, by the amount a widescreen film's bars take (16:9 → 2.39:1).
-        val vs = player.videoSize
-        val va = if (vs.height > 0) vs.width * vs.pixelWidthHeightRatio / vs.height else 16f / 9f
-        val baked = kotlin.math.abs(va - 16f / 9f) < 0.08f
-        playerView.videoSurfaceView?.let { sv ->
-            sv.pivotX = sv.width / 2f; sv.pivotY = sv.height / 2f
-            val k = if (baked && aspectMode != 0) 1.34f else 1f
-            sv.scaleY = k
-            sv.scaleX = if (aspectMode == 1) k else 1f
-        }
     }
 
     private fun applySubtitleStyle() {
