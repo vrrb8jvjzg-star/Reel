@@ -307,9 +307,13 @@ class PlayerActivity : ComponentActivity() {
                 // down Dolby Vision turning washed-out partway through.
                 p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
                     override fun onVideoDecoderInitialized(e: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                        decoderInits++
+                        diagDecoder = name
                         if (Prefs.perfOverlay) runOnUiThread { flash("Video Decoder: $name") }
                     }
                     override fun onVideoInputFormatChanged(e: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, f: androidx.media3.common.Format, r: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
+                        val hdr0 = when (f.colorInfo?.colorTransfer) { C.COLOR_TRANSFER_ST2084 -> "PQ"; C.COLOR_TRANSFER_HLG -> "HLG"; C.COLOR_TRANSFER_SDR -> "SDR"; else -> "?" }
+                        diagFormat = "${f.sampleMimeType?.substringAfter('/')} ${f.codecs ?: ""} $hdr0 ${f.height}p"
                         if (!Prefs.perfOverlay) return
                         val hdr = when (f.colorInfo?.colorTransfer) { C.COLOR_TRANSFER_ST2084 -> "PQ (HDR10/DV)"; C.COLOR_TRANSFER_HLG -> "HLG"; C.COLOR_TRANSFER_SDR -> "SDR"; else -> "Unknown" }
                         runOnUiThread { flash("Video: ${f.sampleMimeType?.substringAfter('/')} ${f.codecs ?: ""} · $hdr") }
@@ -1066,7 +1070,13 @@ class PlayerActivity : ComponentActivity() {
         )
     }
 
+    // What the video is being played with (shown with the meter on whenever the controls open).
+    @Volatile private var diagDecoder = "?"
+    @Volatile private var diagFormat = "?"
+    @Volatile private var decoderInits = 0
+
     private fun showHud(zone: HudZone = HudZone.SEEK) {
+        if (Prefs.perfOverlay) flash("$diagDecoder · $diagFormat · Decoder Starts: $decoderInits", 6000)
         refreshHud()
         hud.value = hud.value.copy(zone = zone, button = hud.value.button.coerceIn(0, (hud.value.buttons.size - 1).coerceAtLeast(0)))
         scheduleHide()
