@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -69,19 +71,22 @@ fun GuideScreen(app: AppState, group: String) {
     val channels by LiveStore.channels.collectAsState()
     val favs by LiveStore.favourites.collectAsState()
     val epgVersion by Epg.version.collectAsState()
-    val clock = rememberClock(60_000)
+    // The clock is read only where it's needed (the now line, and each row when what's on changes), so the
+    // whole guide isn't redrawn every minute.
+    val clockState = rememberClockState(60_000)
     // Always every channel (not Favourites / Recently Watched).
     val list = remember(channels, favs) { LiveStore.channelsIn(LiveStore.GROUP_ALL) }
     // What's focused, for the preview and details at the top.
-    var focusCh by remember { mutableStateOf<Channel?>(null) }
-    var focusProg by remember { mutableStateOf<Programme?>(null) }
+    // Held in state objects read only by the top panel, so moving around redraws just that panel, not every row.
+    val focusCh = remember { mutableStateOf<Channel?>(null) }
+    val focusProg = remember { mutableStateOf<Programme?>(null) }
     // The preview stays on the top channel (or the one picked with OK) while moving around.
-    var previewCh by remember { mutableStateOf<Channel?>(null) }
-    val previewing = previewCh ?: list.firstOrNull()
+    val previewCh = remember { mutableStateOf<Channel?>(null) }
+    val firstCh = list.firstOrNull()
     // Each row's "on now" cell, so ▲ ▼ land on what's showing rather than the first programme.
     val liveFocus = remember { HashMap<String, FocusRequester>() }
 
-    val base = clock - clock % SLOT
+    val base by remember { derivedStateOf { clockState.value - clockState.value % SLOT } }
     val maxCatchup = remember(list) { list.maxOfOrNull { it.catchupDays } ?: 0 }
     val minStart = if (maxCatchup > 0) base - maxCatchup * 24 * 3600_000L else base - SLOT
     val maxStart = base + 30 * 3600_000L
@@ -96,23 +101,7 @@ fun GuideScreen(app: AppState, group: String) {
         Column(Modifier.fillMaxSize()) {
             // ---- preview and details of the focused channel
             // One subtle bordered box around the preview and programme details.
-            Row(
-                Modifier.height(150.dp).padding(bottom = 10.dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp)).background(Color(0xFF252A3A))
-                    .border(1.dp, Color(0xFF3A4156), RoundedCornerShape(10.dp)).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LivePreview(previewing, enabled = Prefs.livePreview, modifier = Modifier.width(220.dp).height(124.dp).clip(RoundedCornerShape(6.dp)), delayMs = 700)
-                Spacer(Modifier.width(18.dp))
-                Column(Modifier.weight(1f)) {
-                    focusCh?.let { Text("${it.number}  ${it.name}", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
-                    Text(focusProg?.title ?: focusCh?.name ?: "", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    focusProg?.let { p ->
-                        Text(timeRange(p), color = TextPrimary, fontSize = 13.sp)
-                        if (p.desc.isNotBlank()) Text(p.desc, color = TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+            GuideTopPanel(previewCh.value ?: firstCh, focusCh, focusProg)
             Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(nameW)) {
                     Text("All Channels", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -134,35 +123,63 @@ fun GuideScreen(app: AppState, group: String) {
                     // epgVersion is read so rows refresh when the guide finishes loading.
                     val progs = remember(ch.key, windowStart, epgVersion) { Epg.between(ch, windowStart, windowStart + SPAN) }
                     GuideRow(
-                        app, screen, ch, group, progs, windowStart, clock, nameW, gridW, minuteW,
+                        app, screen, ch, group, progs, windowStart, clockState, nameW, gridW, minuteW,
                         isFirst = i == 0, isFav = ch.key in favs,
                         canGoBack = windowStart > minStart,
                         onShift = { delta -> windowStart = (windowStart + delta).coerceIn(minStart, maxStart) },
                         liveRequester = liveFocus.getOrPut(ch.key) { FocusRequester() },
                         onVertical = { dir ->
                             // ▲ ▼ go to the programme on now in the next row (if now is on screen).
-                            if (clock !in windowStart until windowStart + SPAN) false
+                            if (clockState.value !in windowStart until windowStart + SPAN) false
                             else list.getOrNull(i + dir)?.let { n -> runCatching { liveFocus[n.key]?.requestFocus() }.isSuccess && liveFocus[n.key] != null } ?: false
                         },
-                        onFocusCell = { p -> focusCh = ch; focusProg = p },
-                        onWatch = { if (ch.key == previewing?.key) app.playLive(ch, group) else previewCh = ch },
+                        onFocusCell = { p -> focusCh.value = ch; focusProg.value = p },
+                        onWatch = { if (ch.key == (previewCh.value ?: firstCh)?.key) app.playLive(ch, group) else previewCh.value = ch },
                     )
                 }
             }
         }
-        // "Now" line
-        // Starts level with the top of the time labels (panel 150 dp, labels centred in a 40 dp row).
-        if (clock in windowStart until windowStart + SPAN) {
-            val lineTop = 161.dp
-            Box(
-                Modifier
-                    .offset(x = nameW + minuteW * ((clock - windowStart) / 60_000f), y = lineTop)
-                    .width(2.dp)
-                    .height(maxHeight - lineTop)
-                    .background(Accent)
-            )
+        NowLine(clockState, windowStart, nameW, minuteW, maxHeight)
+    }
+}
+
+@Composable
+private fun GuideTopPanel(previewing: Channel?, focusCh: State<Channel?>, focusProg: State<Programme?>) {
+    val ch = focusCh.value
+    val prog = focusProg.value
+    // One subtle bordered box around the preview and programme details.
+    Row(
+        Modifier.height(150.dp).padding(bottom = 10.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp)).background(Color(0xFF252A3A))
+            .border(1.dp, Color(0xFF3A4156), RoundedCornerShape(10.dp)).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LivePreview(previewing, enabled = Prefs.livePreview, modifier = Modifier.width(220.dp).height(124.dp).clip(RoundedCornerShape(6.dp)), delayMs = 700)
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            ch?.let { Text("${it.number}  ${it.name}", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+            Text(prog?.title ?: ch?.name ?: "", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            prog?.let { p ->
+                Text(timeRange(p), color = TextPrimary, fontSize = 13.sp)
+                if (p.desc.isNotBlank()) Text(p.desc, color = TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
+}
+
+/** The yellow "now" line: the only part of the guide that moves each minute. Starts level with the top of the times. */
+@Composable
+private fun NowLine(clock: State<Long>, windowStart: Long, nameW: Dp, minuteW: Dp, maxHeight: Dp) {
+    val t = clock.value
+    if (t !in windowStart until windowStart + SPAN) return
+    val lineTop = 161.dp
+    Box(
+        Modifier
+            .offset(x = nameW + minuteW * ((t - windowStart) / 60_000f), y = lineTop)
+            .width(2.dp)
+            .height(maxHeight - lineTop)
+            .background(Accent)
+    )
 }
 
 @Composable
@@ -173,7 +190,7 @@ private fun GuideRow(
     group: String,
     progs: List<Programme>,
     windowStart: Long,
-    now: Long,
+    clock: State<Long>,
     nameW: Dp,
     gridW: Dp,
     minuteW: Dp,
@@ -187,6 +204,9 @@ private fun GuideRow(
     onWatch: () -> Unit,
 ) {
     val windowEnd = windowStart + SPAN
+    // This row redraws only when its programme on now changes, not every minute.
+    val phase by remember(progs) { derivedStateOf { val t = clock.value; progs.firstOrNull { it.isLive(t) }?.start ?: (t / 600_000L) } }
+    val now = remember(phase) { androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { clock.value } }
     Row(Modifier.height(56.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.width(nameW).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text((if (isFav) "★" else "") + ch.number, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(26.dp))
@@ -220,9 +240,9 @@ private fun GuideRow(
                             requester = if (live) liveRequester else null, onVertical = onVertical, onFocused = { onFocusCell(p) },
                         ) {
                             when {
-                                live -> onWatch()
-                                catchup -> app.playCatchup(ch, p)
-                                p.start > now -> app.showToast("${p.title} Starts At ${timeOf(p.start)}")
+                                p.isLive(clock.value) -> onWatch()
+                                LiveStore.canCatchUp(ch, p, clock.value) -> app.playCatchup(ch, p)
+                                p.start > clock.value -> app.showToast("${p.title} Starts At ${timeOf(p.start)}")
                                 else -> app.showToast("Catch-up Isn't Available For This Channel")
                             }
                         }

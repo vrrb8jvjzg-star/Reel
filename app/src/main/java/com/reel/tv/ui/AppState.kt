@@ -251,6 +251,8 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
 
     // ---- live TV ----
     fun playLive(ch: Channel, group: String) {
+        // The preview lets go of the stream now, before the player opens (one connection at a time).
+        com.reel.tv.data.live.LiveConn.stopAll()
         ctx.startActivity(
             Intent(ctx, LivePlayerActivity::class.java)
                 .putExtra(LivePlayerActivity.EXTRA_CHANNEL, ch.key)
@@ -260,6 +262,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
 
     fun playCatchup(ch: Channel, p: Programme) {
         val url = LiveStore.catchupUrl(ch, p) ?: return showToast("Catch-up Isn't Available For This Channel")
+        com.reel.tv.data.live.LiveConn.stopAll()
         ctx.startActivity(
             Intent(ctx, LivePlayerActivity::class.java)
                 .putExtra(LivePlayerActivity.EXTRA_CHANNEL, ch.key)

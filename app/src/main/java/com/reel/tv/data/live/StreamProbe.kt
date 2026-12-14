@@ -27,6 +27,8 @@ object StreamProbe {
         reader.setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.close() } }, Handler(Looper.getMainLooper()))
         val p = ExoPlayer.Builder(ctx).build()
         val st = State()
+        // Takes the one connection (stopping any preview); if something else takes it back, this test ends.
+        LiveConn.take(st) { st.failed = true; st.interrupted = true }
         try {
             p.volume = 0f
             p.setVideoSurface(reader.surface)
@@ -47,11 +49,12 @@ object StreamProbe {
             // Up to 10 s to start, then about 2 s of frames to time.
             while (!st.failed && System.currentTimeMillis() - t0 < 10_000 && (st.frames < 2 || System.currentTimeMillis() - st.firstFrameAt < 2_000)) delay(100)
         } finally {
+            LiveConn.drop(st)
             runCatching { p.release() }
             runCatching { reader.close() }
         }
         val ms = (if (st.firstFrameAt > 0) st.firstFrameAt else System.currentTimeMillis()) - t0
-        if (st.failed || st.frames < 2 && st.height == 0) return@withContext Result(false, ms, 0, 0, if (st.failed) "Didn't Load" else "No Picture")
+        if (st.failed || st.frames < 2 && st.height == 0) return@withContext Result(false, ms, 0, 0, when { st.interrupted -> "Interrupted"; st.failed -> "Didn't Load"; else -> "No Picture" })
         val fps = if (st.frames >= 10 && st.last > st.first) snap((st.frames - 1) * 1_000_000.0 / (st.last - st.first)) else 0
         val height = st.height
         val q = when { height >= 2000 -> "2160p"; height >= 1000 -> "1080p"; height >= 700 -> "720p"; height > 0 -> "${height}p"; else -> "?" }
@@ -64,6 +67,7 @@ object StreamProbe {
         @Volatile var frames = 0
         @Volatile var height = 0
         @Volatile var failed = false
+        @Volatile var interrupted = false
         @Volatile var firstFrameAt = 0L
     }
 

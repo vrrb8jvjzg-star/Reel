@@ -486,6 +486,14 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
         cats = com.reel.tv.data.live.ProviderIndex.categories().sortedBy { it.first.lowercase() }
         ready = all.isNotEmpty()
         if (ready) status = "${"%,d".format(all.size)} Channels"
+        // Out of date (over a day old): shown as it is straight away, and updated in the background.
+        val stale = playlists.filter { it.type == com.reel.tv.data.live.PlaylistType.XTREAM && com.reel.tv.data.live.ProviderIndex.isStale(it.id) }
+        if (ready && stale.isNotEmpty()) {
+            stale.forEach { runCatching { com.reel.tv.data.live.ProviderIndex.refresh(it) } }
+            all = com.reel.tv.data.live.ProviderIndex.load(playlists)
+            cats = com.reel.tv.data.live.ProviderIndex.categories().sortedBy { it.first.lowercase() }
+            if (all.isNotEmpty()) status = "${"%,d".format(all.size)} Channels"
+        }
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { com.reel.tv.data.live.ProviderIndex.release() } }
     LaunchedEffect(query, category, ready, lockVersion) {

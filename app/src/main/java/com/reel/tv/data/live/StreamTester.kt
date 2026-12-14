@@ -15,7 +15,14 @@ object StreamTester {
 
     private val client by lazy { Http.client.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build() }
 
-    suspend fun test(url: String, headers: Map<String, String>): Result = withContext(Dispatchers.IO) {
+    suspend fun test(url: String, headers: Map<String, String>): Result {
+        // Takes the one connection first, stopping any preview.
+        val me = Any()
+        withContext(Dispatchers.Main) { LiveConn.take(me) {} }
+        return try { run(url, headers) } finally { withContext(Dispatchers.Main) { LiveConn.drop(me) } }
+    }
+
+    private suspend fun run(url: String, headers: Map<String, String>): Result = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         runCatching {
             val rb = Request.Builder().url(url).header("User-Agent", headers["User-Agent"] ?: Http.UA)

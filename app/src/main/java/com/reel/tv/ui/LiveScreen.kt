@@ -80,6 +80,7 @@ import com.reel.tv.data.Prefs
 import com.reel.tv.data.live.Channel
 import com.reel.tv.data.live.Epg
 import com.reel.tv.data.live.LiveStore
+import com.reel.tv.data.live.LiveConn
 import com.reel.tv.data.live.Programme
 import com.reel.tv.player.LiveMedia
 import kotlinx.coroutines.delay
@@ -102,6 +103,16 @@ val TvIcon: ImageVector by lazy {
 private val hm = SimpleDateFormat("HH:mm", Locale.UK)
 fun timeOf(t: Long): String = hm.format(Date(t))
 fun timeRange(p: Programme) = "${timeOf(p.start)}–${timeOf(p.stop)}"
+
+/** The clock as state, for screens that want to read it only in the few places that move. */
+@Composable
+fun rememberClockState(periodMs: Long = 30_000): androidx.compose.runtime.State<Long> {
+    val now = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(periodMs) {
+        while (true) { delay(periodMs); now.longValue = System.currentTimeMillis() }
+    }
+    return now
+}
 
 @Composable
 fun rememberClock(periodMs: Long = 30_000): Long {
@@ -432,8 +443,11 @@ fun ChannelLogo(ch: Channel, modifier: Modifier = Modifier) {
 @Composable
 fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, showLogo: Boolean = true, delayMs: Long = 900) {
     val ctx = LocalContext.current
-    val player = remember { ExoPlayer.Builder(ctx).build() }
+    val player = remember { ExoPlayer.Builder(ctx).setLoadControl(LiveMedia.liveLoadControl()).build() }
     var showing by remember { mutableStateOf(false) }
+    // Bumped when you come back (from the player), so the preview starts again.
+    var resumed by remember { mutableStateOf(0) }
+    val stopPreview = remember { { player.stop(); player.clearMediaItems(); showing = false } }
     var ratio by remember { mutableFloatStateOf(16f / 9f) }
     val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(300), label = "previewAlpha")
 
@@ -445,21 +459,21 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
             }
         }
         player.addListener(l)
-        onDispose { player.removeListener(l); player.release() }
+        onDispose { player.removeListener(l); LiveConn.drop(player); player.release() }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) { player.stop(); showing = false } }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) { stopPreview(); LiveConn.drop(player) } else if (e == Lifecycle.Event.ON_START) resumed++ }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
-    LaunchedEffect(ch?.key, enabled) {
-        showing = false
-        player.stop()
-        player.clearMediaItems()
+    LaunchedEffect(ch?.key, enabled, resumed) {
+        stopPreview()
+        LiveConn.drop(player)
         if (ch == null || !enabled) return@LaunchedEffect
         delay(delayMs)
         val url = LiveStore.previewUrl(ch)
+        LiveConn.take(player, stopPreview)
         player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls = url.contains(".m3u8")))
         player.prepare()
         player.playWhenReady = true

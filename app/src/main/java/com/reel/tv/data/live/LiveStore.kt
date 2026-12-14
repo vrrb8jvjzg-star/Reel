@@ -26,7 +26,7 @@ object LiveStore {
     const val GROUP_ALL = "All channels"
 
     private const val CHANNELS_MAX_AGE = 24 * 3600_000L
-    private const val EPG_MAX_AGE = 12 * 3600_000L
+    private const val EPG_MAX_AGE = 4 * 3600_000L
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -114,6 +114,13 @@ object LiveStore {
         runCatching { migrateToMyChannels() }
         publish()
         refreshIfStale()
+        // While the app's open, the guide quietly tops itself up every few hours (from disk in between).
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(30 * 60_000L)
+                if (playlists.value.isNotEmpty() && System.currentTimeMillis() - Epg.updatedAt > EPG_MAX_AGE) runCatching { refreshGuideNow() }
+            }
+        }
     }.also { loadJob = it }
 
     private fun saveMeta() {
@@ -167,8 +174,8 @@ object LiveStore {
             val multi = lists.size > 1
             for (p in lists) {
                 if (p.type == PlaylistType.XTREAM) {
-                    // Xtream: only your own channels are kept; the full list is just indexed for search.
-                    if (ProviderIndex.isStale(p.id)) runCatching { ProviderIndex.refresh(p) }.onFailure { errors += (it.message ?: p.name) }
+                    // Xtream: only your own channels are kept. The provider's full list (57,000 channels) is only
+                    // fetched when you open Find Channels, never at start-up.
                     if (Prefs.vodOtherSources) runCatching { PlaylistLoader.load(p) }.onSuccess { r -> allVod += r.vod; r.serverTz?.let { serverTz[p.id] = it } }
                     continue
                 }

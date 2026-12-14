@@ -57,6 +57,7 @@ import com.reel.tv.data.Http
 import com.reel.tv.data.live.Channel
 import com.reel.tv.data.live.Epg
 import com.reel.tv.data.live.LiveStore
+import com.reel.tv.data.live.LiveConn
 import com.reel.tv.ui.Accent
 import com.reel.tv.ui.ChannelLogo
 import com.reel.tv.ui.Gold
@@ -78,12 +79,50 @@ object LiveMedia {
         DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
     )
 
+    /**
+     * Where each stream address last redirected to. Xtream links usually bounce to a stream server; going straight
+     * there next time saves a round trip on every channel change. Kept 20 minutes, as the final links often carry a
+     * short-lived token; a failed one is forgotten and the original tried again.
+     */
+    private val redirects = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private const val REDIRECT_TTL = 20 * 60_000L
+
+    fun redirectFor(url: String): String? = redirects[url]?.takeIf { System.currentTimeMillis() - it.second < REDIRECT_TTL }?.first
+    fun forgetRedirect(url: String): Boolean = redirects.remove(url) != null
+
+    private val client by lazy {
+        Http.client.newBuilder().addInterceptor { chain ->
+            val req = chain.request()
+            val res = chain.proceed(req)
+            val asked = req.header("X-Reel-Orig")
+            val final = res.request.url.toString()
+            if (asked != null && final != asked && res.isSuccessful) redirects[asked] = final to System.currentTimeMillis()
+            res
+        }.build()
+    }
+
+    /**
+     * Live: starts after 0.75 s of video (2.5 s is the default) and keeps 15–20 s ahead with nothing behind, so the
+     * picture comes up quickly and memory stays low. Stalls are covered by the switch to a backup stream.
+     */
+    fun liveLoadControl(): androidx.media3.exoplayer.LoadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+        .setBufferDurationsMs(15_000, 20_000, 750, 2_000)
+        .setBackBuffer(0, false)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+
     fun source(url: String, headers: Map<String, String>, hls: Boolean): MediaSource {
-        val ds = OkHttpDataSource.Factory(Http.client)
+        val ds = OkHttpDataSource.Factory(client)
             .setUserAgent(headers["User-Agent"] ?: Http.UA)
             .setDefaultRequestProperties(headers - "User-Agent")
+        // The first request is tagged with its original address, so where it ends up can be remembered.
+        val resolving = androidx.media3.datasource.ResolvingDataSource.Factory(ds) { spec ->
+            if (spec.uri.toString() != url) spec
+            else redirectFor(url)?.let { spec.withUri(android.net.Uri.parse(it)) }
+                ?: spec.withAdditionalHeaders(mapOf("X-Reel-Orig" to url))
+        }
         val item = MediaItem.Builder().setUri(url).apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
-        return DefaultMediaSourceFactory(ds, extractors).createMediaSource(item)
+        return DefaultMediaSourceFactory(resolving, extractors).createMediaSource(item)
     }
 }
 
@@ -100,6 +139,8 @@ class LivePlayerActivity : ComponentActivity() {
         const val EXTRA_CATCHUP_URL = "live.catchup_url"
         const val EXTRA_CATCHUP_TITLE = "live.catchup_title"
         private const val MAX_RETRIES = 5
+        /** Streams that failed this session, skipped next time (until one plays again). */
+        val deadStreams: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     }
 
     data class Ui(
@@ -113,6 +154,8 @@ class LivePlayerActivity : ComponentActivity() {
         val catchupTitle: String? = null,
         val bar: Boolean = false,
         val barIndex: Int = 0,
+        /** Connecting: the channel's logo and what's on are shown instead of a black screen. */
+        val loading: Boolean = false,
     )
 
     private lateinit var player: ExoPlayer
@@ -146,8 +189,11 @@ class LivePlayerActivity : ComponentActivity() {
             )
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(30_000)
+            .apply { if (intent.getStringExtra(EXTRA_CATCHUP_URL) == null) setLoadControl(LiveMedia.liveLoadControl()) }
             .build()
         player.addListener(listener)
+        // Only one stream at a time: this stops the preview (if it hasn't already stopped).
+        LiveConn.take(this) { player.stop() }
 
         catchupUrl = intent.getStringExtra(EXTRA_CATCHUP_URL)
         playerView = PlayerView(this).apply {
@@ -221,9 +267,10 @@ class LivePlayerActivity : ComponentActivity() {
     }
 
     private fun start(ch: Channel) {
-        hls = ch.url.contains(".m3u8")
         retries = 0
-        streamIdx = 0
+        // Streams that failed earlier this session are skipped (unless every one has).
+        streamIdx = urlsOf(ch).indexOfFirst { it !in deadStreams }.coerceAtLeast(0)
+        hls = urlsOf(ch)[streamIdx].contains(".m3u8")
         LiveStore.markWatched(ch)
         load(ch)
     }
@@ -241,6 +288,8 @@ class LivePlayerActivity : ComponentActivity() {
         playedSinceLoad = false
         stalls.clear()
         val url = urlsOf(ch).getOrElse(streamIdx) { ch.url }
+        LiveConn.take(this) { player.stop() }
+        if (!ui.value.loading) ui.value = ui.value.copy(loading = true)
         player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls || url.contains(".m3u8")))
         player.prepare()
         player.playWhenReady = true
@@ -250,7 +299,10 @@ class LivePlayerActivity : ComponentActivity() {
     private fun nextStream(ch: Channel, why: String): Boolean {
         val urls = urlsOf(ch)
         if (urls.size < 2) return false
-        streamIdx = (streamIdx + 1) % urls.size
+        deadStreams += urls[streamIdx]
+        // On to the next stream that hasn't failed this session; if they all have, simply the next one.
+        val order = (1 until urls.size).map { (streamIdx + it) % urls.size }
+        streamIdx = order.firstOrNull { urls[it] !in deadStreams } ?: order.first()
         hls = urls[streamIdx].contains(".m3u8")
         flash(if (streamIdx == 0) "Back To The Main Stream" else "$why · Switching To Backup $streamIdx")
         load(ch)
@@ -258,6 +310,10 @@ class LivePlayerActivity : ComponentActivity() {
     }
 
     private val listener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            if (ui.value.loading) ui.value = ui.value.copy(loading = false)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) retries = 0
         }
@@ -266,7 +322,10 @@ class LivePlayerActivity : ComponentActivity() {
             // A stream is treated as broken (on to the next one) if it stalls for 5 seconds, or stalls 3 times
             // within a minute.
             stallJob?.cancel()
-            if (state == Player.STATE_READY) playedSinceLoad = true
+            if (state == Player.STATE_READY) {
+                playedSinceLoad = true
+                list.getOrNull(index)?.let { urlsOf(it).getOrNull(streamIdx) }?.let { deadStreams -= it }
+            }
             if (state == Player.STATE_BUFFERING && catchupUrl == null) {
                 val ch = list.getOrNull(index) ?: return
                 if (playedSinceLoad) {
@@ -290,6 +349,9 @@ class LivePlayerActivity : ComponentActivity() {
             }
             val ch = if (catchupUrl == null) list.getOrNull(index) else null
             if (ch == null) { flash("Can't Play This (${error.errorCodeName})"); return }
+            // A remembered stream server that's stopped answering: forget it and go via the usual address.
+            val url = urlsOf(ch).getOrNull(streamIdx)
+            if (url != null && LiveMedia.forgetRedirect(url)) { load(ch); return }
             val parsingError = error.errorCode in 3001..3004
             if (parsingError && !hls) {
                 // Some providers serve HLS from URLs with no .m3u8 extension.
@@ -451,10 +513,11 @@ class LivePlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (catchupUrl == null) player.stop() else player.pause()
+        if (catchupUrl == null) { player.stop(); LiveConn.drop(this) } else player.pause()
     }
 
     override fun onDestroy() {
+        LiveConn.drop(this)
         player.release()
         super.onDestroy()
     }
@@ -466,6 +529,16 @@ private val LIVE_BAR = listOf("last", "list", "guide", "fav")
 private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
     Box(Modifier.fillMaxSize()) {
         val ch = u.channel
+
+        // Connecting: logo and what's on, on black (rather than a black screen and a spinner).
+        if (u.loading && ch != null && u.catchupTitle == null) {
+            Column(Modifier.fillMaxSize().background(Color.Black), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                ChannelLogo(ch, Modifier.width(220.dp).height(124.dp))
+                Spacer(Modifier.height(18.dp))
+                Text(ch.name, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Epg.now(ch, u.clock)?.let { Text(it.title, color = TextSecondary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
 
         if (u.banner && ch != null) {
             val now = Epg.now(ch, u.clock)
