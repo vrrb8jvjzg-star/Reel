@@ -582,7 +582,11 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
         }
     }
     picking?.let { g ->
-        AddToCategory("Add “${g.title}” To…", onDismiss = { picking = null }) { group ->
+        AddToCategory("Add “${g.title}” To…", onDismiss = { picking = null }, similarTo = g.title, onMerge = { key ->
+            LiveStore.addStreams(key, chosen ?: g.entries)
+            note = "Added ${chosen?.size ?: g.entries.size} Streams To ${LiveStore.myChannel(key)?.name}"
+            picking = null
+        }) { group ->
             LiveStore.addChannel(g, group, chosen)
             note = "Added ${g.title} · ${chosen?.size ?: g.entries.size} Streams"
             picking = null
@@ -602,8 +606,14 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
 
 /** Pick one of your categories (or make a new one). */
 @Composable
-private fun AddToCategory(title: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+private fun AddToCategory(title: String, onDismiss: () -> Unit, similarTo: String? = null, onMerge: ((String) -> Unit)? = null, onPick: (String) -> Unit) {
     val groups by LiveStore.customGroups.collectAsState()
+    val mine by LiveStore.myChannels.collectAsState()
+    // Your channels with a similar name first (providers spell the same channel several ways).
+    val words = similarTo.orEmpty().lowercase().split(' ').filter { it.length > 2 }
+    val channels = remember(mine, similarTo) {
+        mine.sortedByDescending { m -> words.count { m.name.lowercase().contains(it) } }
+    }
     var naming by remember { mutableStateOf(false) }
     SidePanel(onDismiss) {
         Text(title, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2)
@@ -612,6 +622,12 @@ private fun AddToCategory(title: String, onDismiss: () -> Unit, onPick: (String)
         LazyColumn {
             item { PanelButton("New Category…", focusRequester = fr) { naming = true } }
             items(groups, key = { it.id }) { g -> PanelButton(g.name, "${g.keys.size} Channels") { onPick(LiveStore.CUSTOM_PREFIX + g.id) } }
+            if (onMerge != null && channels.isNotEmpty()) {
+                item { PanelLabel("Or Add As Backups To One Of Your Channels") }
+                items(channels, key = { "m" + it.id }) { m ->
+                    PanelButton(m.name, "${m.streams.size} streams · re-sorted by quality and frame rate", image = m.logo) { onMerge(m.key) }
+                }
+            }
         }
     }
     if (naming) NameDialog("New Category", "", onDismiss = { naming = false }) { name -> naming = false; onPick(LiveStore.createGroup(name)) }
