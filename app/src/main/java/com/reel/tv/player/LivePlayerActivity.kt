@@ -266,8 +266,11 @@ class LivePlayerActivity : ComponentActivity() {
         }
     }
 
+    private val redirectRetried = HashSet<String>()
+
     private fun start(ch: Channel) {
         retries = 0
+        redirectRetried.clear()
         // Streams that failed earlier this session are skipped (unless every one has).
         streamIdx = urlsOf(ch).indexOfFirst { it !in deadStreams }.coerceAtLeast(0)
         hls = urlsOf(ch)[streamIdx].contains(".m3u8")
@@ -351,7 +354,10 @@ class LivePlayerActivity : ComponentActivity() {
             if (ch == null) { flash("Can't Play This (${error.errorCodeName})"); return }
             // A remembered stream server that's stopped answering: forget it and go via the usual address.
             val url = urlsOf(ch).getOrNull(streamIdx)
-            if (url != null && LiveMedia.forgetRedirect(url)) { load(ch); return }
+            // (Connection errors only, and once per stream, so it can never go round in circles.)
+            if (url != null && error.errorCode in 2000..2999 && url !in redirectRetried && LiveMedia.forgetRedirect(url)) {
+                redirectRetried += url; load(ch); return
+            }
             val parsingError = error.errorCode in 3001..3004
             if (parsingError && !hls) {
                 // Some providers serve HLS from URLs with no .m3u8 extension.
