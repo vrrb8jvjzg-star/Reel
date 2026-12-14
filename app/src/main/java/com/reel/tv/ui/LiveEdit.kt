@@ -279,7 +279,9 @@ fun ChannelEditor(ch: Channel, onDismiss: () -> Unit) {
     LaunchedEffect(searchKey) {
         searching = true
         val term = query.ifBlank { original.name }
-        results = listOfNotNull(original.logo) + runCatching { Logos.search(term, all) }.getOrDefault(emptyList())
+        // The channel's own logo straight away; the collection's matches follow when found.
+        results = listOfNotNull(ch.logo, original.logo).distinct()
+        results = listOfNotNull(ch.logo, original.logo) + runCatching { Logos.search(term, all) }.getOrDefault(emptyList())
         results = results.distinct()
         searching = false
     }

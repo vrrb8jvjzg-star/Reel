@@ -218,7 +218,9 @@ fun LiveScreen(app: AppState) {
         // ---- preview + programme info
         Column(Modifier.weight(1f).fillMaxHeight()) {
             LivePreview(
-                focused, enabled = previewOn && Prefs.livePreview && finder == null && streamsFor == null && addStreamsTo == null,
+                // Paused while any menu or editor is open: the preview plus a panel was too much for this TV.
+                focused, enabled = previewOn && Prefs.livePreview && finder == null && streamsFor == null && addStreamsTo == null &&
+                    menuFor == null && editing == null && categoriesFor == null && groupMenu == null && renaming == null && !creating,
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
             )
             Spacer(Modifier.height(12.dp))
