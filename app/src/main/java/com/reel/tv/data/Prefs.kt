@@ -176,8 +176,9 @@ object Prefs {
         set(v) = putStr("link_lang", v)
     /** Mbit/s, 0 = no limit. */
     var maxBitrate: Int
-        get() = str("max_bitrate", "0").toIntOrNull() ?: 0
-        set(v) = putStr("max_bitrate", v.toString())
+        // 70 Mbit/s by default (Dec 2026): higher-bitrate files overwhelmed this TV's Dolby Vision decoder.
+        get() = (if (str("max_bitrate_v2", "") == "") "70" else str("max_bitrate", "70")).toIntOrNull() ?: 70
+        set(v) { putStr("max_bitrate", v.toString()); putStr("max_bitrate_v2", "1") }
 
     var hdrPref: String
         get() = str("hdr_pref", "PREFER_DV")
