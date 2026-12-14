@@ -143,10 +143,12 @@ fun LiveScreen(app: AppState) {
 
     val custom by LiveStore.customGroups.collectAsState()
     val hidden by LiveStore.hiddenGroups.collectAsState()
-    val groups = remember(channels, custom, hidden) { LiveStore.groups() }
+    val providerCats by LiveStore.providerCats.collectAsState()
+    val catVersion by LiveStore.catVersion.collectAsState()
+    val groups = remember(channels, custom, hidden, providerCats) { LiveStore.groups() }
     var group by rememberSaveable { mutableStateOf(if (favs.isNotEmpty()) LiveStore.GROUP_FAVOURITES else LiveStore.GROUP_ALL) }
     LaunchedEffect(groups) { if (group !in groups) group = LiveStore.GROUP_ALL }
-    val list = remember(channels, group, favs, recents, custom) { LiveStore.channelsIn(group) }
+    val list = remember(channels, group, favs, recents, custom, catVersion) { LiveStore.channelsIn(group) }
 
     // Channel and category management (UHF-style)
     var menuFor by remember { mutableStateOf<Channel?>(null) }
@@ -447,6 +449,8 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
     var showing by remember { mutableStateOf(false) }
     // Bumped when you come back (from the player), so the preview starts again.
     var resumed by remember { mutableStateOf(0) }
+    // The first preview starts straight away; after that a short pause, so scrolling stays quick.
+    var startedOnce by remember { mutableStateOf(false) }
     val stopPreview = remember { { player.stop(); player.clearMediaItems(); showing = false } }
     var ratio by remember { mutableFloatStateOf(16f / 9f) }
     val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(300), label = "previewAlpha")
@@ -471,7 +475,8 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
         stopPreview()
         LiveConn.drop(player)
         if (ch == null || !enabled) return@LaunchedEffect
-        delay(delayMs)
+        delay(if (startedOnce) delayMs else 0L)
+        startedOnce = true
         val url = LiveStore.previewUrl(ch)
         LiveConn.take(player, stopPreview)
         player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls = url.contains(".m3u8")))

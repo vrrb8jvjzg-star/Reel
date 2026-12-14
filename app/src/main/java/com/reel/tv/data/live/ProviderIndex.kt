@@ -97,7 +97,7 @@ object ProviderIndex {
                 }
             }
         }
-        if (n > 0) { tmp.renameTo(file(p.id)); loaded = null } else tmp.delete()
+        if (n > 0) { tmp.renameTo(file(p.id)); loaded = null; catNames = null } else tmp.delete()
     }
 
     private fun JsonReader.str(): String = when (peek()) {
@@ -121,6 +121,36 @@ object ProviderIndex {
         }
         upper = Array(out.size) { norm(out[it].name) }
         loaded = out
+        out
+    }
+
+    /** Category names in the provider's order, read straight from the saved index (without loading it all). */
+    @Volatile private var catNames: List<String>? = null
+    suspend fun categoryNames(playlists: List<Playlist>): List<String> = withContext(Dispatchers.IO) {
+        catNames?.let { return@withContext it }
+        val out = LinkedHashSet<String>()
+        for (p in playlists.filter { it.type == PlaylistType.XTREAM }) {
+            val f = file(p.id)
+            if (!f.exists()) continue
+            f.forEachLine { line ->
+                val a = line.indexOf('\t'); val b = if (a < 0) -1 else line.indexOf('\t', a + 1)
+                if (b > 0) { val e = line.indexOf('\t', b + 1); out += if (e < 0) line.substring(b + 1) else line.substring(b + 1, e) }
+            }
+        }
+        out.toList().also { catNames = it }
+    }
+
+    /** The streams in one category, read straight from the saved index. */
+    suspend fun entriesIn(playlists: List<Playlist>, cat: String): List<Entry> = withContext(Dispatchers.IO) {
+        val out = ArrayList<Entry>()
+        for (p in playlists.filter { it.type == PlaylistType.XTREAM }) {
+            val f = file(p.id)
+            if (!f.exists()) continue
+            f.forEachLine { line ->
+                val c = line.split('\t')
+                if (c.size >= 3 && c[2] == cat) out += Entry(p.id, c[0], c[1], c[2], c.getOrNull(3)?.ifBlank { null }, c.getOrNull(4)?.ifBlank { null })
+            }
+        }
         out
     }
 

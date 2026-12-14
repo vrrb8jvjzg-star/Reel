@@ -103,9 +103,7 @@ object LiveStore {
     fun ensureLoaded(): kotlinx.coroutines.Job = loadJob ?: scope.launch {
         val dir = filesDir ?: return@launch
         // Each part on its own: one failing must never leave Live TV empty.
-        runCatching { Epg.init(dir) }
-        runCatching { Logos.init(dir) }
-        runCatching { Vod.init(dir) }
+        // Your channels first, so Live TV and its preview can start; the guide, logos and films follow.
         runCatching {
             val o = JSONObject(channelsFile.readText())
             channelsUpdatedAt = o.optLong("at")
@@ -113,6 +111,10 @@ object LiveStore {
         }
         runCatching { migrateToMyChannels() }
         publish()
+        runCatching { Epg.init(dir) }
+        runCatching { Logos.init(dir) }
+        runCatching { loadProviderCats() }
+        runCatching { Vod.init(dir) }
         refreshIfStale()
         // While the app's open, the guide quietly tops itself up every few hours (from disk in between).
         scope.launch {
@@ -255,8 +257,49 @@ object LiveStore {
 
     fun isCustom(group: String) = group.startsWith(CUSTOM_PREFIX)
 
+    /** The provider's categories you haven't locked, shown under All Channels: keyed "⊞<name>". */
+    const val PROVIDER_PREFIX = "⊞"
+    fun isProviderCat(group: String) = group.startsWith(PROVIDER_PREFIX)
+    val providerCats = MutableStateFlow<List<String>>(emptyList())
+    /** Bumped when a provider category's channels have been read in. */
+    val catVersion = MutableStateFlow(0)
+    private val catCache = java.util.concurrent.ConcurrentHashMap<String, List<Channel>>()
+    private val catLoading = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    suspend fun loadProviderCats() {
+        val all = ProviderIndex.categoryNames(playlists.value)
+        providerCats.value = all.filter { it !in ProviderIndex.locked }
+    }
+
+    private fun providerChannels(name: String): List<Channel> {
+        catCache[name]?.let { return it }
+        if (catLoading.add(name)) scope.launch {
+            runCatching {
+                val es = ProviderIndex.entriesIn(playlists.value, name)
+                catCache[name] = es.mapIndexedNotNull { i, e ->
+                    val p = playlists.value.firstOrNull { it.id == e.pid } ?: return@mapIndexedNotNull null
+                    val ext = if (Prefs.liveHls) "m3u8" else "ts"
+                    Channel(
+                        key = "px:${e.pid}:${e.sid}", playlistId = e.pid, name = e.name, group = PROVIDER_PREFIX + name,
+                        logo = e.icon, url = "${p.server}/live/${p.username}/${p.password}/${e.sid}.$ext",
+                        epgId = e.epg, number = i + 1, catchupDays = 0, streamId = e.sid,
+                    )
+                }
+                catVersion.value++
+            }
+            catLoading.remove(name)
+        }
+        return emptyList()
+    }
+
+    /** Locks one of the provider's categories (from its menu): it leaves the list and search. */
+    fun lockProviderCategory(group: String) {
+        setLockedCategories(ProviderIndex.locked + group.removePrefix(PROVIDER_PREFIX))
+    }
+
     fun groupLabel(group: String): String = when {
         isCustom(group) -> customGroups.value.firstOrNull { CUSTOM_PREFIX + it.id == group }?.name ?: "Category"
+        isProviderCat(group) -> group.removePrefix(PROVIDER_PREFIX)
         group == GROUP_ALL -> "All Channels"
         group == GROUP_FAVOURITES -> "Favourites"
         group == GROUP_RECENT -> "Recently Watched"
@@ -267,7 +310,7 @@ object LiveStore {
     fun groups(): List<String> {
         val base = listOf(GROUP_FAVOURITES, GROUP_ALL)
         val custom = customGroups.value.map { CUSTOM_PREFIX + it.id }.filter { it !in hiddenGroups.value }
-        return base + custom + providerGroups().filter { it !in hiddenGroups.value }
+        return base + custom + providerCats.value.map { PROVIDER_PREFIX + it } + providerGroups().filter { it !in hiddenGroups.value }
     }
 
     fun providerGroups(): List<String> = raw.map { it.group }.distinct()
@@ -276,6 +319,7 @@ object LiveStore {
         val all = channels.value
         return when {
             group == GROUP_ALL -> all
+            isProviderCat(group) -> providerChannels(group.removePrefix(PROVIDER_PREFIX))
             group == GROUP_FAVOURITES -> all.filter { it.key in favourites.value }
             group == GROUP_RECENT -> {
                 val byKey = all.associateBy { it.key }
@@ -334,6 +378,8 @@ object LiveStore {
     fun setLockedCategories(cats: Set<String>) {
         ProviderIndex.locked = cats
         sp.edit().putStringSet("locked_cats", cats).apply()
+        providerCats.value = providerCats.value.filter { it !in cats }
+        scope.launch { runCatching { loadProviderCats() } }
     }
 
     fun setGuideStream(key: String, s: StreamRef) {

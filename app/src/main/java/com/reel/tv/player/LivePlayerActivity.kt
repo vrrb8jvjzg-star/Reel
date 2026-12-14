@@ -80,28 +80,6 @@ object LiveMedia {
     )
 
     /**
-     * Where each stream address last redirected to. Xtream links usually bounce to a stream server; going straight
-     * there next time saves a round trip on every channel change. Kept 20 minutes, as the final links often carry a
-     * short-lived token; a failed one is forgotten and the original tried again.
-     */
-    private val redirects = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
-    private const val REDIRECT_TTL = 20 * 60_000L
-
-    fun redirectFor(url: String): String? = redirects[url]?.takeIf { System.currentTimeMillis() - it.second < REDIRECT_TTL }?.first
-    fun forgetRedirect(url: String): Boolean = redirects.remove(url) != null
-
-    private val client by lazy {
-        Http.client.newBuilder().addInterceptor { chain ->
-            val req = chain.request()
-            val res = chain.proceed(req)
-            val asked = req.header("X-Reel-Orig")
-            val final = res.request.url.toString()
-            if (asked != null && final != asked && res.isSuccessful) redirects[asked] = final to System.currentTimeMillis()
-            res
-        }.build()
-    }
-
-    /**
      * Live: starts after 0.75 s of video (2.5 s is the default) and keeps 15–20 s ahead with nothing behind, so the
      * picture comes up quickly and memory stays low. Stalls are covered by the switch to a backup stream.
      */
@@ -112,17 +90,11 @@ object LiveMedia {
         .build()
 
     fun source(url: String, headers: Map<String, String>, hls: Boolean): MediaSource {
-        val ds = OkHttpDataSource.Factory(client)
+        val ds = OkHttpDataSource.Factory(Http.client)
             .setUserAgent(headers["User-Agent"] ?: Http.UA)
             .setDefaultRequestProperties(headers - "User-Agent")
-        // The first request is tagged with its original address, so where it ends up can be remembered.
-        val resolving = androidx.media3.datasource.ResolvingDataSource.Factory(ds) { spec ->
-            if (spec.uri.toString() != url) spec
-            else redirectFor(url)?.let { spec.withUri(android.net.Uri.parse(it)) }
-                ?: spec.withAdditionalHeaders(mapOf("X-Reel-Orig" to url))
-        }
         val item = MediaItem.Builder().setUri(url).apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
-        return DefaultMediaSourceFactory(resolving, extractors).createMediaSource(item)
+        return DefaultMediaSourceFactory(ds, extractors).createMediaSource(item)
     }
 }
 
@@ -266,11 +238,8 @@ class LivePlayerActivity : ComponentActivity() {
         }
     }
 
-    private val redirectRetried = HashSet<String>()
-
     private fun start(ch: Channel) {
         retries = 0
-        redirectRetried.clear()
         // Streams that failed earlier this session are skipped (unless every one has).
         streamIdx = urlsOf(ch).indexOfFirst { it !in deadStreams }.coerceAtLeast(0)
         hls = urlsOf(ch)[streamIdx].contains(".m3u8")
@@ -352,12 +321,6 @@ class LivePlayerActivity : ComponentActivity() {
             }
             val ch = if (catchupUrl == null) list.getOrNull(index) else null
             if (ch == null) { flash("Can't Play This (${error.errorCodeName})"); return }
-            // A remembered stream server that's stopped answering: forget it and go via the usual address.
-            val url = urlsOf(ch).getOrNull(streamIdx)
-            // (Connection errors only, and once per stream, so it can never go round in circles.)
-            if (url != null && error.errorCode in 2000..2999 && url !in redirectRetried && LiveMedia.forgetRedirect(url)) {
-                redirectRetried += url; load(ch); return
-            }
             val parsingError = error.errorCode in 3001..3004
             if (parsingError && !hls) {
                 // Some providers serve HLS from URLs with no .m3u8 extension.

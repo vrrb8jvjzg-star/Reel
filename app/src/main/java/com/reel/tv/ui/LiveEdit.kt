@@ -222,7 +222,12 @@ fun CategoryMenu(group: String, onRename: () -> Unit, onMove: () -> Unit, onDism
         Spacer(Modifier.height(10.dp))
         val fr = rememberAutoFocus()
         LazyColumn {
-            item { PanelButton("Lock Category", "Unlock It In Settings › Live TV", focusRequester = fr) { LiveStore.hideGroup(group); onDismiss() } }
+            item {
+                PanelButton("Lock Category", if (LiveStore.isProviderCat(group)) "Unlock It In Find Channels › Lock Categories" else "Unlock It In Settings › Live TV", focusRequester = fr) {
+                    if (LiveStore.isProviderCat(group)) LiveStore.lockProviderCategory(group) else LiveStore.hideGroup(group)
+                    onDismiss()
+                }
+            }
             if (custom) {
                 item { PanelButton("Rename", onClick = onRename) }
                 item { PanelButton("Move Up Or Down", "▲ ▼ To Move, Then OK", onClick = onMove) }
@@ -480,6 +485,7 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
             status = "Fetching The Provider's Channel List (First Time Only)…"
             playlists.filter { it.type == com.reel.tv.data.live.PlaylistType.XTREAM }.forEach {
                 runCatching { com.reel.tv.data.live.ProviderIndex.refresh(it) }.onFailure { e -> status = e.message ?: "Couldn't Load The Channel List" }
+                runCatching { com.reel.tv.data.live.LiveStore.loadProviderCats() }
             }
             all = com.reel.tv.data.live.ProviderIndex.load(playlists)
         }
@@ -490,6 +496,7 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
         val stale = playlists.filter { it.type == com.reel.tv.data.live.PlaylistType.XTREAM && com.reel.tv.data.live.ProviderIndex.isStale(it.id) }
         if (ready && stale.isNotEmpty()) {
             stale.forEach { runCatching { com.reel.tv.data.live.ProviderIndex.refresh(it) } }
+            runCatching { com.reel.tv.data.live.LiveStore.loadProviderCats() }
             all = com.reel.tv.data.live.ProviderIndex.load(playlists)
             cats = com.reel.tv.data.live.ProviderIndex.categories().sortedBy { it.first.lowercase() }
             if (all.isNotEmpty()) status = "${"%,d".format(all.size)} Channels"
