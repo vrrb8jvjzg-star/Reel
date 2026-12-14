@@ -73,6 +73,9 @@ fun GuideScreen(app: AppState, group: String) {
     // What's focused, for the preview and details at the top.
     var focusCh by remember { mutableStateOf<Channel?>(null) }
     var focusProg by remember { mutableStateOf<Programme?>(null) }
+    // The preview stays on the top channel (or the one picked with OK) while moving around.
+    var previewCh by remember { mutableStateOf<Channel?>(null) }
+    val previewing = previewCh ?: list.firstOrNull()
     // Each row's "on now" cell, so ▲ ▼ land on what's showing rather than the first programme.
     val liveFocus = remember { HashMap<String, FocusRequester>() }
 
@@ -91,7 +94,7 @@ fun GuideScreen(app: AppState, group: String) {
         Column(Modifier.fillMaxSize()) {
             // ---- preview and details of the focused channel
             Row(Modifier.height(150.dp).padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                LivePreview(focusCh, enabled = Prefs.livePreview, modifier = Modifier.width(250.dp).height(140.dp).clip(RoundedCornerShape(10.dp)), delayMs = 700)
+                LivePreview(previewing, enabled = Prefs.livePreview, modifier = Modifier.width(250.dp).height(140.dp).clip(RoundedCornerShape(10.dp)), delayMs = 700)
                 Spacer(Modifier.width(18.dp))
                 Column(Modifier.weight(1f)) {
                     focusCh?.let { Text("${it.number}  ${it.name}", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
@@ -134,6 +137,7 @@ fun GuideScreen(app: AppState, group: String) {
                             else list.getOrNull(i + dir)?.let { n -> runCatching { liveFocus[n.key]?.requestFocus() }.isSuccess && liveFocus[n.key] != null } ?: false
                         },
                         onFocusCell = { p -> focusCh = ch; focusProg = p },
+                        onWatch = { if (ch.key == previewing?.key) app.playLive(ch, group) else previewCh = ch },
                     )
                 }
             }
@@ -172,6 +176,7 @@ private fun GuideRow(
     liveRequester: FocusRequester,
     onVertical: (Int) -> Boolean,
     onFocusCell: (Programme?) -> Unit,
+    onWatch: () -> Unit,
 ) {
     val windowEnd = windowStart + SPAN
     Row(Modifier.height(56.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -188,7 +193,7 @@ private fun GuideRow(
                     x = 0.dp, w = gridW - 2.dp, live = true, past = false, catchup = false,
                     atLeft = true, atRight = true, canGoBack = canGoBack, isDefault = isFirst, onShift = onShift,
                     requester = liveRequester, onVertical = onVertical, onFocused = { onFocusCell(null) },
-                ) { app.playLive(ch, group) }
+                ) { onWatch() }
             } else {
                 progs.forEach { p ->
                     key(p.start) {
@@ -207,7 +212,7 @@ private fun GuideRow(
                             requester = if (live) liveRequester else null, onVertical = onVertical, onFocused = { onFocusCell(p) },
                         ) {
                             when {
-                                live -> app.playLive(ch, group)
+                                live -> onWatch()
                                 catchup -> app.playCatchup(ch, p)
                                 p.start > now -> app.showToast("${p.title} Starts At ${timeOf(p.start)}")
                                 else -> app.showToast("Catch-up Isn't Available For This Channel")

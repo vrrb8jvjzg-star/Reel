@@ -154,6 +154,8 @@ fun LiveScreen(app: AppState) {
         onDispose { lifecycle.removeObserver(obs) }
     }
 
+    // The preview stays on the top channel (or the one picked with OK) while scrolling.
+    var previewCh by remember(group) { mutableStateOf<Channel?>(null) }
     val channelState = rememberLazyListState()
     var lastGroup by rememberSaveable { mutableStateOf(group) }
     LaunchedEffect(group) {
@@ -210,7 +212,11 @@ fun LiveScreen(app: AppState) {
                         isDefault = i == 0,
                         onFocus = { focused = c },
                         onMenu = { menuFor = c },
-                        onClick = { previewOn = false; app.playLive(c, group) },
+                        // OK once previews the channel; OK on the channel already previewing watches it.
+                        onClick = {
+                            if (c.key == (previewCh ?: list.firstOrNull())?.key) { previewOn = false; app.playLive(c, group) }
+                            else previewCh = c
+                        },
                     )
                 }
             }
@@ -221,7 +227,7 @@ fun LiveScreen(app: AppState) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             LivePreview(
                 // Paused while any menu or editor is open: the preview plus a panel was too much for this TV.
-                focused, enabled = previewOn && Prefs.livePreview && finder == null && streamsFor == null && addStreamsTo == null &&
+                previewCh ?: list.firstOrNull(), enabled = previewOn && Prefs.livePreview && finder == null && streamsFor == null && addStreamsTo == null &&
                     menuFor == null && editing == null && categoriesFor == null && groupMenu == null && renaming == null && !creating,
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
             )
