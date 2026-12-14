@@ -1012,13 +1012,9 @@ class PlayerActivity : ComponentActivity() {
             "links" -> openPanel(HudPanel.LINKS)
             "options" -> openPanel(HudPanel.OPTIONS)
             "aspect" -> {
-                val (mode, name) = when (playerView.resizeMode) {
-                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Zoom (fill the screen)"
-                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretch"
-                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit (original)"
-                }
-                playerView.resizeMode = mode
-                flash("Aspect: $name")
+                aspectMode = (aspectMode + 1) % 3
+                applyAspect()
+                flash("Aspect: " + listOf("Fit (Original)", "Zoom (Fill The Screen)", "Stretch (Fill The Screen)")[aspectMode])
             }
         }
     }
@@ -1064,10 +1060,6 @@ class PlayerActivity : ComponentActivity() {
             add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
                 Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
             }))
-            add(PanelItem("In Black Bars", "For this title · when the picture has black bars", toggle = barsChosen(), action = {
-                barsKey()?.let { Prefs.storeLookup(it, if (barsChosen()) "0" else "1") }
-                barFraction = -1f; refreshPanel()
-            }))
             add(PanelItem("Background box", toggle = Prefs.subtitleBackground, action = {
                 Prefs.subtitleBackground = !Prefs.subtitleBackground; applySubtitleStyle(); refreshPanel()
             }))
@@ -1091,8 +1083,6 @@ class PlayerActivity : ComponentActivity() {
 
     /** The bottom black bar, as a share of the screen's height (from the frame shape plus bars inside the file). */
     private var barFraction = 0f
-    private fun barsKey() = req?.let { "barsubs:${it.title.type}:${it.title.tmdbId}" }
-    private fun barsChosen() = barsKey()?.let { Prefs.lookup(it) == "1" } == true
 
     /**
      * Works out the black bars: those from the picture's shape (a 2.39:1 film on a 16:9 screen), and those inside
@@ -1112,14 +1102,39 @@ class PlayerActivity : ComponentActivity() {
                         if (w <= 0 || h <= 0 || va <= w / h) 0f else ((h - w / va) / 2f) / h
                     }
                 }.getOrDefault(0f)
-                // Bars inside the file can't be seen (the TV won't let the app copy the video picture), so those
-                // are the per-show "In Black Bars" choice in the subtitle options.
-                val manual = if (barsChosen()) 0.125f else 0f
-                val total = maxOf(shapeBar, manual)
+                val total = shapeBar
                 if (kotlin.math.abs(total - barFraction) > 0.01f) { barFraction = total; applySubtitleStyle() }
                 delay(1_000)
             }
         }
+    }
+
+    /** 0 Fit, 1 Zoom, 2 Stretch. */
+    private var aspectMode = 0
+
+    /**
+     * Zoom and Stretch fill the screen. Most files are 16:9 with any black bars inside the picture, which the
+     * player's own modes can't remove (that's why Stretch did nothing): the picture is enlarged past the screen
+     * edges instead, by the amount a widescreen film's bars take up.
+     */
+    private fun applyAspect() {
+        val frame = playerView.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame) ?: return
+        val vs = player.videoSize
+        val va = if (vs.height > 0) vs.width * vs.pixelWidthHeightRatio / vs.height else 16f / 9f
+        val baked = kotlin.math.abs(va - 16f / 9f) < 0.08f // a 16:9 file: bars (if any) are in the picture
+        val w = playerView.width; val h = playerView.height
+        val k = 1.34f // 16:9 → 2.39:1
+        val lp = android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER)
+        when {
+            aspectMode == 0 -> playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            !baked -> playerView.resizeMode = if (aspectMode == 1) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FILL
+            else -> {
+                playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                lp.width = if (aspectMode == 1) (w * k).toInt() else w
+                lp.height = (h * k).toInt()
+            }
+        }
+        frame.layoutParams = lp
     }
 
     private fun applySubtitleStyle() {
@@ -1127,16 +1142,18 @@ class PlayerActivity : ComponentActivity() {
         // Streaming-service look: clean white medium-weight text (Jost, an open-licence font in the Futura style),
         // a soft shadow, a little smaller than Android's default and sitting low in the picture.
         val scale = listOf(0.7f, 0.85f, 1.05f, 1.3f)[Prefs.subtitleSize.coerceIn(0, 3)]
-        val normal = SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale
-        // A film with black bars big enough for two lines: the subtitles go in the bottom bar, never half on the picture.
+        // One placement that suits nearly everything: two lines at Medium fit inside the bottom 12% of the screen,
+        // which is the black bar of a widescreen (2.39:1) film or show, even when the bars are part of the file and
+        // can't be detected. On a full 16:9 picture they simply sit low, as on the streaming services.
+        val normal = 0.042f * scale / 0.85f
         val bar = barFraction
-        if (bar >= 0.085f) {
+        if (bar >= 0.14f) {
+            // Even wider bars (seen from the picture's shape): centred a little higher inside the bar.
             sv.setFractionalTextSize(minOf(normal, bar * 0.40f))
-            sv.setBottomPaddingFraction(bar * 0.16f)
+            sv.setBottomPaddingFraction(bar * 0.2f)
         } else {
             sv.setFractionalTextSize(normal)
-            // Bars too small to hold them: the subtitles sit wholly on the picture, just above the bar.
-            sv.setBottomPaddingFraction(maxOf(0.07f, bar + 0.025f))
+            sv.setBottomPaddingFraction(0.022f)
         }
         val face = runCatching { androidx.core.content.res.ResourcesCompat.getFont(this, com.reel.tv.R.font.subtitle_jost_medium) }.getOrNull()
         sv.setStyle(
