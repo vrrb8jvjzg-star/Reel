@@ -26,40 +26,45 @@ object StreamProbe {
         val reader = ImageReader.newInstance(320, 180, ImageFormat.YUV_420_888, 4)
         reader.setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.close() } }, Handler(Looper.getMainLooper()))
         val p = ExoPlayer.Builder(ctx).build()
-        @Volatile var first = -1L
-        @Volatile var last = -1L
-        @Volatile var frames = 0
-        @Volatile var height = 0
-        @Volatile var failed = false
-        var firstFrameAt = 0L
+        val st = State()
         try {
             p.volume = 0f
             p.setVideoSurface(reader.surface)
             p.setVideoFrameMetadataListener { pts, _, format, _ ->
-                if (first < 0) { first = pts; firstFrameAt = System.currentTimeMillis() }
-                last = pts; frames++
-                if (format.height > 0) height = format.height
+                if (st.first < 0) { st.first = pts; st.firstFrameAt = System.currentTimeMillis() }
+                st.last = pts; st.frames++
+                if (format.height > 0) st.height = format.height
             }
             p.addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) { failed = true }
+                override fun onPlayerError(error: PlaybackException) { st.failed = true }
                 override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                    tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.getTrackFormat(0)?.let { if (it.height > 0 && height == 0) height = it.height }
+                    tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.getTrackFormat(0)?.let { if (it.height > 0 && st.height == 0) st.height = it.height }
                 }
             })
             p.setMediaSource(LiveMedia.source(url, headers, url.contains(".m3u8")))
             p.prepare()
             p.playWhenReady = true
             // Up to 10 s to start, then about 2 s of frames to time.
-            while (!failed && System.currentTimeMillis() - t0 < 10_000 && (frames < 2 || System.currentTimeMillis() - firstFrameAt < 2_000)) delay(100)
+            while (!st.failed && System.currentTimeMillis() - t0 < 10_000 && (st.frames < 2 || System.currentTimeMillis() - st.firstFrameAt < 2_000)) delay(100)
         } finally {
             runCatching { p.release() }
             runCatching { reader.close() }
         }
-        val ms = (if (firstFrameAt > 0) firstFrameAt else System.currentTimeMillis()) - t0
-        if (failed || frames < 2 && height == 0) return@withContext Result(false, ms, 0, 0, if (failed) "Didn't Load" else "No Picture")
-        val fps = if (frames >= 10 && last > first) snap((frames - 1) * 1_000_000.0 / (last - first)) else 0
+        val ms = (if (st.firstFrameAt > 0) st.firstFrameAt else System.currentTimeMillis()) - t0
+        if (st.failed || st.frames < 2 && st.height == 0) return@withContext Result(false, ms, 0, 0, if (st.failed) "Didn't Load" else "No Picture")
+        val fps = if (st.frames >= 10 && st.last > st.first) snap((st.frames - 1) * 1_000_000.0 / (st.last - st.first)) else 0
+        val height = st.height
         val q = when { height >= 2000 -> "2160p"; height >= 1000 -> "1080p"; height >= 700 -> "720p"; height > 0 -> "${height}p"; else -> "?" }
         Result(true, ms, height, fps, "$q · ${if (fps > 0) "$fps FPS" else "FPS Unknown"} · ${"%.1f".format(ms / 1000.0)}s")
+    }
+
+    private class State {
+        @Volatile var first = -1L
+        @Volatile var last = -1L
+        @Volatile var frames = 0
+        @Volatile var height = 0
+        @Volatile var failed = false
+        @Volatile var firstFrameAt = 0L
     }
 
     /** 49.8 → 50, 29.97 → 30… */
