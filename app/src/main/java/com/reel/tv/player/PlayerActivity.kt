@@ -1120,10 +1120,13 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** With the performance meter on, says what the black-bar check saw (to tune it on the TV). */
+    private fun barNote(s: String) { if (Prefs.perfOverlay) runOnUiThread { flash("Bars: $s", 3000) } }
+
     /** The black rows at the bottom of the picture, as a share of the picture (null if it can't tell, e.g. a dark scene). */
     private suspend fun fileBar(): Float? {
         val sv = playerView.videoSurfaceView as? android.view.SurfaceView ?: return null
-        if (!player.isPlaying || sv.width == 0) return null
+        if (player.playbackState != Player.STATE_READY || sv.width == 0) { barNote("not ready"); return null }
         val bmp = android.graphics.Bitmap.createBitmap(96, 54, android.graphics.Bitmap.Config.ARGB_8888)
         val ok = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { c ->
             runCatching {
@@ -1131,7 +1134,7 @@ class PlayerActivity : ComponentActivity() {
                     android.os.Handler(android.os.Looper.getMainLooper()))
             }.onFailure { if (c.isActive) c.resume(false) {} }
         }
-        if (!ok) return null
+        if (!ok) { barNote("picture copy refused"); return null }
         fun dark(y: Int): Boolean {
             var max = 0
             for (x in 4 until 92 step 2) {
@@ -1147,8 +1150,10 @@ class PlayerActivity : ComponentActivity() {
         while (top < 54 && dark(top)) top++
         bmp.recycle()
         // A whole dark frame, or bars that don't match top and bottom: no reading.
-        if (rows >= 27 || kotlin.math.abs(rows - top) > 2) return null
-        return rows / 54f
+        if (rows >= 27) { barNote("dark frame"); return null }
+        if (kotlin.math.abs(rows - top) > 4) { barNote("top $top / bottom $rows rows differ"); return null }
+        barNote("bottom bar ${rows * 100 / 54}% · subtitles ${if (barFraction >= 0.085f) "in bar" else "normal"}")
+        return minOf(rows, top) / 54f
     }
 
     private fun applySubtitleStyle() {
