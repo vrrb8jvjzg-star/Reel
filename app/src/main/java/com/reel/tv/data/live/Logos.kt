@@ -38,12 +38,10 @@ object Logos {
         val name = ch.providerName.substringAfterLast(':').substringAfterLast('|').trim()
         val words = norm(name).split(' ').filter { it.isNotBlank() }.toSet()
         if (words.isEmpty()) return ch.logo
-        val all = runCatching { index() }.getOrDefault(emptyList())
+        val all = runCatching { named() }.getOrDefault(emptyList())
         val hit = withContext(Dispatchers.Default) { all.asSequence()
-            .filter { p ->
-                val file = norm(p.substringAfterLast('/').substringBeforeLast('.').replace('-', ' '))
-                file.split(' ').filter { it.isNotBlank() }.toSet() == words
-            }
+            .filter { (_, file) -> file.split(' ').filter { it.isNotBlank() }.toSet() == words }
+            .map { it.first }
             .sortedWith(compareBy({ !it.contains("united-kingdom") }, { it.length }))
             .firstOrNull() }
         val url = hit?.let { url(it) }
@@ -78,7 +76,19 @@ object Logos {
      * Results for a name or search term. A pasted http(s) link is returned as-is.
      * UK logos come first, then the rest.
      */
-    suspend fun search(term: String, channels: List<Channel>): List<String> {
+    /** File names already tidied for matching (worked out once, not on every search). */
+    @Volatile private var names: List<Pair<String, String>>? = null
+
+    private suspend fun named(): List<Pair<String, String>> {
+        names?.let { return it }
+        return index().map { p -> p to norm(p.substringAfterLast('/').substringBeforeLast('.').replace('-', ' ')) }.also { names = it }
+    }
+
+    // All of the matching runs off the main thread: done on it, a search over the whole collection froze the TV
+    // (the app closed while Edit Channel was open).
+    suspend fun search(term: String, channels: List<Channel>): List<String> = withContext(Dispatchers.Default) { searchNow(term, channels) }
+
+    private suspend fun searchNow(term: String, channels: List<Channel>): List<String> {
         val t = term.trim()
         if (t.startsWith("http://") || t.startsWith("https://")) return listOf(t)
         val words = norm(t).split(' ').filter { it.isNotBlank() }
@@ -89,8 +99,9 @@ object Logos {
             .filter { c -> c.logo != null && norm(c.providerName).let { n -> words.all { it in n } } }
             .mapNotNull { it.logo }.distinct().take(6).toList()
 
-        val fromRepo = index().asSequence()
-            .filter { p -> val name = norm(p.substringAfterLast('/').substringBeforeLast('.').replace('-', ' ')); words.all { it in name } }
+        val fromRepo = named().asSequence()
+            .filter { (_, name) -> words.all { it in name } }
+            .map { it.first }
             .sortedWith(compareBy({ !it.contains("united-kingdom") }, { it.length }))
             .take(18)
             .map { url(it) }
