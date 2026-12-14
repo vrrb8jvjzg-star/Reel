@@ -373,7 +373,9 @@ class PlayerActivity : ComponentActivity() {
         override fun onTracksChanged(tracks: Tracks) {
             com.reel.tv.Perf.step("tracks")
             player.videoFormat?.frameRate?.let { matchFrameRate(it) }
-            reapplySubtitleChoice()
+            pendingSubLabel?.let { l ->
+                subtitleOptions().firstOrNull { it.label == l }?.let { pendingSubLabel = null; applySub(it); refreshPanel() }
+            } ?: reapplySubtitleChoice()
         }
     }
 
@@ -445,12 +447,71 @@ class PlayerActivity : ComponentActivity() {
             .filterNot { it.url.lowercase().let { u -> u.endsWith(".vtt") || u.endsWith(".ass") || u.endsWith(".ssa") } }
             .take(4)
             .mapIndexed { i, s ->
-                MediaItem.SubtitleConfiguration.Builder(Uri.parse(s.url))
+                MediaItem.SubtitleConfiguration.Builder(shiftedSubs[s.url]?.let { Uri.fromFile(it) } ?: Uri.parse(s.url))
                     .setMimeType(MimeTypes.APPLICATION_SUBRIP)
                     .setLanguage("en")
                     .setLabel("OpenSubtitles ${i + 1}")
                     .build()
             }
+
+    // ---------------------------------------------------------------- subtitle timing (OpenSubtitles files)
+
+    /** How far the OpenSubtitles lines are moved: + later, − earlier. */
+    private var subOffsetMs = 0L
+    private val shiftedSubs = HashMap<String, java.io.File>()
+    private val rawSubs = HashMap<String, String>()
+    private var pendingSubLabel: String? = null
+    private var timingJob: Job? = null
+
+    /**
+     * A downloaded subtitle that's out of step (made for a different copy of the film) is fixed by moving every
+     * line: the file is rewritten with the new times and the subtitles reloaded (a moment's pause), the same
+     * subtitle staying selected.
+     */
+    private fun nudgeSubs(deltaMs: Long) {
+        subOffsetMs += deltaMs
+        refreshPanel()
+        timingJob?.cancel()
+        timingJob = lifecycleScope.launch {
+            delay(1_200)
+            val r = req ?: return@launch
+            val urls = subtitleConfigs(r).size.let { r.subs.filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url } }
+            withContext(Dispatchers.IO) {
+                val dir = java.io.File(cacheDir, "subs").apply { mkdirs() }
+                urls.forEachIndexed { i, u ->
+                    val text = rawSubs[u] ?: runCatching {
+                        val rq = okhttp3.Request.Builder().url(u).header("User-Agent", com.reel.tv.data.Http.UA).build()
+                        com.reel.tv.data.Http.client.newCall(rq).execute().use { it.body?.string() }
+                    }.getOrNull()?.also { rawSubs[u] = it } ?: return@forEachIndexed
+                    val f = java.io.File(dir, "sub$i.srt")
+                    f.writeText(shiftSrt(text, subOffsetMs))
+                    shiftedSubs[u] = f
+                }
+            }
+            val selected = subtitleOptions().firstOrNull { it.group?.isTrackSelected(it.trackIndex) == true }?.label
+            val uri = player.currentMediaItem?.localConfiguration?.uri ?: return@launch
+            val pos = player.currentPosition
+            pendingSubLabel = selected?.takeIf { it.contains("OpenSubtitles") }
+            val item = MediaItem.Builder().setUri(uri).setSubtitleConfigurations(subtitleConfigs(r))
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build()).build()
+            player.setMediaItem(item, pos)
+            player.prepare()
+            flash("Subtitle Timing: ${fmtOffset()}")
+        }
+    }
+
+    private fun fmtOffset() = if (subOffsetMs == 0L) "As Downloaded" else
+        (if (subOffsetMs > 0) "+" else "−") + String.format(java.util.Locale.UK, "%.1fs", kotlin.math.abs(subOffsetMs) / 1000.0) +
+            if (subOffsetMs > 0) " Later" else " Earlier"
+
+    private fun shiftSrt(text: String, off: Long): String {
+        val t = Regex("""(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})""")
+        return t.replace(text.replace("\r", "")) { m ->
+            val g = m.groupValues
+            val ms = (((g[1].toLong() * 60 + g[2].toLong()) * 60 + g[3].toLong()) * 1000 + g[4].toLong() + off).coerceAtLeast(0)
+            String.format(java.util.Locale.UK, "%02d:%02d:%02d,%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+        }
+    }
 
     // ---------------------------------------------------------------- subtitle picker (English SRT + SDH only)
 
@@ -1075,6 +1136,9 @@ class PlayerActivity : ComponentActivity() {
             }
             if (online.isNotEmpty()) {
                 add(PanelItem("OpenSubtitles · English, most downloaded first", header = true))
+                add(PanelItem("Timing: ${fmtOffset()}", "If the words are early or late, nudge them here", header = true))
+                add(PanelItem("Show Subtitles Earlier", "−0.5 seconds", action = { nudgeSubs(-500) }))
+                add(PanelItem("Show Subtitles Later", "+0.5 seconds", action = { nudgeSubs(500) }))
                 online.forEach { o ->
                     add(PanelItem(o.label.substringAfter("· "), sub = "SRT", checked = o.group?.isTrackSelected(o.trackIndex) == true,
                         action = { applySub(o); refreshPanel() }))
