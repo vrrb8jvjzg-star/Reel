@@ -150,9 +150,14 @@ internal fun NativeRowsPage(app: AppState, memory: RowMemory, rotation: List<Tit
         }
     }
     LaunchedEffect(rotation, rows) { view.setData(emptyList(), emptyList(), emptyList(), rotation, rows) }
+    // Like Home: opening the tab lands on the hero.
     LaunchedEffect(Unit) {
-        delay(120)
-        if (!app.browsingNav && !app.navFocused) runCatching { fr.requestFocus() }
+        var tries = 0
+        while (tries < 30 && !view.hasFocus()) {
+            if (!app.navFocused || tries == 0) runCatching { fr.requestFocus() }
+            delay(100); tries++
+            if (app.navFocused && tries > 3) break
+        }
     }
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().focusRequester(fr))
 }
@@ -380,7 +385,7 @@ internal class NativeHomeView(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         pageFocused = gainFocus
-        if (gainFocus && !watch) app.rememberFocus(Screen.Home.stateKey, "hero")
+        if (gainFocus && !watch) app.rememberFocus((if (mem === ShowsMemory) Screen.Shows else Screen.Home).stateKey, "hero")
         updateStates()
     }
 
