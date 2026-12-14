@@ -139,12 +139,14 @@ fun GuideScreen(app: AppState, group: String) {
             }
         }
         // "Now" line
+        // Starts level with the top of the time labels (panel 150 dp, labels centred in a 40 dp row).
         if (clock in windowStart until windowStart + SPAN) {
+            val lineTop = 161.dp
             Box(
                 Modifier
-                    .offset(x = nameW + minuteW * ((clock - windowStart) / 60_000f), y = 40.dp)
+                    .offset(x = nameW + minuteW * ((clock - windowStart) / 60_000f), y = lineTop)
                     .width(2.dp)
-                    .fillMaxHeight()
+                    .height(maxHeight - lineTop)
                     .background(Accent)
             )
         }
