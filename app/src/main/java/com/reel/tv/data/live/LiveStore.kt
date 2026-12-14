@@ -351,7 +351,10 @@ object LiveStore {
         mineSave = scope.launch { kotlinx.coroutines.delay(500); saveMineFile() }
     }
 
-    @Synchronized private fun saveMineFile() {
+    private val mineLock = Any()
+
+    // Its own lock: the main thread must never wait on a file being written.
+    private fun saveMineFile() = synchronized(mineLock) {
         runCatching {
             val tmp = File(mineFile.path + ".tmp")
             tmp.writeText(JSONArray(myChannels.value.map { it.toJson() }).toString())

@@ -16,7 +16,7 @@ import org.json.JSONObject
  * enormous all-channels guide file.
  */
 object XtreamGuide {
-    private val gate = Semaphore(4)
+    private val gate = Semaphore(2)
 
     suspend fun refresh(mine: List<MyChannel>, merge: Boolean = false) = withContext(Dispatchers.IO) {
         if (mine.isEmpty()) return@withContext
@@ -30,10 +30,14 @@ object XtreamGuide {
                     val p = playlists[s.pid] ?: return@withPermit null
                     runCatching {
                         val o = JSONObject(Http.get("${p.server}/player_api.php?${PlaylistLoader.xtreamAuth(p)}&action=get_simple_data_table&stream_id=${s.sid}", PlaylistLoader.headers(p), 20_000))
+                        // Only what the guide shows (6 hours back to 2 days ahead), descriptions trimmed: providers send
+                        // weeks of listings per channel, which for a few hundred channels filled the TV's memory.
+                        val now = System.currentTimeMillis() / 1000
                         m.key to o.optJSONArray("epg_listings")?.objects().orEmpty().mapNotNull { e ->
                             val start = e.optString("start_timestamp").toLongOrNull() ?: return@mapNotNull null
                             val stop = e.optString("stop_timestamp").toLongOrNull() ?: return@mapNotNull null
-                            Programme(start * 1000, stop * 1000, b64(e.optString("title")), b64(e.optString("description")))
+                            if (stop < now - 6 * 3600 || start > now + 48 * 3600) return@mapNotNull null
+                            Programme(start * 1000, stop * 1000, b64(e.optString("title")).take(120), b64(e.optString("description")).take(400))
                         }
                     }.getOrNull()
                 }
