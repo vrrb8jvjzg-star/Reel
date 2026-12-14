@@ -1164,7 +1164,8 @@ class PlayerActivity : ComponentActivity() {
             sv.setBottomPaddingFraction(bar * 0.16f)
         } else {
             sv.setFractionalTextSize(normal)
-            sv.setBottomPaddingFraction(0.07f)
+            // Bars too small to hold them: the subtitles sit wholly on the picture, just above the bar.
+            sv.setBottomPaddingFraction(maxOf(0.07f, bar + 0.025f))
         }
         val face = runCatching { androidx.core.content.res.ResourcesCompat.getFont(this, com.reel.tv.R.font.subtitle_jost_medium) }.getOrNull()
         sv.setStyle(
