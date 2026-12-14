@@ -17,7 +17,10 @@ import java.util.concurrent.TimeUnit
 object ProviderIndex {
     data class Entry(val pid: String, val sid: String, val name: String, val cat: String, val icon: String?, val epg: String?) {
         val quality: Int get() = qualityOf(name)
+        val fps: Int get() = fpsOf(name)
         val label: String get() = labelOf(quality)
+        /** "UHD · 50 FPS" */
+        val spec: String get() = label + (if (fps > 0) " · $fps FPS" else "")
     }
 
     /** One channel as you'd think of it ("Sky Sports F1"), with every stream of it the provider has, best first. */
@@ -124,8 +127,11 @@ object ProviderIndex {
     /** Frees the index (it's only needed while searching). */
     fun release() { loaded = null; upper = emptyArray() }
 
-    fun categories(): List<Pair<String, Int>> =
-        loaded.orEmpty().groupingBy { it.cat }.eachCount().toList()
+    /** Every provider category, locked ones included (for managing them). */
+    fun allCategories(): List<Pair<String, Int>> = loaded.orEmpty().groupingBy { it.cat }.eachCount().toList().sortedBy { it.first.lowercase() }
+
+    fun categories(): List<Pair<String, Int>> = allCategories().filter { it.first !in locked }
+
 
     /** Channels whose name holds every word you typed, grouped by channel. */
     fun search(q: String): List<Group> {
@@ -136,7 +142,7 @@ object ProviderIndex {
         val hits = ArrayList<Entry>()
         for (i in all.indices) {
             val s = u.getOrNull(i) ?: continue
-            if (words.all { w -> s.contains(w) }) hits += all[i]
+            if (words.all { w -> s.contains(w) } && all[i].cat !in locked) hits += all[i]
             if (hits.size > 3000) break
         }
         val qBase = baseOf(q)
@@ -148,7 +154,7 @@ object ProviderIndex {
 
     private fun group(list: List<Entry>): List<Group> =
         list.groupBy { baseOf(it.name) }.map { (k, v) ->
-            Group(k, titleOf(k), v.sortedWith(compareByDescending<Entry> { it.quality }.thenBy { it.name }))
+            Group(k, titleOf(k), v.sortedWith(compareByDescending<Entry> { it.quality }.thenByDescending { it.fps }.thenBy { it.name }))
         }
 
     // ---- names
@@ -182,6 +188,16 @@ object ProviderIndex {
             else -> 2
         }
     }
+
+    /** Frame rate from the name ("50FPS", "50 FPS", "60fps"); 0 if it doesn't say. */
+    fun fpsOf(name: String): Int = Regex("""(\d{2,3})\s*FPS""", RegexOption.IGNORE_CASE).find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+    /** Best first: quality, then frame rate (UHD 50 FPS > UHD; FHD 60 > 50 > 30 > 25 FPS…). */
+    fun rank(name: String) = qualityOf(name) * 1000 + fpsOf(name)
+
+    // ---- categories you've locked out (left out of search and browse)
+
+    @Volatile var locked: Set<String> = emptySet()
 
     fun labelOf(q: Int) = when (q) { 4 -> "UHD"; 3 -> "FHD"; 2 -> "HD"; else -> "SD" }
 }

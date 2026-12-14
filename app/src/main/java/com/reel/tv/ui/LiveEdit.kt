@@ -57,6 +57,7 @@ import com.reel.tv.data.live.Epg
 import com.reel.tv.data.live.LiveStore
 import com.reel.tv.data.live.Logos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // UHF-style channel and category management for Live TV: a side panel over the channel list.
 
@@ -475,6 +476,10 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
     var results by remember { mutableStateOf<List<com.reel.tv.data.live.ProviderIndex.Group>>(emptyList()) }
     var cats by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
     var picking by remember { mutableStateOf<com.reel.tv.data.live.ProviderIndex.Group?>(null) }
+    var choosing by remember { mutableStateOf<com.reel.tv.data.live.ProviderIndex.Group?>(null) }
+    var chosen by remember { mutableStateOf<List<com.reel.tv.data.live.ProviderIndex.Entry>?>(null) }
+    var locking by remember { mutableStateOf(false) }
+    var lockVersion by remember { mutableStateOf(0) }
     var addingCategory by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     val have = remember(mine) { mine.flatMap { m -> m.streams.map { it.pid + ":" + it.sid } }.toSet() }
@@ -493,7 +498,7 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
         if (ready) status = "${"%,d".format(all.size)} Channels"
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { com.reel.tv.data.live.ProviderIndex.release() } }
-    LaunchedEffect(query, category, ready) {
+    LaunchedEffect(query, category, ready, lockVersion) {
         if (!ready) return@LaunchedEffect
         delay(250)
         results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -519,6 +524,7 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
                         PanelButton(if (category == null) "Browse Provider Categories" else "Back To Search", chevron = category == null) {
                             if (category == null) { category = ""; query = "" } else category = null
                         }
+                        PanelButton("Lock Categories", "${com.reel.tv.data.live.ProviderIndex.locked.size} locked · left out of search", chevron = true) { locking = true }
                     }
                     Spacer(Modifier.weight(1f))
                     Text(
@@ -557,8 +563,7 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
                                         "${g.labels.joinToString(" · ")}   ·   ${g.entries.size} Stream${if (g.entries.size == 1) "" else "s"}   ·   ${g.entries.first().cat}",
                                         image = g.entries.firstNotNullOfOrNull { it.icon },
                                     ) {
-                                        if (addTo != null) { LiveStore.addStreams(addTo, g.entries); note = "Added ${g.entries.size} Streams" }
-                                        else picking = g
+                                        choosing = g
                                     }
                                 }
                             }
@@ -569,13 +574,21 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
         }
     }
 
+    choosing?.let { g ->
+        StreamPicker(g, addLabel = if (addTo != null) "Add To Channel" else "Add Selected", onDismiss = { choosing = null }) { sel ->
+            choosing = null
+            if (addTo != null) { LiveStore.addStreams(addTo, sel); note = "Added ${sel.size} Streams" }
+            else { chosen = sel; picking = g }
+        }
+    }
     picking?.let { g ->
         AddToCategory("Add “${g.title}” To…", onDismiss = { picking = null }) { group ->
-            LiveStore.addChannel(g, group)
-            note = "Added ${g.title}"
+            LiveStore.addChannel(g, group, chosen)
+            note = "Added ${g.title} · ${chosen?.size ?: g.entries.size} Streams"
             picking = null
         }
     }
+    if (locking) CategoryLocker(onDismiss = { locking = false; lockVersion++; cats = com.reel.tv.data.live.ProviderIndex.categories() })
     if (addingCategory) {
         NameDialog("New Category From “$category”", com.reel.tv.data.live.ProviderIndex.titleOf(category.orEmpty().uppercase().replace(Regex("^\\W*[A-Z]{2,3}\\s*[:|]\\s*"), "")),
             onDismiss = { addingCategory = false }) { name ->
@@ -611,18 +624,44 @@ fun StreamsEditor(key: String, onAddMore: () -> Unit, onDismiss: () -> Unit) {
     val mine by LiveStore.myChannels.collectAsState()
     val m = mine.firstOrNull { it.key == key } ?: run { onDismiss(); return }
     var sel by remember { mutableStateOf<Int?>(null) }
-    SidePanel(onDismiss, width = 520) {
+    var testing by remember { mutableStateOf(false) }
+    val results = remember { androidx.compose.runtime.mutableStateMapOf<String, com.reel.tv.data.live.StreamTester.Result>() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    SidePanel(onDismiss, width = 600) {
         Text("Streams", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text("${m.name} · the first plays; the rest take over in order if it fails or buffers", color = TextSecondary, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         val fr = rememberAutoFocus()
         LazyColumn {
             item { PanelButton("Add More Streams…", "Search the provider for backups", focusRequester = fr, onClick = onAddMore) }
+            item {
+                PanelButton(if (testing) "Testing…" else "Test All Streams", "One at a time · then Remove Failed to tidy up") {
+                    if (testing) return@PanelButton
+                    testing = true
+                    scope.launch {
+                        for (s in m.streams) {
+                            val url = LiveStore.streamUrl(s) ?: continue
+                            val pl = LiveStore.playlists.value.firstOrNull { it.id == s.pid }
+                            results[s.pid + ":" + s.sid] = com.reel.tv.data.live.StreamTester.test(url, pl?.let { com.reel.tv.data.live.PlaylistLoader.headers(it) } ?: emptyMap())
+                        }
+                        testing = false
+                    }
+                }
+            }
+            if (results.values.any { !it.ok }) item {
+                PanelButton("Remove Failed", danger = true) {
+                    LiveStore.setStreams(key, m.streams.filter { results[it.pid + ":" + it.sid]?.ok != false }.ifEmpty { m.streams })
+                }
+            }
             items(m.streams.size, key = { m.streams[it].pid + ":" + m.streams[it].sid }) { i ->
                 val s = m.streams[i]
+                val r = results[s.pid + ":" + s.sid]
+                val q = com.reel.tv.data.live.ProviderIndex.labelOf(com.reel.tv.data.live.ProviderIndex.qualityOf(s.name)) +
+                    com.reel.tv.data.live.ProviderIndex.fpsOf(s.name).let { if (it > 0) " · $it FPS" else "" }
                 PanelButton(
                     (if (i == 0) "Main  ·  " else "Backup $i  ·  ") + s.name,
-                    com.reel.tv.data.live.ProviderIndex.labelOf(com.reel.tv.data.live.ProviderIndex.qualityOf(s.name)) + "   ·   OK for options",
+                    q + (if (m.guide == s.pid + ":" + s.sid) "   ·   TV Guide" else "") + "   ·   " +
+                        (r?.let { (if (it.ok) "✓ " else "✗ ") + it.note } ?: "OK for options"),
                 ) { sel = i }
             }
         }
@@ -639,7 +678,98 @@ fun StreamsEditor(key: String, onAddMore: () -> Unit, onDismiss: () -> Unit) {
                 item { PanelButton("Make Main Stream", focusRequester = fr) { l.removeAt(i); l.add(0, s); set(l) } }
                 item { PanelButton("Move Up") { if (i > 0) { l.removeAt(i); l.add(i - 1, s) }; set(l) } }
                 item { PanelButton("Move Down") { if (i < l.size - 1) { l.removeAt(i); l.add(i + 1, s) }; set(l) } }
+                item { PanelButton("Use For TV Guide", "Take the guide from this stream") { LiveStore.setGuideStream(key, s); sel = null } }
                 item { PanelButton("Remove Stream", danger = true) { if (l.size > 1) { l.removeAt(i); set(l) } else sel = null } }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ lock provider categories you'll never need
+
+/** Ticked = locked (left out of search and browse). Lock All, then untick the few you want. */
+@Composable
+private fun CategoryLocker(onDismiss: () -> Unit) {
+    val all = remember { com.reel.tv.data.live.ProviderIndex.allCategories() }
+    var locked by remember { mutableStateOf(com.reel.tv.data.live.ProviderIndex.locked) }
+    var filter by remember { mutableStateOf("") }
+    fun save(s: Set<String>) { locked = s; LiveStore.setLockedCategories(s) }
+    val shown = all.filter { filter.isBlank() || it.first.contains(filter.trim(), true) }
+    SidePanel(onDismiss, width = 560) {
+        Text("Lock Categories", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("${locked.size} of ${all.size} locked · ticked ones are left out of search", color = TextSecondary, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        val fr = rememberAutoFocus()
+        PanelField(filter, { filter = it }, "Filter, e.g. UK or Sport", fr, onDone = {})
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+            TvButton(if (filter.isBlank()) "Lock All" else "Lock These") { save(locked + shown.map { it.first }) }
+            TvButton(if (filter.isBlank()) "Unlock All" else "Unlock These") { save(locked - shown.map { it.first }.toSet()) }
+        }
+        LazyColumn {
+            items(shown, key = { it.first }) { (c, n) ->
+                PanelButton(c, "$n Streams", checked = c in locked) { save(if (c in locked) locked - c else locked + c) }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ choose which streams of a channel to keep
+
+/** Every stream of a channel, best first (quality, then frame rate): untick any you don't want, test them, add. */
+@Composable
+private fun StreamPicker(
+    g: com.reel.tv.data.live.ProviderIndex.Group, addLabel: String, onDismiss: () -> Unit,
+    onAdd: (List<com.reel.tv.data.live.ProviderIndex.Entry>) -> Unit,
+) {
+    val entries = g.entries
+    var picked by remember { mutableStateOf(entries.map { it.sid }.toSet()) }
+    val results = remember { androidx.compose.runtime.mutableStateMapOf<String, com.reel.tv.data.live.StreamTester.Result>() }
+    var testing by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { job?.cancel() } }
+    SidePanel({ job?.cancel(); onDismiss() }, width = 640) {
+        Text(g.title, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("${picked.size} of ${entries.size} streams selected · best first: quality, then frame rate", color = TextSecondary, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        val fr = rememberAutoFocus()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+            TvButton("$addLabel (${picked.size})", modifier = Modifier.focusRequester(fr)) {
+                job?.cancel(); onAdd(entries.filter { it.sid in picked })
+            }
+            TvButton(if (testing != null) "Stop Test" else "Test All") {
+                if (testing != null) { job?.cancel(); testing = null; return@TvButton }
+                job = scope.launch {
+                    // One at a time (providers often allow one connection); failures are unticked.
+                    for (e in entries) {
+                        if (results[e.sid] != null) continue
+                        testing = e.sid
+                        val url = LiveStore.streamUrl(com.reel.tv.data.live.StreamRef(e.pid, e.sid, e.name, e.epg)) ?: continue
+                        val pl = LiveStore.playlists.value.firstOrNull { it.id == e.pid }
+                        val r = com.reel.tv.data.live.StreamTester.test(url, pl?.let { com.reel.tv.data.live.PlaylistLoader.headers(it) } ?: emptyMap())
+                        results[e.sid] = r
+                        if (!r.ok) picked = picked - e.sid
+                    }
+                    testing = null
+                }
+            }
+            TvButton(if (picked.size == entries.size) "Select None" else "Select All") {
+                picked = if (picked.size == entries.size) emptySet() else entries.map { it.sid }.toSet()
+            }
+        }
+        LazyColumn {
+            items(entries, key = { it.pid + ":" + it.sid }) { e ->
+                val r = results[e.sid]
+                PanelButton(
+                    e.name,
+                    e.spec + "   ·   " + when {
+                        testing == e.sid -> "Testing…"
+                        r == null -> e.cat
+                        r.ok -> "✓ " + r.note
+                        else -> "✗ " + r.note
+                    },
+                    checked = e.sid in picked,
+                ) { picked = if (e.sid in picked) picked - e.sid else picked + e.sid }
             }
         }
     }

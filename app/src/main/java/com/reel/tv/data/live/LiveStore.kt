@@ -73,6 +73,7 @@ object LiveStore {
             JSONArray(sp.getString("custom_groups", "[]") ?: "[]").objects().map { CustomGroup.fromJson(it) }
         }.getOrDefault(emptyList())
         hiddenGroups.value = sp.getStringSet("hidden_groups", emptySet())?.toSet() ?: emptySet()
+        com.reel.tv.data.live.ProviderIndex.locked = sp.getStringSet("locked_cats", emptySet())?.toSet() ?: emptySet()
         myChannels.value = runCatching {
             JSONArray(sp.getString("my_channels", "[]") ?: "[]").objects().map { MyChannel.fromJson(it) }
         }.getOrDefault(emptyList())
@@ -313,6 +314,16 @@ object LiveStore {
         )
     }
 
+    fun setLockedCategories(cats: Set<String>) {
+        ProviderIndex.locked = cats
+        sp.edit().putStringSet("locked_cats", cats).apply()
+    }
+
+    fun setGuideStream(key: String, s: StreamRef) {
+        updateMine(key) { it.copy(guide = s.pid + ":" + s.sid) }
+        myChannel(key)?.let { m -> scope.launch { XtreamGuide.refresh(listOf(m), merge = true) } }
+    }
+
     fun myChannel(key: String): MyChannel? = myChannels.value.firstOrNull { it.key == key }
 
     private fun saveMine() {
@@ -321,8 +332,8 @@ object LiveStore {
     }
 
     /** Adds a channel from search, all its streams best first, to one of your categories. Returns its key. */
-    fun addChannel(g: ProviderIndex.Group, group: String): String {
-        val streams = g.entries.map { StreamRef(it.pid, it.sid, it.name, it.epg) }
+    fun addChannel(g: ProviderIndex.Group, group: String, only: List<ProviderIndex.Entry>? = null): String {
+        val streams = (only ?: g.entries).sortedByDescending { ProviderIndex.rank(it.name) }.map { StreamRef(it.pid, it.sid, it.name, it.epg) }
         val m = MyChannel(UUID.randomUUID().toString().take(10), g.title, g.entries.firstNotNullOfOrNull { it.icon }, streams)
         myChannels.value = myChannels.value + m
         saveMine()
@@ -333,7 +344,8 @@ object LiveStore {
 
     fun addStreams(key: String, more: List<ProviderIndex.Entry>) = updateMine(key) { m ->
         val have = m.streams.map { it.pid + ":" + it.sid }.toSet()
-        m.copy(streams = m.streams + more.filter { it.pid + ":" + it.sid !in have }.map { StreamRef(it.pid, it.sid, it.name, it.epg) })
+        m.copy(streams = (m.streams + more.filter { it.pid + ":" + it.sid !in have }.map { StreamRef(it.pid, it.sid, it.name, it.epg) })
+            .sortedByDescending { ProviderIndex.rank(it.name) })
     }
 
     fun setStreams(key: String, streams: List<StreamRef>) = updateMine(key) { it.copy(streams = streams) }

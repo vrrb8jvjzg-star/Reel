@@ -25,7 +25,8 @@ object XtreamGuide {
             async {
                 gate.withPermit {
                     // The guide for a channel comes from its first stream that has one.
-                    val s = m.streams.firstOrNull { it.epg != null } ?: m.streams.firstOrNull() ?: return@withPermit null
+                    val s = m.streams.firstOrNull { it.pid + ":" + it.sid == m.guide } ?: m.streams.firstOrNull { it.epg != null }
+                        ?: m.streams.firstOrNull() ?: return@withPermit null
                     val p = playlists[s.pid] ?: return@withPermit null
                     runCatching {
                         val o = JSONObject(Http.get("${p.server}/player_api.php?${PlaylistLoader.xtreamAuth(p)}&action=get_simple_data_table&stream_id=${s.sid}", PlaylistLoader.headers(p), 20_000))
