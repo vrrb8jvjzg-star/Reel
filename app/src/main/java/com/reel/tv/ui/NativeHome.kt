@@ -1522,6 +1522,14 @@ private class RowView(
             c.wantW = dpi(geo(i).second)
         }
         cards.forEach { (i, c) -> c.setNear(abs(i - target) <= 1) }
+        // The next tile's picture layer is built while nothing is moving, not during the press that reaches it
+        // (that was the small catch on the first moves along a row).
+        removeCallbacks(buildAhead)
+        postDelayed(buildAhead, 300)
+    }
+
+    private val buildAhead = Runnable {
+        cards.forEach { (i, c) -> if (abs(i - target) <= 2) c.setNear(true) }
     }
 
     private fun layoutCards() {
