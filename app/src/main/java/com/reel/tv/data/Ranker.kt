@@ -9,6 +9,8 @@ import android.view.Display
 object DeviceCaps {
     var hdr10 = false; private set
     var dolbyVision = false; private set
+    /** The audio output takes TrueHD / DTS-HD as they are (a receiver or soundbar that decodes them). */
+    var losslessAudio = false; private set
 
     fun init(ctx: Context) {
         runCatching {
@@ -22,6 +24,11 @@ object DeviceCaps {
             }
             hdr10 = types.any { it == Display.HdrCapabilities.HDR_TYPE_HDR10 || it == Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS }
             dolbyVision = types.any { it == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION }
+        }
+        runCatching {
+            val caps = androidx.media3.exoplayer.audio.AudioCapabilities.getCapabilities(ctx)
+            losslessAudio = caps.supportsEncoding(androidx.media3.common.C.ENCODING_DOLBY_TRUEHD) ||
+                caps.supportsEncoding(androidx.media3.common.C.ENCODING_DTS_HD)
         }
     }
 }
@@ -79,8 +86,16 @@ object Ranker {
         if (Prefs.preferHDR && ("HDR" in tags || "HDR10+" in tags)) score += if (DeviceCaps.hdr10) 40 else -20
 
         // ---- Sound
-        if (Prefs.preferAtmos && "ATMOS" in tags) score += 60
-        if ("TRUEHD" in tags || "DTS-HD" in tags) score += 25
+        val lossless = "TRUEHD" in tags || "DTS-HD" in tags
+        if (DeviceCaps.losslessAudio) {
+            if (Prefs.preferAtmos && "ATMOS" in tags) score += 60
+            if (lossless) score += 25
+        } else {
+            // TV speakers / no lossless passthrough: TrueHD and DTS-HD get converted (TrueHD Atmos loses Atmos), so
+            // Dolby Digital Plus, Atmos above all, is the better pick; lossless tracks get no bonus.
+            if (Prefs.preferAtmos && "ATMOS" in tags && !lossless) score += 60
+            if ("DD+" in tags || "DDP" in tags) score += 20
+        }
         if ("STEREO" in tags && listOf("ATMOS", "TRUEHD", "DTS-HD", "DD+", "DD", "5.1", "7.1").none { it in tags }) score -= 40
 
         // ---- 3D: only when asked for
