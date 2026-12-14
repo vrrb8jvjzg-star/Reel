@@ -329,6 +329,16 @@ object LiveStore {
         myChannel(key)?.let { m -> scope.launch { XtreamGuide.refresh(listOf(m), merge = true) } }
     }
 
+    /**
+     * The stream for the small preview: the best one below UHD. UHD streams are usually HDR, which the preview
+     * (drawn like a picture, not as video) shows dim and flat, and they're heavy for this TV to decode twice.
+     */
+    fun previewUrl(ch: Channel): String {
+        val m = myChannel(ch.key) ?: return ch.url
+        val s = m.streams.firstOrNull { if (it.height > 0) it.height < 2000 else ProviderIndex.qualityOf(it.name) < 4 } ?: return ch.url
+        return streamUrl(s) ?: ch.url
+    }
+
     fun myChannel(key: String): MyChannel? = myChannels.value.firstOrNull { it.key == key }
 
     private lateinit var mineFile: File

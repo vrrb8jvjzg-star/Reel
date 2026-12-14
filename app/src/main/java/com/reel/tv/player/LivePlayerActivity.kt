@@ -234,7 +234,12 @@ class LivePlayerActivity : ComponentActivity() {
 
     private fun urlsOf(ch: Channel) = listOf(ch.url) + ch.backups
 
+    private var playedSinceLoad = false
+    private val stalls = ArrayDeque<Long>()
+
     private fun load(ch: Channel) {
+        playedSinceLoad = false
+        stalls.clear()
         val url = urlsOf(ch).getOrElse(streamIdx) { ch.url }
         player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls || url.contains(".m3u8")))
         player.prepare()
@@ -258,12 +263,20 @@ class LivePlayerActivity : ComponentActivity() {
         }
 
         override fun onPlaybackStateChanged(state: Int) {
-            // A stream that stalls for 8 seconds is treated as broken: on to the next one.
+            // A stream is treated as broken (on to the next one) if it stalls for 5 seconds, or stalls 3 times
+            // within a minute.
             stallJob?.cancel()
+            if (state == Player.STATE_READY) playedSinceLoad = true
             if (state == Player.STATE_BUFFERING && catchupUrl == null) {
                 val ch = list.getOrNull(index) ?: return
+                if (playedSinceLoad) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    stalls.addLast(now)
+                    while (stalls.isNotEmpty() && now - stalls.first() > 60_000) stalls.removeFirst()
+                    if (stalls.size >= 3) { stalls.clear(); nextStream(ch, "Keeps Buffering"); return }
+                }
                 stallJob = lifecycleScope.launch {
-                    delay(8_000)
+                    delay(5_000)
                     if (player.playbackState == Player.STATE_BUFFERING && list.getOrNull(index)?.key == ch.key) nextStream(ch, "Buffering")
                 }
             }

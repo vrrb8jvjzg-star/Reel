@@ -402,7 +402,8 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
         player.clearMediaItems()
         if (ch == null || !enabled) return@LaunchedEffect
         delay(delayMs)
-        player.setMediaSource(LiveMedia.source(ch.url, LiveStore.headersFor(ch), hls = ch.url.contains(".m3u8")))
+        val url = LiveStore.previewUrl(ch)
+        player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls = url.contains(".m3u8")))
         player.prepare()
         player.playWhenReady = true
     }
