@@ -1064,6 +1064,10 @@ class PlayerActivity : ComponentActivity() {
             add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
                 Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
             }))
+            add(PanelItem("In Black Bars", "For this title · when the picture has black bars", toggle = barsChosen(), action = {
+                barsKey()?.let { Prefs.storeLookup(it, if (barsChosen()) "0" else "1") }
+                barFraction = -1f; refreshPanel()
+            }))
             add(PanelItem("Background box", toggle = Prefs.subtitleBackground, action = {
                 Prefs.subtitleBackground = !Prefs.subtitleBackground; applySubtitleStyle(); refreshPanel()
             }))
@@ -1087,7 +1091,8 @@ class PlayerActivity : ComponentActivity() {
 
     /** The bottom black bar, as a share of the screen's height (from the frame shape plus bars inside the file). */
     private var barFraction = 0f
-    private val barSamples = ArrayDeque<Float>()
+    private fun barsKey() = req?.let { "barsubs:${it.title.type}:${it.title.tmdbId}" }
+    private fun barsChosen() = barsKey()?.let { Prefs.lookup(it) == "1" } == true
 
     /**
      * Works out the black bars: those from the picture's shape (a 2.39:1 film on a 16:9 screen), and those inside
@@ -1096,7 +1101,7 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun watchBars() {
         lifecycleScope.launch {
-            delay(4_000)
+            delay(500)
             while (isActive) {
                 val shapeBar = runCatching {
                     val vs = player.videoSize
@@ -1107,53 +1112,14 @@ class PlayerActivity : ComponentActivity() {
                         if (w <= 0 || h <= 0 || va <= w / h) 0f else ((h - w / va) / 2f) / h
                     }
                 }.getOrDefault(0f)
-                val inFile = fileBar()
-                if (inFile != null) {
-                    barSamples.addLast(inFile); while (barSamples.size > 4) barSamples.removeFirst()
-                }
-                val fileBar = if (barSamples.size >= 2) barSamples.min() else 0f
-                val content = 1f - 2f * shapeBar
-                val total = shapeBar + fileBar * content
+                // Bars inside the file can't be seen (the TV won't let the app copy the video picture), so those
+                // are the per-show "In Black Bars" choice in the subtitle options.
+                val manual = if (barsChosen()) 0.125f else 0f
+                val total = maxOf(shapeBar, manual)
                 if (kotlin.math.abs(total - barFraction) > 0.01f) { barFraction = total; applySubtitleStyle() }
-                delay(if (barSamples.size < 3) 6_000 else 45_000)
+                delay(1_000)
             }
         }
-    }
-
-    /** With the performance meter on, says what the black-bar check saw (to tune it on the TV). */
-    private fun barNote(s: String) { if (Prefs.perfOverlay) runOnUiThread { flash("Bars: $s", 3000) } }
-
-    /** The black rows at the bottom of the picture, as a share of the picture (null if it can't tell, e.g. a dark scene). */
-    private suspend fun fileBar(): Float? {
-        val sv = playerView.videoSurfaceView as? android.view.SurfaceView ?: return null
-        if (player.playbackState != Player.STATE_READY || sv.width == 0) { barNote("not ready"); return null }
-        val bmp = android.graphics.Bitmap.createBitmap(96, 54, android.graphics.Bitmap.Config.ARGB_8888)
-        val ok = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { c ->
-            runCatching {
-                android.view.PixelCopy.request(sv, bmp, { r -> if (c.isActive) c.resume(r == android.view.PixelCopy.SUCCESS) {} },
-                    android.os.Handler(android.os.Looper.getMainLooper()))
-            }.onFailure { if (c.isActive) c.resume(false) {} }
-        }
-        if (!ok) { barNote("picture copy refused"); return null }
-        fun dark(y: Int): Boolean {
-            var max = 0
-            for (x in 4 until 92 step 2) {
-                val p = bmp.getPixel(x, y)
-                val l = (android.graphics.Color.red(p) * 3 + android.graphics.Color.green(p) * 6 + android.graphics.Color.blue(p)) / 10
-                if (l > max) max = l
-            }
-            return max < 22
-        }
-        var rows = 0
-        while (rows < 54 && dark(53 - rows)) rows++
-        var top = 0
-        while (top < 54 && dark(top)) top++
-        bmp.recycle()
-        // A whole dark frame, or bars that don't match top and bottom: no reading.
-        if (rows >= 27) { barNote("dark frame"); return null }
-        if (kotlin.math.abs(rows - top) > 4) { barNote("top $top / bottom $rows rows differ"); return null }
-        barNote("bottom bar ${rows * 100 / 54}% · subtitles ${if (barFraction >= 0.085f) "in bar" else "normal"}")
-        return minOf(rows, top) / 54f
     }
 
     private fun applySubtitleStyle() {
