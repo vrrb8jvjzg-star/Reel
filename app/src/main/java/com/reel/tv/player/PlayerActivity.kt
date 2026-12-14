@@ -191,7 +191,13 @@ class PlayerActivity : ComponentActivity() {
             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER) // our single white spinner covers loading
             keepScreenOn = true
         }
+        // Subtitles get the whole screen (not just the picture's frame), so they can sit in the black bars.
+        playerView.subtitleView?.let { sv ->
+            (sv.parent as? ViewGroup)?.removeView(sv)
+            playerView.addView(sv, 1, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
         applySubtitleStyle()
+        watchBars()
         val overlayView = ComposeView(this).apply {
             isFocusable = false
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -1079,13 +1085,87 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** The bottom black bar, as a share of the screen's height (from the frame shape plus bars inside the file). */
+    private var barFraction = 0f
+    private val barSamples = ArrayDeque<Float>()
+
+    /**
+     * Works out the black bars: those from the picture's shape (a 2.39:1 film on a 16:9 screen), and those inside
+     * the file itself, read off a tiny copy of the picture now and then. Dark scenes can look like bars, so the
+     * smallest of the recent readings is used, and only once two readings agree.
+     */
+    private fun watchBars() {
+        lifecycleScope.launch {
+            delay(4_000)
+            while (isActive) {
+                val shapeBar = runCatching {
+                    val vs = player.videoSize
+                    if (vs.width == 0 || vs.height == 0 || playerView.resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT) 0f
+                    else {
+                        val va = vs.width * vs.pixelWidthHeightRatio / vs.height
+                        val w = playerView.width.toFloat(); val h = playerView.height.toFloat()
+                        if (w <= 0 || h <= 0 || va <= w / h) 0f else ((h - w / va) / 2f) / h
+                    }
+                }.getOrDefault(0f)
+                val inFile = fileBar()
+                if (inFile != null) {
+                    barSamples.addLast(inFile); while (barSamples.size > 4) barSamples.removeFirst()
+                }
+                val fileBar = if (barSamples.size >= 2) barSamples.min() else 0f
+                val content = 1f - 2f * shapeBar
+                val total = shapeBar + fileBar * content
+                if (kotlin.math.abs(total - barFraction) > 0.01f) { barFraction = total; applySubtitleStyle() }
+                delay(if (barSamples.size < 3) 6_000 else 45_000)
+            }
+        }
+    }
+
+    /** The black rows at the bottom of the picture, as a share of the picture (null if it can't tell, e.g. a dark scene). */
+    private suspend fun fileBar(): Float? {
+        val sv = playerView.videoSurfaceView as? android.view.SurfaceView ?: return null
+        if (!player.isPlaying || sv.width == 0) return null
+        val bmp = android.graphics.Bitmap.createBitmap(96, 54, android.graphics.Bitmap.Config.ARGB_8888)
+        val ok = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { c ->
+            runCatching {
+                android.view.PixelCopy.request(sv, bmp, { r -> if (c.isActive) c.resume(r == android.view.PixelCopy.SUCCESS) {} },
+                    android.os.Handler(android.os.Looper.getMainLooper()))
+            }.onFailure { if (c.isActive) c.resume(false) {} }
+        }
+        if (!ok) return null
+        fun dark(y: Int): Boolean {
+            var max = 0
+            for (x in 4 until 92 step 2) {
+                val p = bmp.getPixel(x, y)
+                val l = (android.graphics.Color.red(p) * 3 + android.graphics.Color.green(p) * 6 + android.graphics.Color.blue(p)) / 10
+                if (l > max) max = l
+            }
+            return max < 22
+        }
+        var rows = 0
+        while (rows < 54 && dark(53 - rows)) rows++
+        var top = 0
+        while (top < 54 && dark(top)) top++
+        bmp.recycle()
+        // A whole dark frame, or bars that don't match top and bottom: no reading.
+        if (rows >= 27 || kotlin.math.abs(rows - top) > 2) return null
+        return rows / 54f
+    }
+
     private fun applySubtitleStyle() {
         val sv = playerView.subtitleView ?: return
         // Streaming-service look: clean white medium-weight text (Jost, an open-licence font in the Futura style),
         // a soft shadow, a little smaller than Android's default and sitting low in the picture.
         val scale = listOf(0.7f, 0.85f, 1.05f, 1.3f)[Prefs.subtitleSize.coerceIn(0, 3)]
-        sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
-        sv.setBottomPaddingFraction(0.07f)
+        val normal = SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale
+        // A film with black bars big enough for two lines: the subtitles go in the bottom bar, never half on the picture.
+        val bar = barFraction
+        if (bar >= 0.085f) {
+            sv.setFractionalTextSize(minOf(normal, bar * 0.40f))
+            sv.setBottomPaddingFraction(bar * 0.16f)
+        } else {
+            sv.setFractionalTextSize(normal)
+            sv.setBottomPaddingFraction(0.07f)
+        }
         val face = runCatching { androidx.core.content.res.ResourcesCompat.getFont(this, com.reel.tv.R.font.subtitle_jost_medium) }.getOrNull()
         sv.setStyle(
             CaptionStyleCompat(
