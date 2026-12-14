@@ -114,7 +114,8 @@ object LiveStore {
         runCatching { Epg.init(dir) }
         runCatching { Logos.init(dir) }
         runCatching { loadProviderCats() }
-        runCatching { Vod.init(dir) }
+        // The provider's film list isn't used: free the space it took, if it's still there.
+        runCatching { java.io.File(dir, "vod.json").delete() }
         refreshIfStale()
         // While the app's open, the guide quietly tops itself up every few hours (from disk in between).
         scope.launch {

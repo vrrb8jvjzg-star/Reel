@@ -265,10 +265,10 @@ object Prefs {
         get() = bool("live_hls", false)
         set(v) = putBool("live_hls", v)
 
-    /** Offer matching IPTV VOD films/episodes after the debrid links ("Other sources"). */
+    /** IPTV films and series: not used (Movies, TV Shows and Home cover them through debrid), so never downloaded. */
     var vodOtherSources: Boolean
-        get() = bool("vod_other", true)
-        set(v) = putBool("vod_other", v)
+        get() = false
+        set(@Suppress("UNUSED_PARAMETER") v) {}
 
     /** Play the focused channel in the preview window. */
     var livePreview: Boolean
