@@ -215,7 +215,7 @@ fun SettingsScreen(app: AppState) {
                     item {
                         Cycle(
                             "Max bitrate", Prefs.maxBitrate,
-                            listOf(0 to "No Limit", 80 to "80 Mbps", 60 to "60 Mbps", 40 to "40 Mbps", 25 to "25 Mbps", 15 to "15 Mbps", 8 to "8 Mbps"), v,
+                            listOf(0 to "No Limit", 80 to "80 Mbps", 70 to "70 Mbps", 60 to "60 Mbps", 40 to "40 Mbps", 25 to "25 Mbps", 15 to "15 Mbps", 8 to "8 Mbps"), v,
                             Modifier.focusRequester(first),
                         ) { Prefs.maxBitrate = it }
                     }
