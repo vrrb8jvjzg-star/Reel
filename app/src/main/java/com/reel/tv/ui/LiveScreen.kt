@@ -348,7 +348,8 @@ private fun ChannelRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("${ch.number}", color = sub, fontSize = 12.sp, modifier = Modifier.width(34.dp))
-        ChannelLogo(ch, Modifier.width(56.dp).height(34.dp))
+        // On its own dark plate, so logos with white lettering (TNT Sports) still show on the white focused row.
+        ChannelLogo(ch, Modifier.width(60.dp).height(38.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF161A24)).padding(3.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(ch.name, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
