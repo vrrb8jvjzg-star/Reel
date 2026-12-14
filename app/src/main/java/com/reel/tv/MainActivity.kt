@@ -204,6 +204,9 @@ private fun App() {
             app.loading != null -> app.cancelLoading()
             com.reel.tv.ui.ExitGate.recentPlayerBack() -> { com.reel.tv.ui.ExitGate.lastPlayerBack = 0L; exitSel = 0 }
             app.stack.size > 1 -> app.pop()
+            // Settings: Back from anywhere on the page goes to the Settings button; only Back there asks to exit.
+            app.top == Screen.Settings && !app.settingsPillFocused && app.settingsNavFocus != null ->
+                runCatching { app.settingsNavFocus?.requestFocus() }
             // Back on a tab's page goes up to the top bar first; Back on the bar asks to exit.
             // (On Settings, that's the Settings button itself.)
             !app.navFocused && app.navFocus != null -> runCatching {
@@ -373,13 +376,13 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
                 onBrowse = { app.setRootFromNav(it.screen) },
             ) { app.openTab(it.screen) }
             Spacer(Modifier.width(6.dp))
-            NavPill(
+            Box(Modifier.onFocusChanged { app.settingsPillFocused = it.hasFocus }) { NavPill(
                 listOf(NavItem(null, Icons.Default.Settings, Screen.Settings)), selected = if (current == Screen.Settings) 0 else -1, onDown = down,
                 onRequesters = { app.settingsNavFocus = it },
                 onBrowse = { app.setRootFromNav(it.screen) },
             ) {
                 app.openTab(Screen.Settings)
-            }
+            } }
         }
     }
 }
