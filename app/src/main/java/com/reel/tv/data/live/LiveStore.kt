@@ -332,8 +332,12 @@ object LiveStore {
     }
 
     /** Adds a channel from search, all its streams best first, to one of your categories. Returns its key. */
+    /** Heights and frame rates measured by the stream test, by stream id (used when a channel is added). */
+    val measured = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+
     fun addChannel(g: ProviderIndex.Group, group: String, only: List<ProviderIndex.Entry>? = null): String {
-        val streams = (only ?: g.entries).sortedByDescending { ProviderIndex.rank(it.name) }.map { StreamRef(it.pid, it.sid, it.name, it.epg) }
+        val streams = (only ?: g.entries).map { StreamRef(it.pid, it.sid, it.name, it.epg, measured[it.sid]?.first ?: 0, measured[it.sid]?.second ?: 0) }
+            .sortedByDescending { it.rank }
         val m = MyChannel(UUID.randomUUID().toString().take(10), g.title, g.entries.firstNotNullOfOrNull { it.icon }, streams)
         myChannels.value = myChannels.value + m
         saveMine()
@@ -344,8 +348,9 @@ object LiveStore {
 
     fun addStreams(key: String, more: List<ProviderIndex.Entry>) = updateMine(key) { m ->
         val have = m.streams.map { it.pid + ":" + it.sid }.toSet()
-        m.copy(streams = (m.streams + more.filter { it.pid + ":" + it.sid !in have }.map { StreamRef(it.pid, it.sid, it.name, it.epg) })
-            .sortedByDescending { ProviderIndex.rank(it.name) })
+        m.copy(streams = (m.streams + more.filter { it.pid + ":" + it.sid !in have }
+            .map { StreamRef(it.pid, it.sid, it.name, it.epg, measured[it.sid]?.first ?: 0, measured[it.sid]?.second ?: 0) })
+            .sortedByDescending { it.rank })
     }
 
     fun setStreams(key: String, streams: List<StreamRef>) = updateMine(key) { it.copy(streams = streams) }

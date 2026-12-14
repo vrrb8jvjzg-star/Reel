@@ -127,11 +127,20 @@ data class CustomGroup(val id: String, val name: String, val keys: List<String>)
 }
 
 /** One provider stream behind one of your channels. */
-data class StreamRef(val pid: String, val sid: String, val name: String, val epg: String?) {
+data class StreamRef(
+    val pid: String, val sid: String, val name: String, val epg: String?,
+    /** Measured by the stream test (kept: a stream's quality and frame rate are assumed not to change). 0 = not measured. */
+    val height: Int = 0, val fps: Int = 0,
+) {
+    /** Best first: measured quality and frame rate if tested, otherwise what the name says. */
+    val rank: Int get() = if (height > 0) qualityFromHeight(height) * 1000 + (if (fps > 0) fps else ProviderIndex.fpsOf(name)) else ProviderIndex.rank(name)
+
     fun toJson(): JSONObject = JSONObject().put("p", pid).put("s", sid).put("n", name).put("e", epg ?: JSONObject.NULL)
+        .apply { if (height > 0) put("h", height); if (fps > 0) put("f", fps) }
 
     companion object {
-        fun fromJson(o: JSONObject) = StreamRef(o.optString("p"), o.optString("s"), o.optString("n"), o.str("e"))
+        fun fromJson(o: JSONObject) = StreamRef(o.optString("p"), o.optString("s"), o.optString("n"), o.str("e"), o.optInt("h"), o.optInt("f"))
+        fun qualityFromHeight(h: Int) = when { h >= 2000 -> 4; h >= 1000 -> 3; h >= 700 -> 2; else -> 1 }
     }
 }
 

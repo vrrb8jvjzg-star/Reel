@@ -625,8 +625,9 @@ fun StreamsEditor(key: String, onAddMore: () -> Unit, onDismiss: () -> Unit) {
     val m = mine.firstOrNull { it.key == key } ?: run { onDismiss(); return }
     var sel by remember { mutableStateOf<Int?>(null) }
     var testing by remember { mutableStateOf(false) }
-    val results = remember { androidx.compose.runtime.mutableStateMapOf<String, com.reel.tv.data.live.StreamTester.Result>() }
+    val results = remember { androidx.compose.runtime.mutableStateMapOf<String, com.reel.tv.data.live.StreamProbe.Result>() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     SidePanel(onDismiss, width = 600) {
         Text("Streams", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text("${m.name} · the first plays; the rest take over in order if it fails or buffers", color = TextSecondary, fontSize = 12.sp)
@@ -642,7 +643,13 @@ fun StreamsEditor(key: String, onAddMore: () -> Unit, onDismiss: () -> Unit) {
                         for (s in m.streams) {
                             val url = LiveStore.streamUrl(s) ?: continue
                             val pl = LiveStore.playlists.value.firstOrNull { it.id == s.pid }
-                            results[s.pid + ":" + s.sid] = com.reel.tv.data.live.StreamTester.test(url, pl?.let { com.reel.tv.data.live.PlaylistLoader.headers(it) } ?: emptyMap())
+                            results[s.pid + ":" + s.sid] = com.reel.tv.data.live.StreamProbe.probe(ctx, url, pl?.let { com.reel.tv.data.live.PlaylistLoader.headers(it) } ?: emptyMap())
+                        }
+                        // Keep what was measured and re-order: best quality, then frame rate.
+                        LiveStore.myChannel(key)?.let { cur ->
+                            LiveStore.setStreams(key, cur.streams.map { s ->
+                                results[s.pid + ":" + s.sid]?.takeIf { it.ok }?.let { s.copy(height = it.height, fps = it.fps) } ?: s
+                            }.sortedByDescending { it.rank })
                         }
                         testing = false
                     }
@@ -656,8 +663,9 @@ fun StreamsEditor(key: String, onAddMore: () -> Unit, onDismiss: () -> Unit) {
             items(m.streams.size, key = { m.streams[it].pid + ":" + m.streams[it].sid }) { i ->
                 val s = m.streams[i]
                 val r = results[s.pid + ":" + s.sid]
-                val q = com.reel.tv.data.live.ProviderIndex.labelOf(com.reel.tv.data.live.ProviderIndex.qualityOf(s.name)) +
-                    com.reel.tv.data.live.ProviderIndex.fpsOf(s.name).let { if (it > 0) " · $it FPS" else "" }
+                val q = if (s.height > 0) "Measured ${s.height}p" + (if (s.fps > 0) " · ${s.fps} FPS" else "")
+                    else com.reel.tv.data.live.ProviderIndex.labelOf(com.reel.tv.data.live.ProviderIndex.qualityOf(s.name)) +
+                        com.reel.tv.data.live.ProviderIndex.fpsOf(s.name).let { if (it > 0) " · $it FPS" else "" } + " (From Name)"
                 PanelButton(
                     (if (i == 0) "Main  ·  " else "Backup $i  ·  ") + s.name,
                     q + (if (m.guide == s.pid + ":" + s.sid) "   ·   TV Guide" else "") + "   ·   " +
@@ -721,11 +729,18 @@ private fun StreamPicker(
     g: com.reel.tv.data.live.ProviderIndex.Group, addLabel: String, onDismiss: () -> Unit,
     onAdd: (List<com.reel.tv.data.live.ProviderIndex.Entry>) -> Unit,
 ) {
-    val entries = g.entries
-    var picked by remember { mutableStateOf(entries.map { it.sid }.toSet()) }
-    val results = remember { androidx.compose.runtime.mutableStateMapOf<String, com.reel.tv.data.live.StreamTester.Result>() }
+    val results = remember { androidx.compose.runtime.mutableStateMapOf<String, com.reel.tv.data.live.StreamProbe.Result>() }
     var testing by remember { mutableStateOf<String?>(null) }
+    // Best first; once a test finishes, by what was measured (quality, then frame rate).
+    val entries = remember(g, testing == null, results.size) {
+        g.entries.sortedByDescending { e ->
+            results[e.sid]?.takeIf { it.ok && it.height > 0 }?.let { com.reel.tv.data.live.StreamRef.qualityFromHeight(it.height) * 1000 + it.fps }
+                ?: com.reel.tv.data.live.ProviderIndex.rank(e.name)
+        }
+    }
+    var picked by remember { mutableStateOf(g.entries.map { it.sid }.toSet()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { job?.cancel() } }
     SidePanel({ job?.cancel(); onDismiss() }, width = 640) {
@@ -746,8 +761,9 @@ private fun StreamPicker(
                         testing = e.sid
                         val url = LiveStore.streamUrl(com.reel.tv.data.live.StreamRef(e.pid, e.sid, e.name, e.epg)) ?: continue
                         val pl = LiveStore.playlists.value.firstOrNull { it.id == e.pid }
-                        val r = com.reel.tv.data.live.StreamTester.test(url, pl?.let { com.reel.tv.data.live.PlaylistLoader.headers(it) } ?: emptyMap())
+                        val r = com.reel.tv.data.live.StreamProbe.probe(ctx, url, pl?.let { com.reel.tv.data.live.PlaylistLoader.headers(it) } ?: emptyMap())
                         results[e.sid] = r
+                        if (r.ok) LiveStore.measured[e.sid] = r.height to r.fps
                         if (!r.ok) picked = picked - e.sid
                     }
                     testing = null

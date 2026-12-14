@@ -218,7 +218,7 @@ fun LiveScreen(app: AppState) {
         // ---- preview + programme info
         Column(Modifier.weight(1f).fillMaxHeight()) {
             LivePreview(
-                focused, enabled = previewOn && Prefs.livePreview,
+                focused, enabled = previewOn && Prefs.livePreview && finder == null && streamsFor == null && addStreamsTo == null,
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
             )
             Spacer(Modifier.height(12.dp))
