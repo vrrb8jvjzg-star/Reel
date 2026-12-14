@@ -1014,7 +1014,9 @@ class PlayerActivity : ComponentActivity() {
             "aspect" -> {
                 aspectMode = (aspectMode + 1) % 3
                 applyAspect()
-                flash("Aspect: " + listOf("Fit (Original)", "Zoom (Fill The Screen)", "Stretch (Fill The Screen)")[aspectMode])
+                val vs = player.videoSize
+                flash("Aspect: " + listOf("Fit (Original)", "Zoom (Fill The Screen)", "Stretch (Fill The Screen)")[aspectMode] +
+                    if (Prefs.perfOverlay && vs.width > 0) " · ${vs.width}×${vs.height}" else "")
             }
         }
     }
@@ -1113,28 +1115,16 @@ class PlayerActivity : ComponentActivity() {
     private var aspectMode = 0
 
     /**
-     * Zoom and Stretch fill the screen. Most files are 16:9 with any black bars inside the picture, which the
-     * player's own modes can't remove (that's why Stretch did nothing): the picture is enlarged past the screen
-     * edges instead, by the amount a widescreen film's bars take up.
+     * Zoom and Stretch fill the screen. Making the picture's frame bigger than the screen doesn't work on this TV
+     * (the video layer won't follow it), so the frame stays the size of the screen and the decoder does the work:
+     * Zoom fills it by cropping the edges (no distortion), Stretch fills it by stretching.
      */
     private fun applyAspect() {
-        val frame = playerView.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame) ?: return
-        val vs = player.videoSize
-        val va = if (vs.height > 0) vs.width * vs.pixelWidthHeightRatio / vs.height else 16f / 9f
-        val baked = kotlin.math.abs(va - 16f / 9f) < 0.08f // a 16:9 file: bars (if any) are in the picture
-        val w = playerView.width; val h = playerView.height
-        val k = 1.34f // 16:9 → 2.39:1
-        val lp = android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER)
-        when {
-            aspectMode == 0 -> playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            !baked -> playerView.resizeMode = if (aspectMode == 1) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FILL
-            else -> {
-                playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
-                lp.width = if (aspectMode == 1) (w * k).toInt() else w
-                lp.height = (h * k).toInt()
-            }
-        }
-        frame.layoutParams = lp
+        val frame = playerView.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
+        frame?.layoutParams = android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER)
+        playerView.resizeMode = if (aspectMode == 0) AspectRatioFrameLayout.RESIZE_MODE_FIT else AspectRatioFrameLayout.RESIZE_MODE_FILL
+        player.videoScalingMode = if (aspectMode == 1) androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+            else androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT
     }
 
     private fun applySubtitleStyle() {
