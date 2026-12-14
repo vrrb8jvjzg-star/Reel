@@ -44,6 +44,8 @@ object LiveStore {
     val hiddenGroups = MutableStateFlow<Set<String>>(emptySet())
     val favourites = MutableStateFlow<Set<String>>(emptySet())
     val recents = MutableStateFlow<List<String>>(emptyList())
+    /** Your channels (Xtream): one entry per channel, with its streams behind it. */
+    val myChannels = MutableStateFlow<List<MyChannel>>(emptyList())
     val status = MutableStateFlow<String?>(null)
 
     /** Set by the full-screen player when you press ☰ / Guide; the main screen opens the TV Guide for that group. */
@@ -71,6 +73,9 @@ object LiveStore {
             JSONArray(sp.getString("custom_groups", "[]") ?: "[]").objects().map { CustomGroup.fromJson(it) }
         }.getOrDefault(emptyList())
         hiddenGroups.value = sp.getStringSet("hidden_groups", emptySet())?.toSet() ?: emptySet()
+        myChannels.value = runCatching {
+            JSONArray(sp.getString("my_channels", "[]") ?: "[]").objects().map { MyChannel.fromJson(it) }
+        }.getOrDefault(emptyList())
         runCatching {
             val o = JSONObject(sp.getString("meta", "{}") ?: "{}")
             o.optJSONObject("epg")?.let { e -> e.keys().forEach { epgUrls[it] = e.getString(it) } }
@@ -94,12 +99,14 @@ object LiveStore {
         Epg.init(dir)
         Logos.init(dir)
         Vod.init(dir)
+        ProviderIndex.init(dir)
         runCatching {
             val o = JSONObject(channelsFile.readText())
             channelsUpdatedAt = o.optLong("at")
             raw = o.getJSONArray("channels").objects().map { Channel.fromJson(it) }
-            publish()
         }
+        migrateToMyChannels()
+        publish()
         refreshIfStale()
     }.also { loadJob = it }
 
@@ -153,6 +160,12 @@ object LiveStore {
             val errors = mutableListOf<String>()
             val multi = lists.size > 1
             for (p in lists) {
+                if (p.type == PlaylistType.XTREAM) {
+                    // Xtream: only your own channels are kept; the full list is just indexed for search.
+                    if (ProviderIndex.isStale(p.id)) runCatching { ProviderIndex.refresh(p) }.onFailure { errors += (it.message ?: p.name) }
+                    if (Prefs.vodOtherSources) runCatching { PlaylistLoader.load(p) }.onSuccess { r -> allVod += r.vod; r.serverTz?.let { serverTz[p.id] = it } }
+                    continue
+                }
                 runCatching { PlaylistLoader.load(p) }
                     .onSuccess { r ->
                         all += if (multi) r.channels.map { it.copy(group = "${p.name} · ${it.group}") } else r.channels
@@ -167,7 +180,7 @@ object LiveStore {
             }
             saveMeta()
             if (allVod.isNotEmpty() || !Prefs.vodOtherSources) Vod.replace(allVod)
-            if (all.isNotEmpty()) {
+            if (all.isNotEmpty() || lists.all { it.type == PlaylistType.XTREAM }) {
                 raw = all
                 publish()
                 channelsUpdatedAt = System.currentTimeMillis()
@@ -183,10 +196,11 @@ object LiveStore {
     val guideUpdatedAt get() = Epg.updatedAt
 
     private suspend fun refreshGuideNow() {
-        val sources = playlists.value.mapNotNull { p ->
+        val sources = playlists.value.filter { it.type != PlaylistType.XTREAM }.mapNotNull { p ->
             epgUrls[p.id]?.let { url -> p.id to (url to PlaylistLoader.headers(p)) }
         }.toMap() + epgExtra.value.associate { url -> "*$url" to (url to emptyMap<String, String>()) }
-        Epg.refresh(channels.value, sources)
+        Epg.refresh(channels.value.filterNot { it.key.startsWith("my:") }, sources)
+        XtreamGuide.refresh(myChannels.value)
     }
 
     // ------------------------------------------------------------------ extra EPG (XMLTV) sources
@@ -234,7 +248,7 @@ object LiveStore {
     /** Favourites, Recent, All, your categories, then the provider's (minus any you hid). */
     fun groups(): List<String> {
         val base = listOf(GROUP_FAVOURITES, GROUP_RECENT, GROUP_ALL)
-        val custom = customGroups.value.map { CUSTOM_PREFIX + it.id }
+        val custom = customGroups.value.map { CUSTOM_PREFIX + it.id }.filter { it !in hiddenGroups.value }
         return base + custom + providerGroups().filter { it !in hiddenGroups.value }
     }
 
@@ -263,7 +277,7 @@ object LiveStore {
     /** Rebuilds [channels] from the provider list plus your edits. */
     private fun publish() {
         val e = edits.value
-        channels.value = raw.mapNotNull { c ->
+        channels.value = (raw + myChannels.value.mapIndexedNotNull { i, m -> asChannel(m, i) }).mapNotNull { c ->
             val ed = e[c.key] ?: return@mapNotNull c
             if (ed.hidden) return@mapNotNull null
             c.copy(
@@ -279,6 +293,97 @@ object LiveStore {
 
     /** The provider's version of a channel, before your edits. */
     fun original(key: String): Channel? = raw.firstOrNull { it.key == key }
+        ?: myChannels.value.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let { asChannel(myChannels.value[it], it) }
+
+    // ------------------------------------------------------------------ your channels (Xtream)
+
+    fun streamUrl(s: StreamRef): String? {
+        val p = playlists.value.firstOrNull { it.id == s.pid } ?: return null
+        val ext = if (Prefs.liveHls) "m3u8" else "ts"
+        return "${p.server}/live/${p.username}/${p.password}/${s.sid}.$ext"
+    }
+
+    private fun asChannel(m: MyChannel, i: Int): Channel? {
+        val urls = m.streams.mapNotNull { streamUrl(it) }
+        val first = m.streams.firstOrNull { streamUrl(it) != null } ?: return null
+        return Channel(
+            key = m.key, playlistId = first.pid, name = m.name, group = "", logo = m.logo, url = urls.first(),
+            epgId = m.streams.firstNotNullOfOrNull { it.epg }, number = i + 1, catchupDays = 0, streamId = first.sid,
+            backups = urls.drop(1),
+        )
+    }
+
+    fun myChannel(key: String): MyChannel? = myChannels.value.firstOrNull { it.key == key }
+
+    private fun saveMine() {
+        sp.edit().putString("my_channels", JSONArray(myChannels.value.map { it.toJson() }).toString()).apply()
+        publish()
+    }
+
+    /** Adds a channel from search, all its streams best first, to one of your categories. Returns its key. */
+    fun addChannel(g: ProviderIndex.Group, group: String): String {
+        val streams = g.entries.map { StreamRef(it.pid, it.sid, it.name, it.epg) }
+        val m = MyChannel(UUID.randomUUID().toString().take(10), g.title, g.entries.firstNotNullOfOrNull { it.icon }, streams)
+        myChannels.value = myChannels.value + m
+        saveMine()
+        if (!inGroup(group, m.key)) toggleInGroup(group, m.key)
+        scope.launch { XtreamGuide.refresh(listOf(m), merge = true) }
+        return m.key
+    }
+
+    fun addStreams(key: String, more: List<ProviderIndex.Entry>) = updateMine(key) { m ->
+        val have = m.streams.map { it.pid + ":" + it.sid }.toSet()
+        m.copy(streams = m.streams + more.filter { it.pid + ":" + it.sid !in have }.map { StreamRef(it.pid, it.sid, it.name, it.epg) })
+    }
+
+    fun setStreams(key: String, streams: List<StreamRef>) = updateMine(key) { it.copy(streams = streams) }
+
+    private fun updateMine(key: String, f: (MyChannel) -> MyChannel) {
+        myChannels.value = myChannels.value.map { if (it.key == key) f(it) else it }
+        saveMine()
+    }
+
+    /** Removes one of your channels completely (from every category). */
+    fun removeChannel(key: String) {
+        myChannels.value = myChannels.value.filterNot { it.key == key }
+        customGroups.value = customGroups.value.map { it.copy(keys = it.keys - key) }
+        saveGroups()
+        saveMine()
+    }
+
+    /**
+     * The first time: channels you'd already put in your own categories (or favourites) from an Xtream list become
+     * your channels, so nothing you set up is lost; the provider's full list is no longer kept.
+     */
+    private fun migrateToMyChannels() {
+        val xtream = playlists.value.filter { it.type == PlaylistType.XTREAM }.map { it.id }.toSet()
+        if (xtream.isEmpty()) return
+        val old = raw.filter { it.playlistId in xtream }
+        if (old.isEmpty()) return
+        if (myChannels.value.isEmpty()) {
+            val used = (customGroups.value.flatMap { it.keys } + favourites.value).toSet()
+            val byKey = old.associateBy { it.key }
+            val map = HashMap<String, String>()
+            val mine = used.mapNotNull { k ->
+                val c = byKey[k] ?: return@mapNotNull null
+                val ed = edits.value[k]
+                val m = MyChannel(UUID.randomUUID().toString().take(10), ed?.name ?: c.name, ed?.logo ?: c.logo,
+                    listOf(StreamRef(c.playlistId, c.streamId ?: return@mapNotNull null, c.name, c.epgId)))
+                map[k] = m.key
+                m
+            }
+            if (mine.isNotEmpty()) {
+                myChannels.value = mine
+                customGroups.value = customGroups.value.map { g -> g.copy(keys = g.keys.mapNotNull { map[it] ?: it.takeIf { k -> k !in byKey } }) }
+                favourites.value = favourites.value.mapNotNull { map[it] ?: it.takeIf { k -> k !in byKey } }.toSet()
+                sp.edit().putStringSet("favourites", favourites.value).apply()
+                saveGroups()
+                sp.edit().putString("my_channels", JSONArray(mine.map { it.toJson() }).toString()).apply()
+            }
+        }
+        raw = raw.filterNot { it.playlistId in xtream }
+        saveChannels()
+    }
 
     fun editFor(key: String): ChannelEdit = edits.value[key] ?: ChannelEdit()
 
@@ -346,6 +451,22 @@ object LiveStore {
         l.add(j, l.removeAt(i))
         customGroups.value = l
         saveGroups()
+    }
+
+    fun moveGroupTo(group: String, top: Boolean) {
+        val l = customGroups.value.toMutableList()
+        val i = l.indexOfFirst { CUSTOM_PREFIX + it.id == group }
+        if (i < 0) return
+        val g = l.removeAt(i)
+        if (top) l.add(0, g) else l.add(g)
+        customGroups.value = l
+        saveGroups()
+    }
+
+    fun moveInGroupTo(group: String, key: String, top: Boolean) = updateGroup(group) {
+        val l = it.keys.toMutableList()
+        if (l.remove(key)) { if (top) l.add(0, key) else l.add(key) }
+        it.copy(keys = l)
     }
 
     fun inGroup(group: String, key: String) = customGroups.value.any { CUSTOM_PREFIX + it.id == group && key in it.keys }

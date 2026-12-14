@@ -61,6 +61,8 @@ data class Channel(
     val epgSource: String? = null,
     val epgOffsetMin: Int = 0,
     val providerName: String = name,
+    /** Your channels: the other streams behind it, best first, tried in turn if the main one fails or stalls. */
+    val backups: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("k", key).put("p", playlistId).put("n", name).put("g", group)
@@ -120,6 +122,31 @@ data class CustomGroup(val id: String, val name: String, val keys: List<String>)
         fun fromJson(o: JSONObject): CustomGroup {
             val arr = o.optJSONArray("keys")
             return CustomGroup(o.getString("id"), o.optString("name"), (0 until (arr?.length() ?: 0)).map { arr!!.getString(it) })
+        }
+    }
+}
+
+/** One provider stream behind one of your channels. */
+data class StreamRef(val pid: String, val sid: String, val name: String, val epg: String?) {
+    fun toJson(): JSONObject = JSONObject().put("p", pid).put("s", sid).put("n", name).put("e", epg ?: JSONObject.NULL)
+
+    companion object {
+        fun fromJson(o: JSONObject) = StreamRef(o.optString("p"), o.optString("s"), o.optString("n"), o.str("e"))
+    }
+}
+
+/** One of your channels: one name and logo, with its streams behind it (main first, then backups). */
+data class MyChannel(val id: String, val name: String, val logo: String?, val streams: List<StreamRef>) {
+    val key get() = "my:$id"
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("n", name).put("l", logo ?: JSONObject.NULL)
+        .put("s", org.json.JSONArray(streams.map { it.toJson() }))
+
+    companion object {
+        fun fromJson(o: JSONObject): MyChannel {
+            val a = o.optJSONArray("s")
+            return MyChannel(o.getString("id"), o.optString("n"), o.str("l"),
+                (0 until (a?.length() ?: 0)).map { StreamRef.fromJson(a!!.getJSONObject(it)) })
         }
     }
 }

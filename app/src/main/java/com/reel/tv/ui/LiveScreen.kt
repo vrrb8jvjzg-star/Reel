@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -142,6 +143,9 @@ fun LiveScreen(app: AppState) {
     var creating by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf<Channel?>(null) }
     var previewOn by remember { mutableStateOf(true) }
+    var finder by remember { mutableStateOf<String?>(null) }
+    var streamsFor by remember { mutableStateOf<String?>(null) }
+    var addStreamsTo by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -163,6 +167,7 @@ fun LiveScreen(app: AppState) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TvButton("Guide", icon = Icons.Default.DateRange) { app.push(Screen.Guide(group)) }
+                TvButton("", icon = Icons.Default.Search) { finder = "" }
                 TvButton("", icon = Icons.Default.Add) { creating = true }
                 TvButton("", icon = Icons.Default.Refresh) { LiveStore.refresh() }
             }
@@ -250,6 +255,7 @@ fun LiveScreen(app: AppState) {
             onEdit = { menuFor = null; editing = c },
             onCategories = { menuFor = null; categoriesFor = c },
             onDismiss = { menuFor = null },
+            onStreams = if (c.key.startsWith("my:")) ({ menuFor = null; streamsFor = c.key }) else null,
         )
     }
     editing?.let { c -> ChannelEditor(c) { editing = null } }
@@ -258,6 +264,11 @@ fun LiveScreen(app: AppState) {
     renaming?.let { g ->
         NameDialog("Rename category", LiveStore.groupLabel(g), onDismiss = { renaming = null }) { LiveStore.renameGroup(g, it); renaming = null }
     }
+    finder?.let { q -> LiveFinder(onDismiss = { finder = null }, initial = q) }
+    streamsFor?.let { k ->
+        StreamsEditor(k, onAddMore = { addStreamsTo = k to (LiveStore.myChannel(k)?.name ?: "") }) { streamsFor = null }
+    }
+    addStreamsTo?.let { (k, name) -> LiveFinder(onDismiss = { addStreamsTo = null }, initial = name, addTo = k) }
     if (creating) {
         NameDialog("New category", "", onDismiss = { creating = false }) { group = LiveStore.createGroup(it); creating = false }
     }

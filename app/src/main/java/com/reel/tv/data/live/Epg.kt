@@ -44,6 +44,17 @@ object Epg {
         runCatching { loadCatalogue() }
     }
 
+    /** Adds (or replaces) programmes for some channels, e.g. from the Xtream guide, and saves. */
+    fun merge(add: Map<String, List<Programme>>) {
+        if (add.isEmpty()) return
+        val m = HashMap(data)
+        add.forEach { (k, v) -> m[k] = v.sortedBy { it.start }.distinctBy { it.start } }
+        data = m
+        updatedAt = System.currentTimeMillis()
+        runCatching { saveToDisk() }
+        version.value++
+    }
+
     /** Programmes for a channel, shifted by its "EPG offset" if you set one. */
     fun programmes(ch: Channel): List<Programme> {
         val list = data[ch.key].orEmpty()

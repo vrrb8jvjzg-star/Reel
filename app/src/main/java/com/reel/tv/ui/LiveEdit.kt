@@ -147,7 +147,7 @@ private fun rememberAutoFocus(key: Any = Unit): FocusRequester {
 // ------------------------------------------------------------------ channel menu (☰ / hold OK on a channel)
 
 @Composable
-fun ChannelMenu(ch: Channel, group: String, isFav: Boolean, onEdit: () -> Unit, onCategories: () -> Unit, onDismiss: () -> Unit) {
+fun ChannelMenu(ch: Channel, group: String, isFav: Boolean, onEdit: () -> Unit, onCategories: () -> Unit, onDismiss: () -> Unit, onStreams: (() -> Unit)? = null) {
     val custom = LiveStore.isCustom(group)
     SidePanel(onDismiss) {
         Text(ch.name, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -155,7 +155,10 @@ fun ChannelMenu(ch: Channel, group: String, isFav: Boolean, onEdit: () -> Unit, 
         Spacer(Modifier.height(10.dp))
         val fr = rememberAutoFocus()
         LazyColumn {
-            item { PanelButton("Edit channel", "Name, logo, guide source, guide offset", chevron = true, focusRequester = fr, onClick = onEdit) }
+            item { PanelButton("Edit Channel", "Name, logo, guide source, guide offset", chevron = true, focusRequester = fr, onClick = onEdit) }
+            if (onStreams != null) item {
+                PanelButton("Streams…", "${ch.backups.size + 1} stream${if (ch.backups.isEmpty()) "" else "s"} · main and backups", chevron = true, onClick = onStreams)
+            }
             item {
                 PanelButton(if (isFav) "Remove from favourites" else "Add to favourites") { LiveStore.toggleFavourite(ch); onDismiss() }
             }
@@ -163,11 +166,15 @@ fun ChannelMenu(ch: Channel, group: String, isFav: Boolean, onEdit: () -> Unit, 
             if (custom) {
                 item { PanelButton("Move up") { LiveStore.moveInGroup(group, ch.key, -1); onDismiss() } }
                 item { PanelButton("Move down") { LiveStore.moveInGroup(group, ch.key, 1); onDismiss() } }
+                item { PanelButton("Move To Top") { LiveStore.moveInGroupTo(group, ch.key, true); onDismiss() } }
+                item { PanelButton("Move To Bottom") { LiveStore.moveInGroupTo(group, ch.key, false); onDismiss() } }
                 item {
                     PanelButton("Remove from “${LiveStore.groupLabel(group)}”") { LiveStore.toggleInGroup(group, ch.key); onDismiss() }
                 }
             }
-            item {
+            if (ch.key.startsWith("my:")) item {
+                PanelButton("Remove Channel", "Takes it out of every category", danger = true) { LiveStore.removeChannel(ch.key); onDismiss() }
+            } else item {
                 PanelButton("Hide channel", "Bring it back in Settings › Live TV", danger = true) { LiveStore.hideChannel(ch); onDismiss() }
             }
         }
@@ -218,6 +225,9 @@ fun CategoryMenu(group: String, onRename: () -> Unit, onDismiss: () -> Unit) {
                 item { PanelButton("Rename", focusRequester = fr, onClick = onRename) }
                 item { PanelButton("Move up") { LiveStore.moveGroup(group, -1); onDismiss() } }
                 item { PanelButton("Move down") { LiveStore.moveGroup(group, 1); onDismiss() } }
+                item { PanelButton("Move To Top") { LiveStore.moveGroupTo(group, true); onDismiss() } }
+                item { PanelButton("Move To Bottom") { LiveStore.moveGroupTo(group, false); onDismiss() } }
+                item { PanelButton("Hide Category", "Bring it back in Settings › Live TV") { LiveStore.hideGroup(group); onDismiss() } }
                 item { PanelButton("Delete category", "The channels stay in your playlist", danger = true) { LiveStore.deleteGroup(group); onDismiss() } }
             } else {
                 item {
@@ -443,6 +453,194 @@ private fun GuidePicker(
             }
             Spacer(Modifier.height(8.dp))
             TvButton("Back To Guides", modifier = Modifier.fillMaxWidth()) { source = null }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ find channels (search the provider's full list)
+
+/**
+ * Search every channel the provider has and add the ones you want. Each result is one channel with all its streams
+ * (UHD, FHD, HD, SD…), added best first so the others become automatic backups. With [addTo], picking a result adds
+ * its streams to that channel instead.
+ */
+@Composable
+fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = null) {
+    val playlists by LiveStore.playlists.collectAsState()
+    val mine by LiveStore.myChannels.collectAsState()
+    var ready by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Loading The Provider's Channel List…") }
+    var query by remember { mutableStateOf(initial) }
+    var category by remember { mutableStateOf<String?>(null) }
+    var results by remember { mutableStateOf<List<com.reel.tv.data.live.ProviderIndex.Group>>(emptyList()) }
+    var cats by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
+    var picking by remember { mutableStateOf<com.reel.tv.data.live.ProviderIndex.Group?>(null) }
+    var addingCategory by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val have = remember(mine) { mine.flatMap { m -> m.streams.map { it.pid + ":" + it.sid } }.toSet() }
+
+    LaunchedEffect(Unit) {
+        var all = com.reel.tv.data.live.ProviderIndex.load(playlists)
+        if (all.isEmpty()) {
+            status = "Fetching The Provider's Channel List (First Time Only)…"
+            playlists.filter { it.type == com.reel.tv.data.live.PlaylistType.XTREAM }.forEach {
+                runCatching { com.reel.tv.data.live.ProviderIndex.refresh(it) }.onFailure { e -> status = e.message ?: "Couldn't Load The Channel List" }
+            }
+            all = com.reel.tv.data.live.ProviderIndex.load(playlists)
+        }
+        cats = com.reel.tv.data.live.ProviderIndex.categories().sortedBy { it.first.lowercase() }
+        ready = all.isNotEmpty()
+        if (ready) status = "${"%,d".format(all.size)} Channels"
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { com.reel.tv.data.live.ProviderIndex.release() } }
+    LaunchedEffect(query, category, ready) {
+        if (!ready) return@LaunchedEffect
+        delay(250)
+        results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val c = category
+            if (c != null) com.reel.tv.data.live.ProviderIndex.inCategory(c).filter { query.isBlank() || it.title.contains(query.trim(), true) }
+            else com.reel.tv.data.live.ProviderIndex.search(query)
+        }
+    }
+    LaunchedEffect(note) { if (note != null) { delay(2200); note = null } }
+
+    Dialog(onDismissRequest = { if (category != null) category = null else onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(com.reel.tv.ui.Bg.copy(alpha = 0.98f))) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp)) {
+                Column(Modifier.width(280.dp).fillMaxHeight()) {
+                    Text(if (addTo != null) "Add Streams" else "Find Channels", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text(status, color = TextSecondary, fontSize = 12.sp)
+                    Spacer(Modifier.height(14.dp))
+                    val fr = rememberAutoFocus()
+                    PanelField(query, { query = it }, "e.g. Sky Sports F1", fr, onDone = {})
+                    Spacer(Modifier.height(10.dp))
+                    if (addTo == null) {
+                        PanelButton(if (category == null) "Browse Provider Categories" else "Back To Search", chevron = category == null) {
+                            if (category == null) { category = ""; query = "" } else category = null
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        if (addTo != null) "OK adds that channel's streams as backups." else "OK adds a channel to one of your categories, with all its streams: the best plays, the rest take over if it fails.",
+                        color = TextSecondary, fontSize = 12.sp,
+                    )
+                    note?.let { Text(it, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
+                }
+                Spacer(Modifier.width(28.dp))
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    when {
+                        !ready -> Text(status, color = TextSecondary, fontSize = 15.sp)
+                        category == "" -> {
+                            Text("Provider Categories · ${cats.size}", color = TextSecondary, fontSize = 13.sp)
+                            Spacer(Modifier.height(8.dp))
+                            LazyColumn {
+                                items(cats.filter { query.isBlank() || it.first.contains(query.trim(), true) }, key = { it.first }) { (c, n) ->
+                                    PanelButton(c, "$n Streams", chevron = true) { category = c; query = "" }
+                                }
+                            }
+                        }
+                        else -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (category != null) "$category · ${results.size} Channels" else if (query.isBlank()) "Type To Search" else "${results.size} Channels",
+                                    color = TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                                )
+                                if (category != null && addTo == null && results.isNotEmpty()) TvButton("Add Whole Category") { addingCategory = true }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            LazyColumn {
+                                items(results, key = { it.key }) { g ->
+                                    val added = g.entries.any { it.pid + ":" + it.sid in have }
+                                    PanelButton(
+                                        g.title + if (added) "  ·  Added" else "",
+                                        "${g.labels.joinToString(" · ")}   ·   ${g.entries.size} Stream${if (g.entries.size == 1) "" else "s"}   ·   ${g.entries.first().cat}",
+                                        image = g.entries.firstNotNullOfOrNull { it.icon },
+                                    ) {
+                                        if (addTo != null) { LiveStore.addStreams(addTo, g.entries); note = "Added ${g.entries.size} Streams" }
+                                        else picking = g
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    picking?.let { g ->
+        AddToCategory("Add “${g.title}” To…", onDismiss = { picking = null }) { group ->
+            LiveStore.addChannel(g, group)
+            note = "Added ${g.title}"
+            picking = null
+        }
+    }
+    if (addingCategory) {
+        NameDialog("New Category From “$category”", com.reel.tv.data.live.ProviderIndex.titleOf(category.orEmpty().uppercase().replace(Regex("^\\W*[A-Z]{2,3}\\s*[:|]\\s*"), "")),
+            onDismiss = { addingCategory = false }) { name ->
+            val group = LiveStore.createGroup(name)
+            results.forEach { LiveStore.addChannel(it, group) }
+            note = "Added ${results.size} Channels To $name"
+            addingCategory = false
+        }
+    }
+}
+
+/** Pick one of your categories (or make a new one). */
+@Composable
+private fun AddToCategory(title: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val groups by LiveStore.customGroups.collectAsState()
+    var naming by remember { mutableStateOf(false) }
+    SidePanel(onDismiss) {
+        Text(title, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+        Spacer(Modifier.height(10.dp))
+        val fr = rememberAutoFocus()
+        LazyColumn {
+            item { PanelButton("New Category…", focusRequester = fr) { naming = true } }
+            items(groups, key = { it.id }) { g -> PanelButton(g.name, "${g.keys.size} Channels") { onPick(LiveStore.CUSTOM_PREFIX + g.id) } }
+        }
+    }
+    if (naming) NameDialog("New Category", "", onDismiss = { naming = false }) { name -> naming = false; onPick(LiveStore.createGroup(name)) }
+}
+
+// ------------------------------------------------------------------ the streams behind one of your channels
+
+@Composable
+fun StreamsEditor(key: String, onAddMore: () -> Unit, onDismiss: () -> Unit) {
+    val mine by LiveStore.myChannels.collectAsState()
+    val m = mine.firstOrNull { it.key == key } ?: run { onDismiss(); return }
+    var sel by remember { mutableStateOf<Int?>(null) }
+    SidePanel(onDismiss, width = 520) {
+        Text("Streams", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("${m.name} · the first plays; the rest take over in order if it fails or buffers", color = TextSecondary, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        val fr = rememberAutoFocus()
+        LazyColumn {
+            item { PanelButton("Add More Streams…", "Search the provider for backups", focusRequester = fr, onClick = onAddMore) }
+            items(m.streams.size, key = { m.streams[it].pid + ":" + m.streams[it].sid }) { i ->
+                val s = m.streams[i]
+                PanelButton(
+                    (if (i == 0) "Main  ·  " else "Backup $i  ·  ") + s.name,
+                    com.reel.tv.data.live.ProviderIndex.labelOf(com.reel.tv.data.live.ProviderIndex.qualityOf(s.name)) + "   ·   OK for options",
+                ) { sel = i }
+            }
+        }
+    }
+    sel?.let { i ->
+        val s = m.streams.getOrNull(i) ?: run { sel = null; return@let }
+        SidePanel({ sel = null }) {
+            Text(s.name, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+            Spacer(Modifier.height(10.dp))
+            val fr = rememberAutoFocus()
+            fun set(l: List<com.reel.tv.data.live.StreamRef>) { LiveStore.setStreams(key, l); sel = null }
+            val l = m.streams.toMutableList()
+            LazyColumn {
+                item { PanelButton("Make Main Stream", focusRequester = fr) { l.removeAt(i); l.add(0, s); set(l) } }
+                item { PanelButton("Move Up") { if (i > 0) { l.removeAt(i); l.add(i - 1, s) }; set(l) } }
+                item { PanelButton("Move Down") { if (i < l.size - 1) { l.removeAt(i); l.add(i + 1, s) }; set(l) } }
+                item { PanelButton("Remove Stream", danger = true) { if (l.size > 1) { l.removeAt(i); set(l) } else sel = null } }
+            }
         }
     }
 }

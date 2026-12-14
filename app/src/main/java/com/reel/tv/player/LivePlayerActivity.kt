@@ -223,19 +223,50 @@ class LivePlayerActivity : ComponentActivity() {
     private fun start(ch: Channel) {
         hls = ch.url.contains(".m3u8")
         retries = 0
+        streamIdx = 0
         LiveStore.markWatched(ch)
         load(ch)
     }
 
+    /** Which of the channel's streams is playing (0 = main, then its backups in order). */
+    private var streamIdx = 0
+    private var stallJob: kotlinx.coroutines.Job? = null
+
+    private fun urlsOf(ch: Channel) = listOf(ch.url) + ch.backups
+
     private fun load(ch: Channel) {
-        player.setMediaSource(LiveMedia.source(ch.url, LiveStore.headersFor(ch), hls))
+        val url = urlsOf(ch).getOrElse(streamIdx) { ch.url }
+        player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls || url.contains(".m3u8")))
         player.prepare()
         player.playWhenReady = true
+    }
+
+    /** Moves to the channel's next stream (wrapping round), quietly. Returns false if it has only one. */
+    private fun nextStream(ch: Channel, why: String): Boolean {
+        val urls = urlsOf(ch)
+        if (urls.size < 2) return false
+        streamIdx = (streamIdx + 1) % urls.size
+        hls = urls[streamIdx].contains(".m3u8")
+        flash(if (streamIdx == 0) "Back To The Main Stream" else "$why · Switching To Backup $streamIdx")
+        load(ch)
+        return true
     }
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) retries = 0
+        }
+
+        override fun onPlaybackStateChanged(state: Int) {
+            // A stream that stalls for 8 seconds is treated as broken: on to the next one.
+            stallJob?.cancel()
+            if (state == Player.STATE_BUFFERING && catchupUrl == null) {
+                val ch = list.getOrNull(index) ?: return
+                stallJob = lifecycleScope.launch {
+                    delay(8_000)
+                    if (player.playbackState == Player.STATE_BUFFERING && list.getOrNull(index)?.key == ch.key) nextStream(ch, "Buffering")
+                }
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -253,6 +284,8 @@ class LivePlayerActivity : ComponentActivity() {
                 load(ch)
                 return
             }
+            // Your channels: a broken stream moves straight on to the next one behind it.
+            if (retries < (ch.backups.size + 1) * 2 && nextStream(ch, "Stream Failed")) { retries++; return }
             if (retries < MAX_RETRIES) {
                 retries++
                 flash("Reconnecting…")
