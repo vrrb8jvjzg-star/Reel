@@ -3,6 +3,7 @@ package com.reel.tv.ui
 import android.view.KeyEvent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -93,8 +94,14 @@ fun GuideScreen(app: AppState, group: String) {
 
         Column(Modifier.fillMaxSize()) {
             // ---- preview and details of the focused channel
-            Row(Modifier.height(150.dp).padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                LivePreview(previewing, enabled = Prefs.livePreview, modifier = Modifier.width(250.dp).height(140.dp).clip(RoundedCornerShape(10.dp)), delayMs = 700)
+            // One subtle bordered box around the preview and programme details.
+            Row(
+                Modifier.height(150.dp).padding(bottom = 10.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp)).background(Color(0xFF252A3A))
+                    .border(1.dp, Color(0xFF3A4156), RoundedCornerShape(10.dp)).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LivePreview(previewing, enabled = Prefs.livePreview, modifier = Modifier.width(220.dp).height(124.dp).clip(RoundedCornerShape(6.dp)), delayMs = 700)
                 Spacer(Modifier.width(18.dp))
                 Column(Modifier.weight(1f)) {
                     focusCh?.let { Text("${it.number}  ${it.name}", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
