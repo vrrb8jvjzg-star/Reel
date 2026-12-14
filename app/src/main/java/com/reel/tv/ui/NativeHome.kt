@@ -116,6 +116,8 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
         }
     }
     LaunchedEffect(trendingMovies, trendingShows, cw, rotation, more) { view.setData(trendingMovies, trendingShows, cw, rotation, more) }
+    // Built behind Who's Watching, but no trailer or rotation until it's actually shown.
+    LaunchedEffect(app.pickerOpen) { view.setCovered(app.pickerOpen) }
     LaunchedEffect(Unit) {
         if (HomeSnap.shown == null) return@LaunchedEffect
         var n = 0
@@ -125,6 +127,8 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
     }
     // Opening the app (or coming back to Home) starts on the hero / where you were.
     LaunchedEffect(Unit) {
+        // Behind Who's Watching, focus is left to it (picking a profile puts focus on the hero).
+        if (app.pickerOpen) return@LaunchedEffect
         var tries = 0
         while (tries < 30 && !view.hasFocus()) {
             if (!app.navFocused || tries == 0) runCatching { fr.requestFocus() }
@@ -274,6 +278,7 @@ internal class NativeHomeView(
         if (cwChanged && cw.isNotEmpty()) mem.targets.keys.toList().forEach { j -> if (j >= 0 && kindAt(j) == "cw") mem.targets[j] = 0 }
         if (hero == null && !watch) {
             hero = HeroView(context, app, scope, mem) { app.homeReady = true }.also {
+                if (covered) it.setScreenShown(false)
                 page.addView(it, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_HERO_SLOT)))
             }
         }
@@ -353,6 +358,7 @@ internal class NativeHomeView(
                 target = (mem.targets[j] ?: 0).coerceIn(0, maxOf(0, countFor(kind) - 1)),
             )
             rowViews[j] = rv
+            if (covered) rv.setScreenShown(false)
             rv.translationY = dp(slotY(j.toFloat()) - slotY(pos))
             page.addView(rv, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_ROW_SLOT)))
         }
@@ -410,6 +416,16 @@ internal class NativeHomeView(
         super.onWindowVisibilityChanged(visibility)
         val shown = visibility == View.VISIBLE
         if (!shown) TrailerPlayers.idle() // leaving Home (e.g. to play something): free every trailer decoder
+        hero?.setScreenShown(shown && !covered)
+        rowViews.values.forEach { it.setScreenShown(shown && !covered) }
+    }
+
+    /** Hidden behind Who's Watching: built and ready, but quiet. */
+    private var covered = false
+    fun setCovered(c: Boolean) {
+        if (covered == c) return
+        covered = c
+        val shown = !c && windowVisibility == View.VISIBLE
         hero?.setScreenShown(shown)
         rowViews.values.forEach { it.setScreenShown(shown) }
     }

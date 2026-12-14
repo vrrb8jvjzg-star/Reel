@@ -63,21 +63,28 @@ object Prefs {
         get() = str("trakt_secret").trim()
         set(v) = putStr("trakt_secret", v.trim())
 
+    // The Trakt sign-in belongs to whoever's watching (see Profiles); the Trakt app above is shared.
     var traktAccess: String
-        get() = str("trakt_access")
-        set(v) = putStr("trakt_access", v)
+        get() = str(Profiles.key("trakt_access"))
+        set(v) = putStr(Profiles.key("trakt_access"), v)
 
     var traktRefresh: String
-        get() = str("trakt_refresh")
-        set(v) = putStr("trakt_refresh", v)
+        get() = str(Profiles.key("trakt_refresh"))
+        set(v) = putStr(Profiles.key("trakt_refresh"), v)
 
     var traktExpiresAt: Long
-        get() = sp.getLong("trakt_expires", 0L)
-        set(v) { sp.edit().putLong("trakt_expires", v).apply(); version.value++ }
+        get() = sp.getLong(Profiles.key("trakt_expires"), 0L)
+        set(v) { sp.edit().putLong(Profiles.key("trakt_expires"), v).apply(); version.value++ }
 
     var traktUser: String
-        get() = str("trakt_user")
-        set(v) = putStr("trakt_user", v)
+        get() = str(Profiles.key("trakt_user"))
+        set(v) = putStr(Profiles.key("trakt_user"), v)
+
+    fun traktUserFor(id: String) = str(Profiles.key("trakt_user", id))
+    fun traktAccessFor(id: String) = str(Profiles.key("trakt_access", id))
+    fun forgetTrakt(id: String) {
+        sp.edit().apply { listOf("trakt_access", "trakt_refresh", "trakt_expires", "trakt_user").forEach { remove(Profiles.key(it, id)) } }.apply()
+    }
 
     val traktLinked: Boolean get() = traktAccess.isNotBlank() && traktClientId.isNotBlank()
 

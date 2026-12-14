@@ -70,8 +70,13 @@ object Library {
         waiting += ContinueItem(t, s, e, null, 0, 0, System.currentTimeMillis(), upNext = true)
     }
 
-    fun init(ctx: Context) {
-        sp = ctx.getSharedPreferences("reel_library", Context.MODE_PRIVATE)
+    fun init(ctx: Context) = load(ctx, Profiles.libraryName(Profiles.currentId))
+
+    /** Loads one profile's library (replacing whatever was loaded). */
+    @Synchronized
+    fun load(ctx: Context, name: String) {
+        sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
+        progress.clear(); waiting.clear(); traktResume.clear()
         watchlist.value = runCatching {
             JSONArray(sp.getString("watchlist", "[]")).objects().map { Title.fromJson(it) }
         }.getOrDefault(emptyList())

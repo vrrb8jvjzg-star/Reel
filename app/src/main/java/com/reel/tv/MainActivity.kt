@@ -136,6 +136,7 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
         Prefs.init(this)
         Thread { com.reel.tv.ui.HeroPreload.load(this) }.start()
         Schemes.load()
+        com.reel.tv.data.Profiles.init(this)
         Library.init(this)
         DeviceCaps.init(this)
         LiveStore.init(this)
@@ -230,6 +231,8 @@ private fun App() {
                 return@onPreviewKeyEvent true
             }
         }
+        // Who's Watching takes the remote while it's up (Home builds underneath with its own focus).
+        if (exitSel == null && app.pickerOpen) return@onPreviewKeyEvent app.profileUi.onKey(ev.nativeKeyEvent)
         val sel = exitSel ?: return@onPreviewKeyEvent false
         val e = ev.nativeKeyEvent
         val up = e.action == android.view.KeyEvent.ACTION_UP
@@ -288,6 +291,10 @@ private fun App() {
                     contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
                 LaunchedEffect(snap) { kotlinx.coroutines.delay(450); com.reel.tv.ui.HomeSnap.reveal() }
             }
+        }
+        if (app.pickerOpen) {
+            LaunchedEffect(Unit) { app.profileUi.onExit = { exitSel = 0 } }
+            com.reel.tv.ui.ProfileGateScreen(app)
         }
         app.loading?.let { LoadingOverlay(it) }
         app.toast?.let { msg ->

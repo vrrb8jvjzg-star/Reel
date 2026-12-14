@@ -138,6 +138,10 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         if (HomeSnap.covers(top)) HomeSnap.take(ctx, top.stateKey, go) else go()
     }
 
+    /** Who's Watching: shown every time the app opens, over Home (which builds behind it). */
+    var pickerOpen by mutableStateOf(true)
+    val profileUi by lazy { ProfileUi(this).also { it.open() } }
+
     /** True while focus is on the top bar. */
     var navFocused by mutableStateOf(false)
 
