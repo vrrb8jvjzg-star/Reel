@@ -161,12 +161,12 @@ fun ChannelMenu(ch: Channel, group: String, isFav: Boolean, onEdit: () -> Unit, 
                 PanelButton("Streams…", "${ch.backups.size + 1} stream${if (ch.backups.isEmpty()) "" else "s"} · main and backups", chevron = true, onClick = onStreams)
             }
             item {
-                PanelButton(if (isFav) "Remove from favourites" else "Add to favourites") { LiveStore.toggleFavourite(ch); onDismiss() }
+                PanelButton(if (isFav) "Remove From Favourites" else "Add To Favourites") { LiveStore.toggleFavourite(ch); onDismiss() }
             }
             item { PanelButton("Categories…", "Add to or remove from your own categories", chevron = true, onClick = onCategories) }
             if (custom) {
-                item { PanelButton("Move up") { LiveStore.moveInGroup(group, ch.key, -1); onDismiss() } }
-                item { PanelButton("Move down") { LiveStore.moveInGroup(group, ch.key, 1); onDismiss() } }
+                item { PanelButton("Move Up") { LiveStore.moveInGroup(group, ch.key, -1); onDismiss() } }
+                item { PanelButton("Move Down") { LiveStore.moveInGroup(group, ch.key, 1); onDismiss() } }
                 item { PanelButton("Move To Top") { LiveStore.moveInGroupTo(group, ch.key, true); onDismiss() } }
                 item { PanelButton("Move To Bottom") { LiveStore.moveInGroupTo(group, ch.key, false); onDismiss() } }
                 item {
@@ -176,7 +176,7 @@ fun ChannelMenu(ch: Channel, group: String, isFav: Boolean, onEdit: () -> Unit, 
             if (ch.key.startsWith("my:")) item {
                 PanelButton("Remove Channel", "Takes it out of every category", danger = true) { LiveStore.removeChannel(ch.key); onDismiss() }
             } else item {
-                PanelButton("Hide channel", "Bring it back in Settings › Live TV", danger = true) { LiveStore.hideChannel(ch); onDismiss() }
+                PanelButton("Hide Channel", "Bring it back in Settings › Live TV", danger = true) { LiveStore.hideChannel(ch); onDismiss() }
             }
         }
     }
@@ -194,7 +194,7 @@ fun CategoryPicker(ch: Channel, onDismiss: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         val fr = rememberAutoFocus()
         LazyColumn {
-            item { PanelButton("New category…", focusRequester = fr) { naming = true } }
+            item { PanelButton("New Category…", focusRequester = fr) { naming = true } }
             items(groups, key = { it.id }) { g ->
                 val key = LiveStore.CUSTOM_PREFIX + g.id
                 PanelButton(g.name, "${g.keys.size} channels", checked = ch.key in g.keys) { LiveStore.toggleInGroup(key, ch.key) }
@@ -204,7 +204,7 @@ fun CategoryPicker(ch: Channel, onDismiss: () -> Unit) {
         TvButton("Done", modifier = Modifier.fillMaxWidth(), onClick = onDismiss)
     }
     if (naming) {
-        NameDialog("New category", "", onDismiss = { naming = false }) { name ->
+        NameDialog("New Category", "", onDismiss = { naming = false }) { name ->
             LiveStore.createGroup(name, ch.key)
             naming = false
         }
@@ -224,21 +224,21 @@ fun CategoryMenu(group: String, onRename: () -> Unit, onDismiss: () -> Unit) {
         LazyColumn {
             if (custom) {
                 item { PanelButton("Rename", focusRequester = fr, onClick = onRename) }
-                item { PanelButton("Move up") { LiveStore.moveGroup(group, -1); onDismiss() } }
-                item { PanelButton("Move down") { LiveStore.moveGroup(group, 1); onDismiss() } }
+                item { PanelButton("Move Up") { LiveStore.moveGroup(group, -1); onDismiss() } }
+                item { PanelButton("Move Down") { LiveStore.moveGroup(group, 1); onDismiss() } }
                 item { PanelButton("Move To Top") { LiveStore.moveGroupTo(group, true); onDismiss() } }
                 item { PanelButton("Move To Bottom") { LiveStore.moveGroupTo(group, false); onDismiss() } }
                 item { PanelButton("Hide Category", "Bring it back in Settings › Live TV") { LiveStore.hideGroup(group); onDismiss() } }
-                item { PanelButton("Delete category", "The channels stay in your playlist", danger = true) { LiveStore.deleteGroup(group); onDismiss() } }
+                item { PanelButton("Delete Category", "The channels stay in your playlist", danger = true) { LiveStore.deleteGroup(group); onDismiss() } }
             } else {
                 item {
-                    PanelButton("Copy to a new category", "Makes an editable copy you can reorder", focusRequester = fr) {
+                    PanelButton("Copy To A New Category", "Makes an editable copy you can reorder", focusRequester = fr) {
                         val key = LiveStore.createGroup(LiveStore.groupLabel(group).substringAfterLast(" · "))
                         LiveStore.channelsIn(group).forEach { LiveStore.toggleInGroup(key, it.key) }
                         onDismiss()
                     }
                 }
-                item { PanelButton("Hide category", "Bring it back in Settings › Live TV", danger = true) { LiveStore.hideGroup(group); onDismiss() } }
+                item { PanelButton("Hide Category", "Bring it back in Settings › Live TV", danger = true) { LiveStore.hideGroup(group); onDismiss() } }
             }
         }
     }
@@ -445,10 +445,10 @@ private fun GuidePicker(
             Text(LiveStore.guideLabel(s), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             val fr = rememberAutoFocus(s)
-            PanelField(filter, { filter = it }, "Filter by name", fr)
+            PanelField(filter, { filter = it }, "Filter By Name", fr)
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.weight(1f)) {
-                item { PanelButton("Any channel in this guide", "Guess by name, but only from this guide", checked = current.first == s && current.second == null) { onPick(s, null) } }
+                item { PanelButton("Any Channel In This Guide", "Guess by name, but only from this guide", checked = current.first == s && current.second == null) { onPick(s, null) } }
                 items(shown, key = { it.id }) { g ->
                     PanelButton(g.name.ifBlank { g.id }, g.id, checked = current.first == s && current.second == g.id) { onPick(s, g.id) }
                 }

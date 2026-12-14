@@ -395,7 +395,7 @@ class LivePlayerActivity : ComponentActivity() {
     }
 
     private fun openGuide() {
-        LiveStore.guideRequest.value = intent.getStringExtra(EXTRA_GROUP) ?: LiveStore.GROUP_ALL
+        LiveStore.guideRequest.value = LiveStore.GROUP_ALL
         finish()
     }
 

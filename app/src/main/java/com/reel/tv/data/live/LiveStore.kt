@@ -160,7 +160,7 @@ object LiveStore {
         refreshJob = scope.launch {
             val lists = playlists.value
             if (lists.isEmpty()) return@launch
-            status.value = "Loading channels…"
+            status.value = "Loading Channels…"
             val all = ArrayList<Channel>()
             val allVod = ArrayList<Vod.Item>()
             val errors = mutableListOf<String>()
@@ -248,8 +248,12 @@ object LiveStore {
 
     fun isCustom(group: String) = group.startsWith(CUSTOM_PREFIX)
 
-    fun groupLabel(group: String): String =
-        if (isCustom(group)) customGroups.value.firstOrNull { CUSTOM_PREFIX + it.id == group }?.name ?: "Category" else group
+    fun groupLabel(group: String): String = when {
+        isCustom(group) -> customGroups.value.firstOrNull { CUSTOM_PREFIX + it.id == group }?.name ?: "Category"
+        group == GROUP_ALL -> "All Channels"
+        group == GROUP_RECENT -> "Recently Watched"
+        else -> group
+    }
 
     /** Favourites, Recent, All, your categories, then the provider's (minus any you hid). */
     fun groups(): List<String> {

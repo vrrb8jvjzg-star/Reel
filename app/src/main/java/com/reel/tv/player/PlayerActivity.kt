@@ -263,12 +263,12 @@ class PlayerActivity : ComponentActivity() {
 
     private fun buildPlayer(): ExoPlayer {
         val renderers = object : DefaultRenderersFactory(this) {
-            // "Downmix surround to stereo": decode everything to stereo PCM instead of passing it through.
+            // "Downmix Surround To Stereo": decode everything to stereo PCM instead of passing it through.
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
                 if (Prefs.downmixStereo) DefaultAudioSink.Builder(context).setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES).build()
                 else super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
         }
-            // FFmpeg only when the TV can't decode/pass through, or first if "Force software audio" is on.
+            // FFmpeg only when the TV can't decode/pass through, or first if "Force Software Audio" is on.
             .setExtensionRendererMode(
                 if (Prefs.forceSoftwareAudio) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
@@ -346,7 +346,7 @@ class PlayerActivity : ComponentActivity() {
             }
             if (isPlaying) { playedOnThisSource = true; attempts = 0 }
             if (isPlaying) scrobble("start") else if (scrobbling && player.playbackState == Player.STATE_READY) scrobble("pause")
-            // "Rewind after pause": back 5 s when you resume after a break of more than 10 s.
+            // "Rewind After Pause": back 5 s when you resume after a break of more than 10 s.
             if (!isPlaying && player.playbackState == Player.STATE_READY) pausedAt = SystemClock.elapsedRealtime()
             if (isPlaying && pausedAt > 0 && Prefs.rewindAfterPause && SystemClock.elapsedRealtime() - pausedAt > 10_000) {
                 player.seekTo((player.currentPosition - 5_000).coerceAtLeast(0))
@@ -1168,18 +1168,18 @@ class PlayerActivity : ComponentActivity() {
 
     private fun subtitleItems(): List<PanelItem> {
         subOptions = subtitleOptions()
-        val sizes = listOf("Small", "Medium", "Large", "Extra large")
+        val sizes = listOf("Small", "Medium", "Large", "Extra Large")
         val selected = subOptions.indexOfFirst { o -> o.group != null && o.group.isTrackSelected(o.trackIndex) }
         return buildList {
             add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
                 Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
             }))
-            add(PanelItem("Background box", toggle = Prefs.subtitleBackground, action = {
+            add(PanelItem("Background Box", toggle = Prefs.subtitleBackground, action = {
                 Prefs.subtitleBackground = !Prefs.subtitleBackground; applySubtitleStyle(); refreshPanel()
             }))
             val inFile = subOptions.filter { it.group != null && !it.label.contains("OpenSubtitles") }
             val online = subOptions.filter { it.label.contains("OpenSubtitles") }
-            add(PanelItem("In this file", header = true))
+            add(PanelItem("In This File", header = true))
             add(PanelItem("None", checked = selected <= 0, action = { applySub(subOptions[0]); refreshPanel() }))
             inFile.forEach { o ->
                 add(PanelItem(if (o.sdh) "English - SDH" else "English", tag = null, sub = "SRT", checked = o.group?.isTrackSelected(o.trackIndex) == true,
@@ -1582,7 +1582,7 @@ class PlayerActivity : ComponentActivity() {
             HudZone.HIDDEN -> {
                 if (!down) {
                     if (code != KeyEvent.KEYCODE_BACK) return true
-                    // Back once: "Press back again to exit"; again within 2 seconds: leave the player.
+                    // Back once: "Press Back Again To Exit"; again within 2 seconds: leave the player.
                     val now = System.currentTimeMillis()
                     if (now - lastBackPress < 2_000) { finish() } else { lastBackPress = now; flash("Press Back Again To Exit", 2_000) }
                     return true

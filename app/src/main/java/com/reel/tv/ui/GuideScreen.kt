@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import com.reel.tv.data.Prefs
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -66,7 +68,13 @@ fun GuideScreen(app: AppState, group: String) {
     val favs by LiveStore.favourites.collectAsState()
     val epgVersion by Epg.version.collectAsState()
     val clock = rememberClock(60_000)
-    val list = remember(channels, group, favs) { LiveStore.channelsIn(group) }
+    // Always every channel (not Favourites / Recently Watched).
+    val list = remember(channels, favs) { LiveStore.channelsIn(LiveStore.GROUP_ALL) }
+    // What's focused, for the preview and details at the top.
+    var focusCh by remember { mutableStateOf<Channel?>(null) }
+    var focusProg by remember { mutableStateOf<Programme?>(null) }
+    // Each row's "on now" cell, so ▲ ▼ land on what's showing rather than the first programme.
+    val liveFocus = remember { HashMap<String, FocusRequester>() }
 
     val base = clock - clock % SLOT
     val maxCatchup = remember(list) { list.maxOfOrNull { it.catchupDays } ?: 0 }
@@ -81,9 +89,22 @@ fun GuideScreen(app: AppState, group: String) {
         val minuteW = gridW / SPAN_MIN.toFloat()
 
         Column(Modifier.fillMaxSize()) {
+            // ---- preview and details of the focused channel
+            Row(Modifier.height(150.dp).padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                LivePreview(focusCh, enabled = Prefs.livePreview, modifier = Modifier.width(250.dp).height(140.dp).clip(RoundedCornerShape(10.dp)), delayMs = 700)
+                Spacer(Modifier.width(18.dp))
+                Column(Modifier.weight(1f)) {
+                    focusCh?.let { Text("${it.number}  ${it.name}", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                    Text(focusProg?.title ?: focusCh?.name ?: "", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    focusProg?.let { p ->
+                        Text(timeRange(p), color = TextPrimary, fontSize = 13.sp)
+                        if (p.desc.isNotBlank()) Text(p.desc, color = TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
             Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(nameW)) {
-                    Text(LiveStore.groupLabel(group), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("All Channels", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(day, color = TextSecondary, fontSize = 11.sp)
                 }
                 Box(Modifier.width(gridW).fillMaxHeight()) {
@@ -106,6 +127,13 @@ fun GuideScreen(app: AppState, group: String) {
                         isFirst = i == 0, isFav = ch.key in favs,
                         canGoBack = windowStart > minStart,
                         onShift = { delta -> windowStart = (windowStart + delta).coerceIn(minStart, maxStart) },
+                        liveRequester = liveFocus.getOrPut(ch.key) { FocusRequester() },
+                        onVertical = { dir ->
+                            // ▲ ▼ go to the programme on now in the next row (if now is on screen).
+                            if (clock !in windowStart until windowStart + SPAN) false
+                            else list.getOrNull(i + dir)?.let { n -> runCatching { liveFocus[n.key]?.requestFocus() }.isSuccess && liveFocus[n.key] != null } ?: false
+                        },
+                        onFocusCell = { p -> focusCh = ch; focusProg = p },
                     )
                 }
             }
@@ -139,16 +167,17 @@ private fun GuideRow(
     isFav: Boolean,
     canGoBack: Boolean,
     onShift: (Long) -> Unit,
+    liveRequester: FocusRequester,
+    onVertical: (Int) -> Boolean,
+    onFocusCell: (Programme?) -> Unit,
 ) {
     val windowEnd = windowStart + SPAN
     Row(Modifier.height(56.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.width(nameW).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            ChannelLogo(ch, Modifier.width(52.dp).height(32.dp))
+            Text((if (isFav) "★" else "") + ch.number, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(26.dp))
+            ChannelLogo(ch, Modifier.width(52.dp).height(32.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF161A24)).padding(2.dp))
             Spacer(Modifier.width(8.dp))
-            Column {
-                Text(ch.name, color = TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text((if (isFav) "★ " else "") + ch.number, color = TextSecondary, fontSize = 11.sp)
-            }
+            Text(ch.name, color = TextPrimary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.width(gridW).fillMaxHeight()) {
             if (progs.isEmpty()) {
@@ -156,6 +185,7 @@ private fun GuideRow(
                     app, screen, focusKey = "${ch.key}:none", title = "No Guide Information", sub = ch.name,
                     x = 0.dp, w = gridW - 2.dp, live = true, past = false, catchup = false,
                     atLeft = true, atRight = true, canGoBack = canGoBack, isDefault = isFirst, onShift = onShift,
+                    requester = liveRequester, onVertical = onVertical, onFocused = { onFocusCell(null) },
                 ) { app.playLive(ch, group) }
             } else {
                 progs.forEach { p ->
@@ -172,6 +202,7 @@ private fun GuideRow(
                             live = live, past = p.stop <= now, catchup = catchup,
                             atLeft = p.start <= windowStart, atRight = p.stop >= windowEnd,
                             canGoBack = canGoBack, isDefault = isFirst && live, onShift = onShift,
+                            requester = if (live) liveRequester else null, onVertical = onVertical, onFocused = { onFocusCell(p) },
                         ) {
                             when {
                                 live -> app.playLive(ch, group)
@@ -204,10 +235,13 @@ private fun GuideCell(
     canGoBack: Boolean,
     isDefault: Boolean,
     onShift: (Long) -> Unit,
+    requester: FocusRequester? = null,
+    onVertical: (Int) -> Boolean = { false },
+    onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val fr = rememberRestoringFocus(app, screen, focusKey, isDefault)
+    val fr0 = rememberRestoringFocus(app, screen, focusKey, isDefault)
     val bg = when {
         focused -> Color.White
         live -> Color(0xFF2A2A35)
@@ -224,11 +258,14 @@ private fun GuideCell(
                 when (ev.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_DPAD_RIGHT -> if (atRight) { onShift(SLOT); true } else false
                     KeyEvent.KEYCODE_DPAD_LEFT -> if (atLeft && canGoBack) { onShift(-SLOT); true } else false
+                    KeyEvent.KEYCODE_DPAD_DOWN -> onVertical(1)
+                    KeyEvent.KEYCODE_DPAD_UP -> onVertical(-1)
                     else -> false
                 }
             }
-            .focusRequester(fr)
-            .onFocusChanged { focused = it.isFocused; if (it.isFocused) app.rememberFocus(screen, focusKey) }
+            .focusRequester(fr0)
+            .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) { app.rememberFocus(screen, focusKey); onFocused() } }
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }

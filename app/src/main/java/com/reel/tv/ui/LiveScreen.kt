@@ -165,8 +165,10 @@ fun LiveScreen(app: AppState) {
         Column(Modifier.width(190.dp).fillMaxHeight()) {
             Text("Live TV", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
+            // The TV Guide always shows All Channels.
+            TvButton("TV Guide", icon = Icons.Default.DateRange) { app.push(Screen.Guide(LiveStore.GROUP_ALL)) }
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvButton("Guide", icon = Icons.Default.DateRange) { app.push(Screen.Guide(group)) }
                 TvButton("", icon = Icons.Default.Search) { finder = "" }
                 TvButton("", icon = Icons.Default.Add) { creating = true }
                 TvButton("", icon = Icons.Default.Refresh) { LiveStore.refresh() }
@@ -190,11 +192,11 @@ fun LiveScreen(app: AppState) {
             if (list.isEmpty()) {
                 Text(
                     when {
-                        channels.isEmpty() -> status ?: "Loading channels…"
+                        channels.isEmpty() -> status ?: "Loading Channels…"
                         group == LiveStore.GROUP_FAVOURITES -> "Hold OK (or press ☰) on any channel to add it to your favourites."
                         LiveStore.isCustom(group) -> "Empty for now. Hold OK on any channel › Categories… to add it here."
                         group == LiveStore.GROUP_RECENT -> "Channels you watch will show up here."
-                        else -> "No channels in this group."
+                        else -> "No Channels In This Group."
                     },
                     color = TextSecondary, fontSize = 14.sp,
                 )
@@ -245,7 +247,7 @@ fun LiveScreen(app: AppState) {
             Spacer(Modifier.weight(1f))
             val footer = listOfNotNull(status, epgStatus).joinToString("  ·  ")
             Text(
-                footer.ifBlank { "OK watch  ·  hold OK or ☰ for options  ·  + new category" },
+                footer.ifBlank { "OK To Watch  ·  Hold OK Or ☰ For Options  ·  + For A New Category" },
                 color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(bottom = 16.dp),
             )
         }
@@ -264,7 +266,7 @@ fun LiveScreen(app: AppState) {
     categoriesFor?.let { c -> CategoryPicker(c) { categoriesFor = null } }
     groupMenu?.let { g -> CategoryMenu(g, onRename = { groupMenu = null; renaming = g }) { groupMenu = null } }
     renaming?.let { g ->
-        NameDialog("Rename category", LiveStore.groupLabel(g), onDismiss = { renaming = null }) { LiveStore.renameGroup(g, it); renaming = null }
+        NameDialog("Rename Category", LiveStore.groupLabel(g), onDismiss = { renaming = null }) { LiveStore.renameGroup(g, it); renaming = null }
     }
     finder?.let { q -> LiveFinder(onDismiss = { finder = null }, initial = q) }
     streamsFor?.let { k ->
@@ -272,7 +274,7 @@ fun LiveScreen(app: AppState) {
     }
     addStreamsTo?.let { (k, name) -> LiveFinder(onDismiss = { addStreamsTo = null }, initial = name, addTo = k) }
     if (creating) {
-        NameDialog("New category", "", onDismiss = { creating = false }) { group = LiveStore.createGroup(it); creating = false }
+        NameDialog("New Category", "", onDismiss = { creating = false }) { group = LiveStore.createGroup(it); creating = false }
     }
 }
 
