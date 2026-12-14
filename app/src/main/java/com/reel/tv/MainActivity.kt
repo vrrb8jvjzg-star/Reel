@@ -523,7 +523,19 @@ private fun lastExitReason(ctx: android.content.Context): String? {
     }
     val mem = "Memory when it closed: ${info.pss / 1024}MB (RSS ${info.rss / 1024}MB)"
     val trace = runCatching {
-        info.traceInputStream?.bufferedReader()?.useLines { l -> l.filter { it.isNotBlank() }.take(14).joinToString("\n") }
+        // For a freeze: the main thread's stack from the TV's report (where it was stuck), app lines first.
+        info.traceInputStream?.bufferedReader()?.useLines { seq ->
+            val lines = seq.toList()
+            val start = lines.indexOfFirst { it.startsWith("\"main\"") }
+            if (start < 0) lines.filter { it.isNotBlank() }.take(14).joinToString("\n")
+            else {
+                val block = lines.drop(start).takeWhile { it.isNotBlank() }
+                val state = block.take(1) + block.filter { it.contains("- waiting") || it.contains("- locked") || it.contains("- sleeping") }.take(3)
+                val frames = block.filter { it.trimStart().startsWith("at ") }
+                val ours = frames.filter { "com.reel" in it }.take(10)
+                (state + listOf("Main thread:") + frames.take(8) + listOf("App code:") + ours).joinToString("\n") { it.trim().take(140) }
+            }
+        }
     }.getOrNull()
     return listOfNotNull(java.util.Date(info.timestamp).toString(), why, info.description, mem, trace).joinToString("\n")
 }
