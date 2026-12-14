@@ -106,12 +106,14 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
             Screen.Home -> HomeMemory.slot == -1 && HeroMemory.index == 0
             Screen.Watchlist -> WatchMemory.slot == 0
             Screen.Shows -> ShowsMemory.slot == -1 && ShowsMemory.heroIndex == 0
+            Screen.Movies -> MoviesMemory.slot == -1 && MoviesMemory.heroIndex == 0
             else -> false
         }
         when (s) {
             Screen.Home -> { HomeMemory.slot = -1; HomeMemory.targets.clear(); HeroMemory.index = 0 }
             Screen.Watchlist -> { WatchMemory.slot = 0; WatchMemory.targets.clear() }
             Screen.Shows -> { ShowsMemory.slot = -1; ShowsMemory.targets.clear(); ShowsMemory.heroIndex = 0 }
+            Screen.Movies -> { MoviesMemory.slot = -1; MoviesMemory.targets.clear(); MoviesMemory.heroIndex = 0 }
             else -> {}
         }
         if (s != Screen.Settings) resetKey = s.stateKey

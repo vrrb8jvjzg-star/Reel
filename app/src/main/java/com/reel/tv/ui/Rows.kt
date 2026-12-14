@@ -70,6 +70,45 @@ internal object Rows {
         originals("hbo2", "HBO Max Originals", "49|3186"),
     )
 
+    // ---- Movies tab: English-language only (no anime or Asian titles), already out ----
+    private val enFilms get() = mapOf("with_original_language" to "en", "primary_release_date.lte" to today())
+
+    /** A studio's films, newest first. */
+    private fun studio(key: String, title: String, vararg companies: String) = Spec(key, title) {
+        two("/discover/movie", MediaType.MOVIE, enFilms + mapOf(
+            "with_companies" to Tmdb.companies(*companies), "sort_by" to "primary_release_date.desc", "vote_count.gte" to "20",
+        ))
+    }
+
+    val moviesHero = Spec("mvhero", "Trending Movies") {
+        traktOr("trending", MediaType.MOVIE) { two("/trending/movie/week", MediaType.MOVIE) }
+    }
+    val moviesRows = listOf(
+        Spec("mvpop", "Popular Movies") {
+            two("/discover/movie", MediaType.MOVIE, enFilms + mapOf("sort_by" to "popularity.desc", "vote_count.gte" to "100"))
+        },
+        Spec("mvtop", "Top Rated Movies") {
+            two("/discover/movie", MediaType.MOVIE, enFilms + mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to "3000"))
+        },
+        // Out to stream or buy (digital or disc release) in the last three months, newest first.
+        Spec("mvlatest", "Latest Releases") {
+            two("/discover/movie", MediaType.MOVIE, mapOf(
+                "with_original_language" to "en", "with_release_type" to "4|5",
+                "release_date.lte" to today(), "release_date.gte" to java.time.LocalDate.now().minusDays(90).toString(),
+                "sort_by" to "primary_release_date.desc", "vote_count.gte" to "30",
+            ))
+        },
+        studio("mvapple", "Apple TV+ Originals", "Apple Original Films", "Apple Studios"),
+        studio("mvnetflix", "Netflix Originals", "Netflix"),
+        studio("mvprime", "Amazon Prime Originals", "Amazon MGM Studios", "Amazon Studios"),
+        studio("mvdisney", "The Walt Disney Studios", "Walt Disney Pictures", "Walt Disney Animation Studios", "Pixar", "Marvel Studios", "Lucasfilm Ltd."),
+        studio("mvwb", "Warner Bros.", "Warner Bros. Pictures"),
+        studio("mvuni", "Universal Studios", "Universal Pictures"),
+        studio("mvpara", "Paramount Pictures", "Paramount Pictures"),
+        studio("mvsony", "Sony Pictures", "Columbia Pictures", "Sony Pictures", "Sony Pictures Animation"),
+        studio("mvsky", "Skydance", "Skydance Media", "Skydance"),
+    )
+
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("rows_cache", Context.MODE_PRIVATE)
     private val mem = HashMap<String, List<Title>>()
 
@@ -99,4 +138,18 @@ fun ShowsHome(app: AppState) {
         rows = Rows.showsRows.map { s -> s.title to (fresh[s.key] ?: Rows.cached(ctx, s.key)) }
     }
     NativeRowsPage(app, ShowsMemory, rotation = remember(hero) { hero.take(12) }, rows = rows)
+}
+
+/** The Movies tab: a hero cycling through trending films, then Popular, Top Rated, Latest Releases and the studios. */
+@Composable
+fun MoviesHome(app: AppState) {
+    val ctx = LocalContext.current
+    var hero by remember { mutableStateOf(Rows.cached(ctx, Rows.moviesHero.key)) }
+    var rows by remember { mutableStateOf(Rows.moviesRows.map { it.title to Rows.cached(ctx, it.key) }) }
+    LaunchedEffect(Unit) {
+        val fresh = Rows.refresh(ctx, listOf(Rows.moviesHero) + Rows.moviesRows)
+        fresh[Rows.moviesHero.key]?.let { if (hero.isEmpty()) hero = it }
+        rows = Rows.moviesRows.map { s -> s.title to (fresh[s.key] ?: Rows.cached(ctx, s.key)) }
+    }
+    NativeRowsPage(app, MoviesMemory, rotation = remember(hero) { hero.take(12) }, rows = rows)
 }

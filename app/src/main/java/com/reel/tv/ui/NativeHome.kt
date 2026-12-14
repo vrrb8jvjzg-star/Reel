@@ -385,7 +385,7 @@ internal class NativeHomeView(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         pageFocused = gainFocus
-        if (gainFocus && !watch) app.rememberFocus((if (mem === ShowsMemory) Screen.Shows else Screen.Home).stateKey, "hero")
+        if (gainFocus && !watch) app.rememberFocus((if (mem === ShowsMemory) Screen.Shows else if (mem === MoviesMemory) Screen.Movies else Screen.Home).stateKey, "hero")
         updateStates()
     }
 
@@ -1897,7 +1897,7 @@ object HomeSnap {
         private set
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
-    fun covers(s: Screen) = s == Screen.Home || s == Screen.Watchlist || s == Screen.Shows
+    fun covers(s: Screen) = s == Screen.Home || s == Screen.Watchlist || s == Screen.Shows || s == Screen.Movies
 
     /**
      * Takes the picture, then calls [then] (which changes screen). The screen must not change before the copy is

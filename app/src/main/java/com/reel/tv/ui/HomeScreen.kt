@@ -599,6 +599,7 @@ internal open class RowMemory(var slot: Int) {
 internal object HomeMemory : RowMemory(-1)
 internal object WatchMemory : RowMemory(0)
 internal object ShowsMemory : RowMemory(-1)
+internal object MoviesMemory : RowMemory(-1)
 
 /** Continue Watching: a still of the show with its title and episode on the picture (no trailer). */
 @Composable

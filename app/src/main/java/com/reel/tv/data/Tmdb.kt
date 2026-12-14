@@ -41,6 +41,23 @@ object Tmdb {
         return o!!
     }
 
+    /**
+     * TMDB company ids for studio names (exact name matches, all of them), looked up once and remembered:
+     * safer than hard-coding ids, which TMDB has several of for the same studio.
+     */
+    suspend fun companies(vararg names: String): String {
+        val key = "company:" + names.joinToString("+")
+        Prefs.lookup(key)?.let { return it }
+        val ids = names.flatMap { n ->
+            runCatching {
+                call("/search/company", mapOf("query" to n)).optJSONArray("results")?.objects().orEmpty()
+                    .filter { it.optString("name").equals(n, ignoreCase = true) }.map { it.optInt("id") }
+            }.getOrDefault(emptyList())
+        }.filter { it > 0 }.distinct()
+        if (ids.isEmpty()) throw IllegalStateException("No TMDB company for $key")
+        return ids.joinToString("|").also { Prefs.storeLookup(key, it) }
+    }
+
     /** Japanese animation: never in the app's lists (search still finds it). */
     fun isAnime(o: JSONObject): Boolean {
         val ja = o.optString("original_language") == "ja" || o.optJSONArray("origin_country")?.let { a -> (0 until a.length()).any { a.optString(it) == "JP" } } == true

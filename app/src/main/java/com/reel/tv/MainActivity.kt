@@ -85,6 +85,7 @@ import com.reel.tv.ui.Accent
 import com.reel.tv.ui.BrowseKind
 import com.reel.tv.ui.BrowseScreen
 import com.reel.tv.ui.ShowsHome
+import com.reel.tv.ui.MoviesHome
 import com.reel.tv.ui.SimilarScreen
 import com.reel.tv.ui.UpdateDialog
 import com.reel.tv.data.Updater
@@ -239,7 +240,7 @@ private fun App() {
         true
     }) {
         Column(Modifier.fillMaxSize()) {
-            if (top.isRoot && top != Screen.Home && top != Screen.Shows) Box(Modifier.onGloballyPositioned { navBottom = it.boundsInRoot().bottom }) { TopNav(app, top) }
+            if (top.isRoot && top != Screen.Home && top != Screen.Shows && top != Screen.Movies) Box(Modifier.onGloballyPositioned { navBottom = it.boundsInRoot().bottom }) { TopNav(app, top) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // A tab opened from the top bar starts fresh at its top.
                 if (app.resetKey == top.stateKey) { holder.removeState(top.stateKey); app.resetKey = null }
@@ -248,7 +249,7 @@ private fun App() {
                         Screen.Home -> HomeScreen(app)
                         Screen.Live -> LiveScreen(app)
                         Screen.Shows -> ShowsHome(app)
-                        Screen.Movies -> BrowseScreen(app, BrowseKind.MOVIES)
+                        Screen.Movies -> MoviesHome(app)
                         Screen.Search -> BrowseScreen(app, BrowseKind.SEARCH)
                         Screen.Watchlist -> WatchlistScreen(app)
                         Screen.Settings -> SettingsScreen(app)
@@ -260,7 +261,7 @@ private fun App() {
                 }
             }
         }
-        if (top == Screen.Home || top == Screen.Shows) {
+        if (top == Screen.Home || top == Screen.Shows || top == Screen.Movies) {
             // Home (and TV Shows, which has the same hero): the bar floats over the page (like DebridStream) so the hero and rows get the full height.
             // Slides up and fades while Home's Live TV preview is full screen.
             val hide = app.navHidden

@@ -19,6 +19,10 @@ object Prefs {
         sp = ctx.getSharedPreferences("reel_settings", Context.MODE_PRIVATE)
     }
 
+    /** Quiet storage for looked-up values (no settings refresh). */
+    fun lookup(key: String): String? = sp.getString("lookup:$key", null)
+    fun storeLookup(key: String, v: String) { sp.edit().putString("lookup:$key", v).apply() }
+
     private fun str(key: String, def: String = "") = sp.getString(key, def) ?: def
     private fun putStr(key: String, v: String) { sp.edit().putString(key, v).apply(); version.value++ }
     private fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
