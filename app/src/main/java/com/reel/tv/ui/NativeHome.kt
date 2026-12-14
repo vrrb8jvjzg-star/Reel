@@ -244,7 +244,24 @@ internal class NativeHomeView(
 
     private var cwKeys: List<String> = emptyList()
 
+    /** When a key was last pressed: fresh lists arriving at start-up wait until you pause, so rows never rebuild mid-move. */
+    private var lastKeyAt = 0L
+    private var pendingData: (() -> Unit)? = null
+    private val applyPending = object : Runnable {
+        override fun run() {
+            val wait = 1_200 - (android.os.SystemClock.uptimeMillis() - lastKeyAt)
+            if (wait > 0) { postDelayed(this, wait); return }
+            pendingData?.let { pendingData = null; it() }
+        }
+    }
+
     fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>, more: List<Pair<String, List<Title>>> = emptyList()) {
+        if (rows.isEmpty() || android.os.SystemClock.uptimeMillis() - lastKeyAt > 1_200) { pendingData = null; applyData(m, s, c, rot, more); return }
+        pendingData = { applyData(m, s, c, rot, more) }
+        removeCallbacks(applyPending); post(applyPending)
+    }
+
+    private fun applyData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>, more: List<Pair<String, List<Title>>>) {
         extra = more.filter { it.second.isNotEmpty() }
         if (extra.isNotEmpty()) post { warmExtra() }
         val cwChanged = c.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" } != cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }
@@ -398,6 +415,7 @@ internal class NativeHomeView(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        lastKeyAt = android.os.SystemClock.uptimeMillis()
         val code = event.keyCode
         val ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
         menu?.let { m ->
