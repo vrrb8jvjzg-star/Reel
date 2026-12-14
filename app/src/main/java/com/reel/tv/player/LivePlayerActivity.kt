@@ -536,16 +536,6 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
     Box(Modifier.fillMaxSize()) {
         val ch = u.channel
 
-        // Connecting: logo and what's on, on black (rather than a black screen and a spinner).
-        if (u.loading && ch != null && u.catchupTitle == null) {
-            Column(Modifier.fillMaxSize().background(Color.Black), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                ChannelLogo(ch, Modifier.width(220.dp).height(124.dp))
-                Spacer(Modifier.height(18.dp))
-                Text(ch.name, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Epg.now(ch, u.clock)?.let { Text(it.title, color = TextSecondary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-        }
-
         if (u.banner && ch != null) {
             val now = Epg.now(ch, u.clock)
             val next = Epg.next(ch, u.clock)
