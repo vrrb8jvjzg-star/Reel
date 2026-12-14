@@ -1012,10 +1012,10 @@ class PlayerActivity : ComponentActivity() {
             "links" -> openPanel(HudPanel.LINKS)
             "options" -> openPanel(HudPanel.OPTIONS)
             "aspect" -> {
-                aspectMode = (aspectMode + 1) % 3
+                aspectMode = if (aspectMode == 0) 1 else 0
                 applyAspect()
                 val vs = player.videoSize
-                flash("Aspect: " + listOf("Fit (Original)", "Zoom (Fill The Screen)", "Stretch (Fill The Screen)")[aspectMode] +
+                flash("Aspect: " + listOf("Fit (Original)", "Fill The Screen", "Stretch")[aspectMode] +
                     if (Prefs.perfOverlay && vs.width > 0) " · ${vs.width}×${vs.height}" else "")
             }
         }
