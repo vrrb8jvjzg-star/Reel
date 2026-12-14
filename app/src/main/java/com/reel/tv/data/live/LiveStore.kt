@@ -74,9 +74,14 @@ object LiveStore {
         }.getOrDefault(emptyList())
         hiddenGroups.value = sp.getStringSet("hidden_groups", emptySet())?.toSet() ?: emptySet()
         com.reel.tv.data.live.ProviderIndex.locked = sp.getStringSet("locked_cats", emptySet())?.toSet() ?: emptySet()
+        // Your channels live in their own file (they can be big; settings storage choked on them).
+        ProviderIndex.init(ctx.filesDir)
+        mineFile = File(ctx.filesDir, "my_channels.json")
         myChannels.value = runCatching {
-            JSONArray(sp.getString("my_channels", "[]") ?: "[]").objects().map { MyChannel.fromJson(it) }
+            val txt = if (mineFile.exists()) mineFile.readText() else sp.getString("my_channels", "[]") ?: "[]"
+            JSONArray(txt).objects().map { MyChannel.fromJson(it) }
         }.getOrDefault(emptyList())
+        if (sp.contains("my_channels")) { saveMineFile(); sp.edit().remove("my_channels").apply() }
         runCatching {
             val o = JSONObject(sp.getString("meta", "{}") ?: "{}")
             o.optJSONObject("epg")?.let { e -> e.keys().forEach { epgUrls[it] = e.getString(it) } }
@@ -97,16 +102,16 @@ object LiveStore {
     @Synchronized
     fun ensureLoaded(): kotlinx.coroutines.Job = loadJob ?: scope.launch {
         val dir = filesDir ?: return@launch
-        Epg.init(dir)
-        Logos.init(dir)
-        Vod.init(dir)
-        ProviderIndex.init(dir)
+        // Each part on its own: one failing must never leave Live TV empty.
+        runCatching { Epg.init(dir) }
+        runCatching { Logos.init(dir) }
+        runCatching { Vod.init(dir) }
         runCatching {
             val o = JSONObject(channelsFile.readText())
             channelsUpdatedAt = o.optLong("at")
             raw = o.getJSONArray("channels").objects().map { Channel.fromJson(it) }
         }
-        migrateToMyChannels()
+        runCatching { migrateToMyChannels() }
         publish()
         refreshIfStale()
     }.also { loadJob = it }
@@ -326,9 +331,22 @@ object LiveStore {
 
     fun myChannel(key: String): MyChannel? = myChannels.value.firstOrNull { it.key == key }
 
+    private lateinit var mineFile: File
+    private var mineSave: Job? = null
+
+    /** Saves your channels to their file, off the main thread and at most every half second. */
     private fun saveMine() {
-        sp.edit().putString("my_channels", JSONArray(myChannels.value.map { it.toJson() }).toString()).apply()
         publish()
+        mineSave?.cancel()
+        mineSave = scope.launch { kotlinx.coroutines.delay(500); saveMineFile() }
+    }
+
+    @Synchronized private fun saveMineFile() {
+        runCatching {
+            val tmp = File(mineFile.path + ".tmp")
+            tmp.writeText(JSONArray(myChannels.value.map { it.toJson() }).toString())
+            tmp.renameTo(mineFile)
+        }
     }
 
     /** Adds a channel from search, all its streams best first, to one of your categories. Returns its key. */
@@ -344,6 +362,18 @@ object LiveStore {
         if (!inGroup(group, m.key)) toggleInGroup(group, m.key)
         scope.launch { XtreamGuide.refresh(listOf(m), merge = true) }
         return m.key
+    }
+
+    /** Adds many channels at once (a whole provider category): one save, one guide fetch. */
+    fun addChannels(gs: List<ProviderIndex.Group>, group: String) {
+        val made = gs.map { g ->
+            MyChannel(UUID.randomUUID().toString().take(10), g.title, g.entries.firstNotNullOfOrNull { it.icon },
+                g.entries.map { StreamRef(it.pid, it.sid, it.name, it.epg) }.sortedByDescending { it.rank })
+        }
+        myChannels.value = myChannels.value + made
+        saveMine()
+        updateGroup(group) { it.copy(keys = it.keys + made.map { m -> m.key }.filter { k -> k !in it.keys }) }
+        scope.launch { XtreamGuide.refresh(made, merge = true) }
     }
 
     fun addStreams(key: String, more: List<ProviderIndex.Entry>) = updateMine(key) { m ->
@@ -395,7 +425,7 @@ object LiveStore {
                 favourites.value = favourites.value.mapNotNull { map[it] ?: it.takeIf { k -> k !in byKey } }.toSet()
                 sp.edit().putStringSet("favourites", favourites.value).apply()
                 saveGroups()
-                sp.edit().putString("my_channels", JSONArray(mine.map { it.toJson() }).toString()).apply()
+                saveMineFile()
             }
         }
         raw = raw.filterNot { it.playlistId in xtream }

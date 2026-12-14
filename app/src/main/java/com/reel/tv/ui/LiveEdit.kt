@@ -593,7 +593,7 @@ fun LiveFinder(onDismiss: () -> Unit, initial: String = "", addTo: String? = nul
         NameDialog("New Category From “$category”", com.reel.tv.data.live.ProviderIndex.titleOf(category.orEmpty().uppercase().replace(Regex("^\\W*[A-Z]{2,3}\\s*[:|]\\s*"), "")),
             onDismiss = { addingCategory = false }) { name ->
             val group = LiveStore.createGroup(name)
-            results.forEach { LiveStore.addChannel(it, group) }
+            LiveStore.addChannels(results, group)
             note = "Added ${results.size} Channels To $name"
             addingCategory = false
         }
