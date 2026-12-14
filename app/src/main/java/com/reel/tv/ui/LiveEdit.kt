@@ -214,7 +214,7 @@ fun CategoryPicker(ch: Channel, onDismiss: () -> Unit) {
 // ------------------------------------------------------------------ category menu (☰ / hold OK on a category)
 
 @Composable
-fun CategoryMenu(group: String, onRename: () -> Unit, onDismiss: () -> Unit) {
+fun CategoryMenu(group: String, onRename: () -> Unit, onMove: () -> Unit, onDismiss: () -> Unit) {
     val custom = LiveStore.isCustom(group)
     SidePanel(onDismiss) {
         Text(LiveStore.groupLabel(group), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -222,24 +222,13 @@ fun CategoryMenu(group: String, onRename: () -> Unit, onDismiss: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         val fr = rememberAutoFocus()
         LazyColumn {
+            item { PanelButton("Lock Category", "Unlock It In Settings › Live TV", focusRequester = fr) { LiveStore.hideGroup(group); onDismiss() } }
             if (custom) {
-                item { PanelButton("Rename", focusRequester = fr, onClick = onRename) }
-                item { PanelButton("Move Up") { LiveStore.moveGroup(group, -1); onDismiss() } }
-                item { PanelButton("Move Down") { LiveStore.moveGroup(group, 1); onDismiss() } }
-                item { PanelButton("Move To Top") { LiveStore.moveGroupTo(group, true); onDismiss() } }
-                item { PanelButton("Move To Bottom") { LiveStore.moveGroupTo(group, false); onDismiss() } }
-                item { PanelButton("Hide Category", "Bring it back in Settings › Live TV") { LiveStore.hideGroup(group); onDismiss() } }
-                item { PanelButton("Delete Category", "The channels stay in your playlist", danger = true) { LiveStore.deleteGroup(group); onDismiss() } }
-            } else {
-                item {
-                    PanelButton("Copy To A New Category", "Makes an editable copy you can reorder", focusRequester = fr) {
-                        val key = LiveStore.createGroup(LiveStore.groupLabel(group).substringAfterLast(" · "))
-                        LiveStore.channelsIn(group).forEach { LiveStore.toggleInGroup(key, it.key) }
-                        onDismiss()
-                    }
-                }
-                item { PanelButton("Hide Category", "Bring it back in Settings › Live TV", danger = true) { LiveStore.hideGroup(group); onDismiss() } }
+                item { PanelButton("Rename", onClick = onRename) }
+                item { PanelButton("Move Up Or Down", "▲ ▼ To Move, Then OK", onClick = onMove) }
             }
+            item { PanelButton("Close", onClick = onDismiss) }
+            if (custom) item { PanelButton("Delete Category", "The Channels Stay In Your Playlist", danger = true) { LiveStore.deleteGroup(group); onDismiss() } }
         }
     }
 }

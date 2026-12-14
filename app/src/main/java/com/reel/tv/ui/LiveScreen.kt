@@ -30,6 +30,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.DateRange
@@ -47,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.material3.Icon
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -139,6 +142,11 @@ fun LiveScreen(app: AppState) {
     var editing by remember { mutableStateOf<Channel?>(null) }
     var categoriesFor by remember { mutableStateOf<Channel?>(null) }
     var groupMenu by remember { mutableStateOf<String?>(null) }
+    // Your categories sit under All Channels, opened and closed with OK on All Channels.
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    // A category being moved: ▲ ▼ move it, OK or Back puts it down.
+    var moving by remember { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = moving != null) { moving = null }
     var renaming by remember { mutableStateOf<String?>(null) }
     var creating by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf<Channel?>(null) }
@@ -177,11 +185,20 @@ fun LiveScreen(app: AppState) {
             }
             Spacer(Modifier.height(12.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
-                items(groups, key = { it }) { g ->
+                val top = listOf(LiveStore.GROUP_FAVOURITES, LiveStore.GROUP_ALL)
+                val shown = groups.filter { it in top } + if (expanded) groups.filter { it !in top } else emptyList()
+                items(shown, key = { it }) { g ->
+                    val isAll = g == LiveStore.GROUP_ALL
                     GroupItem(
-                        LiveStore.groupLabel(g), custom = LiveStore.isCustom(g), selected = g == group,
-                        onMenu = { if (g !in listOf(LiveStore.GROUP_ALL, LiveStore.GROUP_FAVOURITES, LiveStore.GROUP_RECENT)) groupMenu = g },
-                    ) { group = g }
+                        LiveStore.groupLabel(g), selected = g == group,
+                        indent = g !in top,
+                        chevron = if (isAll) expanded else null,
+                        moving = moving == g,
+                        onMove = { d -> LiveStore.moveGroup(g, d) },
+                        onMoveDone = { moving = null },
+                        onFocus = { group = g },
+                        onMenu = { if (g !in top) groupMenu = g },
+                    ) { group = g; if (isAll) expanded = !expanded }
                 }
             }
         }
@@ -253,7 +270,7 @@ fun LiveScreen(app: AppState) {
             Spacer(Modifier.weight(1f))
             val footer = listOfNotNull(status, epgStatus).joinToString("  ·  ")
             Text(
-                footer.ifBlank { "OK To Watch  ·  Hold OK Or ☰ For Options  ·  + For A New Category" },
+                if (moving != null) "▲ ▼ To Move  ·  OK When Done" else footer.ifBlank { "OK To Watch  ·  Hold OK Or ☰ For Options  ·  + For A New Category" },
                 color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(bottom = 16.dp),
             )
         }
@@ -270,7 +287,7 @@ fun LiveScreen(app: AppState) {
     }
     editing?.let { c -> ChannelEditor(c) { editing = null } }
     categoriesFor?.let { c -> CategoryPicker(c) { categoriesFor = null } }
-    groupMenu?.let { g -> CategoryMenu(g, onRename = { groupMenu = null; renaming = g }) { groupMenu = null } }
+    groupMenu?.let { g -> CategoryMenu(g, onRename = { groupMenu = null; renaming = g }, onMove = { groupMenu = null; moving = g }) { groupMenu = null } }
     renaming?.let { g ->
         NameDialog("Rename Category", LiveStore.groupLabel(g), onDismiss = { renaming = null }) { LiveStore.renameGroup(g, it); renaming = null }
     }
@@ -292,29 +309,58 @@ fun ProgressLine(fraction: Float, modifier: Modifier = Modifier, dark: Boolean =
 }
 
 @Composable
-private fun GroupItem(name: String, custom: Boolean, selected: Boolean, onMenu: () -> Unit, onSelect: () -> Unit) {
+private fun GroupItem(
+    name: String,
+    selected: Boolean,
+    indent: Boolean,
+    chevron: Boolean?,
+    moving: Boolean,
+    onMove: (Int) -> Unit,
+    onMoveDone: () -> Unit,
+    onFocus: () -> Unit,
+    onMenu: () -> Unit,
+    onSelect: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
-    Text(
-        if (custom) "◆ $name" else name,
-        color = when { focused -> Color.Black; selected -> TextPrimary; else -> TextSecondary },
-        fontSize = 14.sp,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
+    val fg = when { moving -> Color.Black; focused -> Color.Black; selected -> TextPrimary; else -> TextSecondary }
+    Row(
+        Modifier
             .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onSelect() }
+            .padding(start = if (indent) 14.dp else 0.dp)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused && !moving) onFocus() }
             .clip(RoundedCornerShape(8.dp))
-            .background(if (focused) Color.White else if (selected) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+            .background(when { moving -> Gold; focused -> Color.White; selected -> Color.White.copy(alpha = 0.1f); else -> Color.Transparent })
             .onPreviewKeyEvent { ev ->
-                if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MENU) {
-                    if (ev.nativeKeyEvent.action == KeyEvent.ACTION_UP) onMenu()
+                val k = ev.nativeKeyEvent
+                if (moving) {
+                    when (k.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> { if (k.action == KeyEvent.ACTION_DOWN) onMove(-1); true }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> { if (k.action == KeyEvent.ACTION_DOWN) onMove(1); true }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BACK -> {
+                            if (k.action == KeyEvent.ACTION_UP) onMoveDone(); true
+                        }
+                        else -> true
+                    }
+                } else if (k.keyCode == KeyEvent.KEYCODE_MENU) {
+                    if (k.action == KeyEvent.ACTION_UP) onMenu()
                     true
                 } else false
             }
             .dpadClickable(onSelect, onLongClick = onMenu)
             .padding(horizontal = 12.dp, vertical = 8.dp),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (moving) Text("↕ ", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(
+            name, color = fg, fontSize = 14.sp,
+            fontWeight = if (selected || moving) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        if (chevron != null) Icon(
+            if (chevron) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+            contentDescription = null, tint = fg, modifier = Modifier.size(18.dp),
+        )
+    }
 }
 
 @Composable

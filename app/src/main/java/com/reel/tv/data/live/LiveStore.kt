@@ -251,13 +251,14 @@ object LiveStore {
     fun groupLabel(group: String): String = when {
         isCustom(group) -> customGroups.value.firstOrNull { CUSTOM_PREFIX + it.id == group }?.name ?: "Category"
         group == GROUP_ALL -> "All Channels"
+        group == GROUP_FAVOURITES -> "Favourites"
         group == GROUP_RECENT -> "Recently Watched"
         else -> group
     }
 
-    /** Favourites, Recent, All, your categories, then the provider's (minus any you hid). */
+    /** Favourites, All, your categories, then the provider's (minus any you hid). */
     fun groups(): List<String> {
-        val base = listOf(GROUP_FAVOURITES, GROUP_RECENT, GROUP_ALL)
+        val base = listOf(GROUP_FAVOURITES, GROUP_ALL)
         val custom = customGroups.value.map { CUSTOM_PREFIX + it.id }.filter { it !in hiddenGroups.value }
         return base + custom + providerGroups().filter { it !in hiddenGroups.value }
     }
