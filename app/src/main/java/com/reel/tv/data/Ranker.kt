@@ -37,6 +37,10 @@ object DeviceCaps {
 object Ranker {
     /** Film/episode length in minutes, for the max-bitrate filter (set before ranking). */
     @Volatile var runtimeMin: Int = 0
+    @Volatile var isEpisode: Boolean = false
+
+    /** Episodes over 15 GB are left out: bitrates that high (e.g. a 42 GB episode) are too much for this TV's decoder. */
+    private const val EPISODE_MAX_BYTES = 15L * 1024 * 1024 * 1024
 
     private fun allowedMaxRes(): Int {
         val hidden = Prefs.hiddenQualities
@@ -50,6 +54,7 @@ object Ranker {
     /** False if the link has a quality you've switched off in Link Filtering. */
     fun visible(s: Source): Boolean {
         val hidden = Prefs.hiddenQualities
+        if (isEpisode && s.sizeBytes > EPISODE_MAX_BYTES) return false
         if (hidden.isEmpty() && Prefs.maxBitrate <= 0) return true
         if ("4K" in hidden && s.resolution >= 2160) return false
         if ("1080P" in hidden && s.resolution in 1080..1440) return false

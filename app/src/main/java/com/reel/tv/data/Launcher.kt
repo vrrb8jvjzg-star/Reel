@@ -28,6 +28,7 @@ object Launcher {
         com.reel.tv.Perf.step("info")
         val imdb = d.imdbId ?: throw IllegalStateException("No IMDb id for ${t.name}, so addons can't find it")
         Ranker.runtimeMin = d.runtime ?: if (s != null) 50 else 120
+        Ranker.isEpisode = s != null
         val streams = async { if (!Prefs.hasLinkSources) emptyList() else Addons.streams(t.type, imdb, s, e) }
         val vod = async { if (vodOn) runCatching { com.reel.tv.data.live.Vod.find(t, s, e) }.getOrDefault(emptyList()) else emptyList() }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }
