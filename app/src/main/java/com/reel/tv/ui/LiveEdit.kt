@@ -228,7 +228,6 @@ fun CategoryMenu(group: String, onRename: () -> Unit, onMove: () -> Unit, onDism
                 item { PanelButton("Move Up Or Down", "▲ ▼ To Move, Then OK", onClick = onMove) }
             }
             item { PanelButton("Close", onClick = onDismiss) }
-            if (custom) item { PanelButton("Delete Category", "The Channels Stay In Your Playlist", danger = true) { LiveStore.deleteGroup(group); onDismiss() } }
         }
     }
 }
