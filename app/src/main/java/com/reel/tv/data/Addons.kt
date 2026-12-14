@@ -130,8 +130,10 @@ object Addons {
         }
     }
 
-    suspend fun subtitles(type: MediaType, imdb: String, s: Int?, e: Int?): List<Sub> {
-        val json = Http.getJson("$SUBS_ADDON/subtitles/${type.stremio}/${id(imdb, s, e)}.json", timeoutMs = 8_000)
+    /** With a file fingerprint (OpenSubtitles hash + size), subtitles made for that exact copy come first. */
+    suspend fun subtitles(type: MediaType, imdb: String, s: Int?, e: Int?, hash: String? = null, size: Long = 0): List<Sub> {
+        val extra = if (hash != null && size > 0) "/videoHash=$hash&videoSize=$size" else ""
+        val json = Http.getJson("$SUBS_ADDON/subtitles/${type.stremio}/${id(imdb, s, e)}$extra.json", timeoutMs = 8_000)
         return json.optJSONArray("subtitles")?.objects().orEmpty().mapNotNull { o ->
             val url = o.str("url") ?: return@mapNotNull null
             Sub(url, o.optString("lang"))

@@ -118,3 +118,41 @@ class PrefetchDataSource(private val upstream: DataSource) : DataSource {
         override fun createDataSource(): DataSource = PrefetchDataSource(upstream.createDataSource())
     }
 }
+
+/**
+ * The OpenSubtitles file fingerprint: the file size plus the first and last 64 KB summed as 64-bit numbers. Taken
+ * from the start/end already read for quick starts when possible, otherwise two small reads.
+ */
+object SubHash {
+    private const val CHUNK = 65_536
+
+    fun of(url: String): Pair<String, Long>? = runCatching {
+        val e = FilePrefetch.get(url)
+        val size: Long; val head: ByteArray; val tail: ByteArray
+        if (e != null && e.head.size >= CHUNK && e.tail.size >= CHUNK && e.tailStart + e.tail.size == e.size) {
+            size = e.size; head = e.head.copyOf(CHUNK); tail = e.tail.copyOfRange(e.tail.size - CHUNK, e.tail.size)
+        } else {
+            val (h, total) = read(url, 0, CHUNK - 1L) ?: return null
+            if (total < CHUNK * 2) return null
+            size = total; head = h; tail = read(url, total - CHUNK, total - 1)?.first ?: return null
+        }
+        var sum = size
+        for (b in listOf(head, tail)) {
+            val buf = java.nio.ByteBuffer.wrap(b, 0, CHUNK).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            while (buf.remaining() >= 8) sum += buf.long
+        }
+        String.format("%016x", sum) to size
+    }.getOrNull()
+
+    private fun read(url: String, from: Long, to: Long): Pair<ByteArray, Long>? {
+        val req = okhttp3.Request.Builder().url(url).header("Range", "bytes=$from-$to").header("User-Agent", com.reel.tv.data.Http.UA).build()
+        return com.reel.tv.data.Http.client.newCall(req).execute().use { r ->
+            if (r.code != 206) return null
+            val total = r.header("Content-Range")?.substringAfter('/', "")?.trim()?.toLongOrNull() ?: return null
+            val b = r.body?.bytes() ?: return null
+            if (b.size != (to - from + 1).toInt()) return null
+            b to total
+        }
+    }
+}
+

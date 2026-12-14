@@ -416,6 +416,7 @@ class PlayerActivity : ComponentActivity() {
             player.setMediaItem(item, startMs)
             player.prepare()
             player.playWhenReady = true
+            matchSubs(url)
             // A link that never starts (still downloading, dead server) moves on to the next one instead of
             // spinning forever.
             val token = ++loadToken
@@ -474,29 +475,69 @@ class PlayerActivity : ComponentActivity() {
         timingJob?.cancel()
         timingJob = lifecycleScope.launch {
             delay(1_200)
-            val r = req ?: return@launch
-            val urls = subtitleConfigs(r).size.let { r.subs.filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url } }
-            withContext(Dispatchers.IO) {
-                val dir = java.io.File(cacheDir, "subs").apply { mkdirs() }
-                urls.forEachIndexed { i, u ->
-                    val text = rawSubs[u] ?: runCatching {
-                        val rq = okhttp3.Request.Builder().url(u).header("User-Agent", com.reel.tv.data.Http.UA).build()
-                        com.reel.tv.data.Http.client.newCall(rq).execute().use { it.body?.string() }
-                    }.getOrNull()?.also { rawSubs[u] = it } ?: return@forEachIndexed
-                    val f = java.io.File(dir, "sub$i.srt")
-                    f.writeText(shiftSrt(text, subOffsetMs))
-                    shiftedSubs[u] = f
-                }
-            }
-            val selected = subtitleOptions().firstOrNull { it.group?.isTrackSelected(it.trackIndex) == true }?.label
-            val uri = player.currentMediaItem?.localConfiguration?.uri ?: return@launch
-            val pos = player.currentPosition
-            pendingSubLabel = selected?.takeIf { it.contains("OpenSubtitles") }
-            val item = MediaItem.Builder().setUri(uri).setSubtitleConfigurations(subtitleConfigs(r))
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build()).build()
-            player.setMediaItem(item, pos)
-            player.prepare()
+            fileKey?.let { Prefs.storeLookup("suboff:$it", subOffsetMs.toString()) }
+            reloadSubs()
             flash("Subtitle Timing: ${fmtOffset()}")
+        }
+    }
+
+    /** Writes the downloaded subtitles with the current timing and reloads them, keeping the chosen one on. */
+    private suspend fun reloadSubs(keepLabel: String? = null) {
+        val r = req ?: return
+        val urls = r.subs.filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }
+        withContext(Dispatchers.IO) {
+            val dir = java.io.File(cacheDir, "subs").apply { mkdirs() }
+            shiftedSubs.clear()
+            if (subOffsetMs != 0L) urls.forEachIndexed { i, u ->
+                val text = rawSubs[u] ?: runCatching {
+                    val rq = okhttp3.Request.Builder().url(u).header("User-Agent", com.reel.tv.data.Http.UA).build()
+                    com.reel.tv.data.Http.client.newCall(rq).execute().use { it.body?.string() }
+                }.getOrNull()?.also { rawSubs[u] = it } ?: return@forEachIndexed
+                val f = java.io.File(dir, "sub$i.srt")
+                f.writeText(shiftSrt(text, subOffsetMs))
+                shiftedSubs[u] = f
+            }
+        }
+        val selected = keepLabel ?: subtitleOptions().firstOrNull { it.group?.isTrackSelected(it.trackIndex) == true }?.label
+        val uri = player.currentMediaItem?.localConfiguration?.uri ?: return
+        val pos = player.currentPosition
+        pendingSubLabel = selected?.takeIf { it.contains("OpenSubtitles") }
+        val item = MediaItem.Builder().setUri(uri).setSubtitleConfigurations(subtitleConfigs(r))
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build()).build()
+        player.setMediaItem(item, pos)
+        player.prepare()
+    }
+
+    /** This copy's fingerprint (also the key its timing fix is remembered under). */
+    private var fileKey: String? = null
+    private var matchedFor: String? = null
+
+    /**
+     * Asks OpenSubtitles for subtitles made for this exact copy, using the file's fingerprint. If there are any, they
+     * go to the top of the list (as OpenSubtitles 1), and a timing fix saved for this copy is put back. Done early, so
+     * the brief reload this needs happens while the film is starting.
+     */
+    private fun matchSubs(url: String) {
+        val r = req ?: return
+        if (matchedFor == url || r.imdbId.isBlank()) return
+        matchedFor = url
+        lifecycleScope.launch {
+            val hs = withContext(Dispatchers.IO) { SubHash.of(url) } ?: return@launch
+            fileKey = "${hs.first}:${hs.second}"
+            val saved = Prefs.lookup("suboff:$fileKey")?.toLongOrNull() ?: 0L
+            val matched = withContext(Dispatchers.IO) {
+                runCatching { com.reel.tv.data.Addons.subtitles(r.title.type, r.imdbId, r.season, r.episode, hs.first, hs.second) }.getOrDefault(emptyList())
+            }.filter { it.lang.lowercase() in setOf("en", "eng") }
+            val cur = req ?: return@launch
+            val merged = (matched + cur.subs).distinctBy { it.url }
+            val changed = merged.firstOrNull()?.url != cur.subs.firstOrNull { it.lang.lowercase() in setOf("en", "eng") }?.url
+            if (!changed && saved == 0L) return@launch
+            if (changed) req = cur.copy(subs = merged)
+            subOffsetMs = saved
+            if (player.currentPosition > 3 * 60_000) return@launch // too far in to reload unasked
+            val onOnline = subtitleOptions().any { it.label.contains("OpenSubtitles") && it.group?.isTrackSelected(it.trackIndex) == true }
+            reloadSubs(if (onOnline) "OpenSubtitles 1" else null)
+            if (saved != 0L) flash("Subtitle Timing: ${fmtOffset()} (Remembered)")
         }
     }
 
@@ -1199,7 +1240,7 @@ class PlayerActivity : ComponentActivity() {
         // One placement that suits nearly everything: two lines at Medium fit inside the bottom 12% of the screen,
         // which is the black bar of a widescreen (2.39:1) film or show, even when the bars are part of the file and
         // can't be detected. On a full 16:9 picture they simply sit low, as on the streaming services.
-        val normal = 0.042f * scale / 0.85f
+        val normal = 0.038f * scale / 0.85f
         val bar = barFraction
         if (bar >= 0.14f) {
             // Even wider bars (seen from the picture's shape): centred a little higher inside the bar.
