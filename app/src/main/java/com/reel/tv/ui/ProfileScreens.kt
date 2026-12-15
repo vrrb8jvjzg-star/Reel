@@ -349,7 +349,7 @@ private fun ProfileEditor(ui: ProfileUi) {
                     val rows = buildList {
                         add(Triple(Icons.Default.Person, "Name", ui.draftName.ifBlank { "Enter A Name" }))
                         add(Triple(Icons.Default.Face, "Icon", "Choose"))
-                        add(Triple(Icons.Default.Refresh, "Trakt", if (trakt != null) "Connected · $trakt" else "Local Only"))
+                        add(Triple(Icons.Default.Refresh, "Trakt", if (trakt != null) "Connected" else "Local Only"))
                     }
                     rows.forEachIndexed { i, (icon, label, value) -> EditorRow(icon, label, value, ui.editSel == i) }
                     Spacer(Modifier.height(16.dp))
