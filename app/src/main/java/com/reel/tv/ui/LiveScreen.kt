@@ -176,7 +176,12 @@ fun LiveScreen(app: AppState) {
     }
 
     // The preview stays on the top channel (or the one picked with OK) while scrolling.
-    var previewCh by remember(group) { mutableStateOf<Channel?>(null) }
+    // It only changes with OK on a channel, never by moving around the categories.
+    var previewCh by remember { mutableStateOf<Channel?>(null) }
+    val firstOfAll = remember(channels) { LiveStore.channelsIn(LiveStore.GROUP_ALL).firstOrNull() }
+    val previewing = previewCh ?: firstOfAll
+    // The provider's categories, opened and closed with OK on Other Categories.
+    var otherExpanded by rememberSaveable { mutableStateOf(false) }
     val channelState = rememberLazyListState()
     var lastGroup by rememberSaveable { mutableStateOf(group) }
     LaunchedEffect(group) {
@@ -199,19 +204,33 @@ fun LiveScreen(app: AppState) {
             Spacer(Modifier.height(12.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
                 val top = listOf(LiveStore.GROUP_FAVOURITES, LiveStore.GROUP_ALL)
-                val shown = groups.filter { it in top } + if (expanded) groups.filter { it !in top } else emptyList()
+                val OTHER = "__other__"
+                val provider = groups.filter { LiveStore.isProviderCat(it) }
+                val yours = groups.filter { it !in top && !LiveStore.isProviderCat(it) }
+                // Favourites · All Channels (your categories under it) · Other Categories (the provider's under it)
+                val shown = groups.filter { it in top } +
+                    (if (expanded) yours else emptyList()) +
+                    (if (provider.isNotEmpty()) listOf(OTHER) else emptyList()) +
+                    (if (otherExpanded) provider else emptyList())
                 items(shown, key = { it }) { g ->
                     val isAll = g == LiveStore.GROUP_ALL
+                    val isOther = g == OTHER
                     GroupItem(
-                        LiveStore.groupLabel(g), selected = g == group,
-                        indent = g !in top,
-                        chevron = if (isAll) expanded else null,
+                        if (isOther) "Other Categories" else LiveStore.groupLabel(g), selected = g == group,
+                        indent = g !in top && !isOther,
+                        chevron = when { isAll -> expanded; isOther -> otherExpanded; else -> null },
                         moving = moving == g,
                         onMove = { d -> LiveStore.moveGroup(g, d) },
                         onMoveDone = { moving = null },
-                        onFocus = { group = g },
-                        onMenu = { if (g !in top) groupMenu = g },
-                    ) { group = g; if (isAll) expanded = !expanded }
+                        onFocus = { if (!isOther) group = g },
+                        onMenu = { if (g !in top && !isOther) groupMenu = g },
+                    ) {
+                        when {
+                            isOther -> otherExpanded = !otherExpanded
+                            isAll -> { group = g; expanded = !expanded }
+                            else -> group = g
+                        }
+                    }
                 }
             }
         }
@@ -244,7 +263,7 @@ fun LiveScreen(app: AppState) {
                         onMenu = { menuFor = c },
                         // OK once previews the channel; OK on the channel already previewing watches it.
                         onClick = {
-                            if (c.key == (previewCh ?: list.firstOrNull())?.key) { previewOn = false; app.playLive(c, group) }
+                            if (c.key == previewing?.key) { previewOn = false; app.playLive(c, group) }
                             else previewCh = c
                         },
                     )
@@ -257,7 +276,7 @@ fun LiveScreen(app: AppState) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             LivePreview(
                 // Paused while any menu or editor is open: the preview plus a panel was too much for this TV.
-                previewCh ?: list.firstOrNull(), enabled = previewOn && Prefs.livePreview && finder == null && streamsFor == null && addStreamsTo == null &&
+                previewing, enabled = previewOn && Prefs.livePreview && finder == null && streamsFor == null && addStreamsTo == null &&
                     menuFor == null && editing == null && categoriesFor == null && groupMenu == null && renaming == null && !creating,
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
             )

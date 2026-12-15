@@ -140,6 +140,9 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
         Library.init(this)
         DeviceCaps.init(this)
         LiveStore.init(this)
+        // While Who's Watching is up, Live TV's channels and guide load in the background (after Home's own start),
+        // so the Live TV tab opens with everything ready.
+        kotlinx.coroutines.MainScope().launch { kotlinx.coroutines.delay(1500); LiveStore.ensureLoaded() }
         Scrapers.init(this)
         com.reel.tv.data.Trailers.warmUp()
     }
