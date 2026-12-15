@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.reel.tv.data.Prefs
 import com.reel.tv.data.objects
 import org.json.JSONArray
@@ -56,7 +57,19 @@ object LiveStore {
     private var channelsUpdatedAt = 0L
     private var refreshJob: Job? = null
 
+    private var appCtx: Context? = null
+
+    /** Fetches every channel's logo ahead (into the image cache), so the guide and list don't fill in as you scroll. */
+    private fun warmLogos() {
+        val c = appCtx ?: return
+        val loader = coil.Coil.imageLoader(c)
+        channels.value.mapNotNull { it.logo }.distinct().forEach { url ->
+            loader.enqueue(coil.request.ImageRequest.Builder(c).data(url).size(256, 144).build())
+        }
+    }
+
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
         sp = ctx.getSharedPreferences("reel_live", Context.MODE_PRIVATE)
         channelsFile = File(ctx.filesDir, "channels.json")
         playlists.value = runCatching {
@@ -111,6 +124,7 @@ object LiveStore {
         }
         runCatching { migrateToMyChannels() }
         publish()
+        withContext(Dispatchers.Main) { runCatching { warmLogos() } }
         runCatching { Epg.init(dir) }
         runCatching { Logos.init(dir) }
         runCatching { loadProviderCats() }
