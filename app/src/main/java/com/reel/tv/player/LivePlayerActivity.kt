@@ -584,18 +584,18 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                 Modifier
                     .align(Alignment.BottomCenter)
                     // A solid dark panel, so the text reads over any picture.
-                    .padding(start = 32.dp, end = 32.dp, bottom = 20.dp)
+                    .padding(start = 32.dp, end = 32.dp, bottom = 24.dp)
                     .fillMaxWidth()
                     // Exactly as tall as what's in it (the Up Next divider was stretching it).
                     .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xE60E121E))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                    .padding(horizontal = 22.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ChannelLogo(ch, Modifier.width(110.dp).height(64.dp))
-                Spacer(Modifier.width(20.dp))
+                ChannelLogo(ch, Modifier.width(96.dp).height(56.dp))
+                Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (u.catchupTitle != null) "${ch.name} · Catch-up" else "${ch.number}   ${ch.name}" + if (ch.key in u.favourites) "  ★" else "",
@@ -614,7 +614,8 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                         Spacer(Modifier.height(4.dp))
                         if (u.bar) {
                             Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // Five buttons: kept on one line each, so a tight fit can never stretch the panel.
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LIVE_BAR.forEachIndexed { i, id ->
                                     val sel = i == u.barIndex
                                     val label = when (id) {
@@ -625,9 +626,10 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                                         else -> if (ch.key in u.favourites) "★  Favourite" else "☆  Favourite"
                                     }
                                     Text(
-                                        label, color = if (sel) Color.Black else TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                        label, color = if (sel) Color.Black else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1, softWrap = false,
                                         modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(if (sel) Color.White else Color.White.copy(alpha = 0.12f))
-                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
                                     )
                                 }
                             }
@@ -638,8 +640,8 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                 }
                 // Up Next in its own column on the right.
                 if (u.catchupTitle == null && next != null) {
-                    Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.12f)))
-                    Column(Modifier.width(170.dp).align(Alignment.CenterVertically)) {
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.12f)))
+                    Column(Modifier.width(150.dp).align(Alignment.CenterVertically)) {
                         Text("UP NEXT", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Spacer(Modifier.height(4.dp))
                         Text(next.title, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

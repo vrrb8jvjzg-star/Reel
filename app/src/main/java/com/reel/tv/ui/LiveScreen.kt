@@ -515,11 +515,18 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
         for (url in LiveStore.previewUrls(ch)) {
             failed.set(false)
             LiveConn.take(player, stopPreview)
-            player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls = url.contains(".m3u8")))
+            val hls = url.contains(".m3u8")
+            val bytesIn = java.util.concurrent.atomic.AtomicLong()
+            player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls = hls, bytesIn = bytesIn))
             player.prepare()
             player.playWhenReady = true
             var last = -1L
             var still = 0
+            // Same no-data rule as the player: a provider that's down but still "playing" a frozen picture or a
+            // holding slate brings in almost nothing (under 200 kbit/s over 6 s, or 10 s for HLS).
+            val window = ArrayDeque<Pair<Long, Long>>()
+            val span = if (hls) 10_000L else 6_000L
+            var dead = false
             while (true) {
                 delay(2_000)
                 if (failed.get()) break
@@ -528,7 +535,14 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
                 if (player.playbackState == Player.STATE_IDLE) return@LaunchedEffect
                 val drawn = (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong()
                 if (drawn != last) { last = drawn; still = 0 } else if (++still >= 3) break
+                if (player.playbackState != Player.STATE_READY) { window.clear(); continue }
+                val t = android.os.SystemClock.elapsedRealtime()
+                window.addLast(t to bytesIn.get())
+                while (window.size > 1 && t - window.first().first > span + 1_000) window.removeFirst()
+                if (t - window.first().first >= span - 500 &&
+                    (window.last().second - window.first().second) * 8 / ((t - window.first().first) / 1000.0) / 1000.0 < 200) { dead = true; break }
             }
+            if (dead) com.reel.tv.player.LivePlayerActivity.deadStreams.add(url)
             player.stop()
             showing = false
         }
