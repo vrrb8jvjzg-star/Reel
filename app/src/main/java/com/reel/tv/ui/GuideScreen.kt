@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -149,22 +150,60 @@ fun GuideScreen(app: AppState, group: String) {
 private fun GuideTopPanel(previewing: Channel?, focusCh: State<Channel?>, focusProg: State<Programme?>) {
     val ch = focusCh.value
     val prog = focusProg.value
-    // One subtle bordered box around the preview and programme details.
-    Row(
-        Modifier.height(150.dp).padding(bottom = 10.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp)).background(Color(0xFF252A3A))
-            .border(1.dp, Color(0xFF3A4156), RoundedCornerShape(10.dp)).padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val now = System.currentTimeMillis()
+    // Preview, then a glass card: Now (channel, title, time, progress) and Next on the left, the description on the right.
+    Row(Modifier.height(150.dp).padding(bottom = 10.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         LivePreview(previewing, enabled = Prefs.livePreview, modifier = Modifier.width(220.dp).height(124.dp).clip(RoundedCornerShape(6.dp)), delayMs = 700)
-        Spacer(Modifier.width(18.dp))
-        Column(Modifier.weight(1f)) {
-            ch?.let { Text("${it.number}  ${it.name}", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
-            Text(prog?.title ?: ch?.name ?: "", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            prog?.let { p ->
-                Text(timeRange(p), color = TextPrimary, fontSize = 13.sp)
-                if (p.desc.isNotBlank()) Text(p.desc, color = TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(12.dp))
+        Row(
+            Modifier.weight(1f).height(124.dp)
+                .clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.06f))
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(0.55f), verticalArrangement = Arrangement.Center) {
+                val tag = when {
+                    prog == null -> ""
+                    prog.isLive(now) -> "NOW"
+                    prog.stop <= now -> "EARLIER"
+                    else -> "LATER"
+                }
+                ch?.let {
+                    Text(
+                        listOf(tag, "${it.number} ${it.name}".uppercase()).filter { t -> t.isNotBlank() }.joinToString("  ·  "),
+                        color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(prog?.title ?: ch?.name ?: "", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                prog?.let { p ->
+                    Text(timeRange(p), color = Color(0xFFC9CFDB), fontSize = 13.sp)
+                    if (p.isLive(now)) {
+                        val f = ((now - p.start).toFloat() / (p.stop - p.start).coerceAtLeast(1)).coerceIn(0f, 1f)
+                        Box(Modifier.padding(top = 5.dp).width(120.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF3A4156))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(f).background(Gold))
+                        }
+                    }
+                }
+                val nx = if (ch != null && prog != null) Epg.next(ch, prog.stop) else null
+                if (nx != null) {
+                    Box(Modifier.padding(vertical = 7.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
+                    Text(
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = TextSecondary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)); append("NEXT  "); pop()
+                            append("${timeOf(nx.start)} · ${nx.title}")
+                        },
+                        color = Color(0xFFC9CFDB), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            Spacer(Modifier.width(14.dp))
+            Box(Modifier.fillMaxHeight().width(1.dp).background(Color.White.copy(alpha = 0.10f)))
+            Spacer(Modifier.width(14.dp))
+            Text(
+                prog?.desc.orEmpty(), color = Color(0xFFAEB6C6), fontSize = 12.sp, lineHeight = 17.sp,
+                maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.45f),
+            )
         }
     }
 }
