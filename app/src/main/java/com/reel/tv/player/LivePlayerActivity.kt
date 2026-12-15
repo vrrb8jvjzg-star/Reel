@@ -8,6 +8,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -505,9 +506,13 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
+                    // A solid dark panel, so the text reads over any picture.
+                    .padding(start = 32.dp, end = 32.dp, bottom = 24.dp)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.92f)))
-                    .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 32.dp),
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xE60E121E))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 22.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ChannelLogo(ch, Modifier.width(110.dp).height(64.dp))
@@ -535,7 +540,7 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                                 LIVE_BAR.forEachIndexed { i, id ->
                                     val sel = i == u.barIndex
                                     val label = when (id) {
-                                        "last" -> "↶  Last channel"
+                                        "last" -> "↶  Last Channel"
                                         "list" -> "☰  Channels"
                                         "guide" -> "▦  TV Guide"
                                         else -> if (ch.key in u.favourites) "★  Favourite" else "☆  Favourite"
