@@ -414,7 +414,11 @@ object LiveStore {
         val m = myChannel(ch.key) ?: return listOf(ch.url)
         fun uhd(s: StreamRef) = if (s.height > 0) s.height >= 2000 else ProviderIndex.qualityOf(s.name) >= 4
         val ordered = m.streams.filterNot { uhd(it) } + m.streams.filter { uhd(it) }
-        return ordered.mapNotNull { streamUrl(it) }.distinct().ifEmpty { listOf(ch.url) }
+        val all = ordered.mapNotNull { streamUrl(it) }.distinct().ifEmpty { listOf(ch.url) }
+        // Streams already found dead this session (in the preview or the player) are skipped. If every one has
+        // failed, try them all again rather than showing nothing.
+        val dead = com.reel.tv.player.LivePlayerActivity.deadStreams
+        return all.filterNot { it in dead }.ifEmpty { all }
     }
 
     fun previewUrl(ch: Channel): String {

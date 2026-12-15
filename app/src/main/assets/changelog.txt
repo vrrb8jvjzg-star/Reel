@@ -1,6 +1,6 @@
 ## Live TV
-- Previews Now Also Move To A Backup When A Provider Is Down (Frozen Picture Or Holding Slate)
-- The Player's Banner Is Back To Its Original Size, With All Five Buttons On One Line
+- Auto Switch Is Quick Again (About 6 Seconds) And No Longer Switches Away From Working Streams
+- Previews Remember Streams That Didn't Work And Skip Them For The Rest Of The Session
 
 ## Profiles
 - New Icons: Animals, Vehicles And Sport

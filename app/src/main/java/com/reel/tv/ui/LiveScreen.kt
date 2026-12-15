@@ -526,7 +526,6 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
             // holding slate brings in almost nothing (under 200 kbit/s over 6 s, or 10 s for HLS).
             val window = ArrayDeque<Pair<Long, Long>>()
             val span = if (hls) 10_000L else 6_000L
-            var dead = false
             while (true) {
                 delay(2_000)
                 if (failed.get()) break
@@ -540,9 +539,11 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
                 if (!player.isLoading) { window.clear(); continue }
                 window.addLast(t to bytesIn.get())
                 while (window.size > 1 && t - window.first().first > span + 1_000) window.removeFirst()
-                if (t - window.first().first >= span - 500 && LiveMedia.starved(window)) { dead = true; break }
+                if (t - window.first().first >= span - 500 && LiveMedia.starved(window)) break
             }
-            if (dead) com.reel.tv.player.LivePlayerActivity.deadStreams.add(url)
+            // However it failed (error, frozen, or no data), it's skipped for the rest of the session, here and in
+            // the full-screen player.
+            com.reel.tv.player.LivePlayerActivity.deadStreams.add(url)
             player.stop()
             showing = false
         }
