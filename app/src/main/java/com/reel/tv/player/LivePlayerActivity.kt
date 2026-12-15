@@ -532,7 +532,6 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                         Text("No Guide Information", color = TextSecondary, fontSize = 14.sp)
                     }
                     if (u.catchupTitle == null) {
-                        next?.let { Text("Next  ${timeOf(it.start)}  ${it.title}", color = TextSecondary, fontSize = 12.sp, maxLines = 1) }
                         Spacer(Modifier.height(4.dp))
                         if (u.bar) {
                             Spacer(Modifier.height(6.dp))
@@ -553,8 +552,18 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                                 }
                             }
                         } else {
-                            Text("▲▼ channel   ◀ last channel   ▶ channels   ☰ TV Guide   OK more", color = TextSecondary.copy(alpha = 0.7f), fontSize = 11.sp)
+                            Text("▲▼ Channel   ◀ Last Channel   ▶ Channels   ☰ TV Guide   OK More", color = TextSecondary.copy(alpha = 0.7f), fontSize = 11.sp)
                         }
+                    }
+                }
+                // Up Next in its own column on the right.
+                if (u.catchupTitle == null && next != null) {
+                    Box(Modifier.padding(horizontal = 20.dp).width(1.dp).height(96.dp).background(Color.White.copy(alpha = 0.12f)))
+                    Column(Modifier.width(170.dp)) {
+                        Text("UP NEXT", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(next.title, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(timeRange(next), color = TextSecondary, fontSize = 12.sp)
                     }
                 }
             }
