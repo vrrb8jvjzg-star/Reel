@@ -1126,9 +1126,6 @@ class PlayerActivity : ComponentActivity() {
             "aspect" -> {
                 aspectMode = if (aspectMode == 0) 1 else 0
                 applyAspect()
-                val vs = player.videoSize
-                flash("Aspect: " + listOf("Fit (Original)", "Fill The Screen", "Stretch")[aspectMode] +
-                    if (Prefs.perfOverlay && vs.width > 0) " · ${vs.width}×${vs.height}" else "")
             }
         }
     }
