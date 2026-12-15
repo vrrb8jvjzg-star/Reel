@@ -296,7 +296,7 @@ class LivePlayerActivity : ComponentActivity() {
             var still = 0
             // Data arriving, over the last 12 seconds of playing. A live channel brings in megabits a second; a
             // provider that's down but still "playing" a frozen picture or a holding slate brings in almost
-            // nothing. Under 200 kbit/s for 12 seconds = treated as a dead stream.
+            // nothing. Under 200 kbit/s over the window below = treated as a dead stream.
             val window = ArrayDeque<Pair<Long, Long>>()
             while (true) {
                 delay(2_000)
@@ -305,8 +305,11 @@ class LivePlayerActivity : ComponentActivity() {
                 if (!player.playWhenReady || player.playbackState != Player.STATE_READY) { still = 0; window.clear(); continue }
                 val t = android.os.SystemClock.elapsedRealtime()
                 window.addLast(t to bytesIn.get())
-                while (window.size > 1 && t - window.first().first > 12_500) window.removeFirst()
-                if (t - window.first().first >= 11_500) {
+                // Plain .ts streams send data constantly, so 6 seconds is enough. HLS streams arrive in chunks a few
+                // seconds apart, so they get 10 seconds to avoid switching a healthy channel between chunks.
+                val span = if (hls) 10_000L else 6_000L
+                while (window.size > 1 && t - window.first().first > span + 1_000) window.removeFirst()
+                if (t - window.first().first >= span - 500) {
                     val bits = (window.last().second - window.first().second) * 8
                     val kbps = bits / ((t - window.first().first) / 1000.0) / 1000.0
                     if (kbps < 200) {
