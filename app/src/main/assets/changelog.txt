@@ -1,0 +1,21 @@
+## Profiles
+- Who's Watching Opens Every Time The App Starts
+- Add, Edit And Choose Profiles, With A New Set Of Icons
+- Each Profile Has Its Own Watchlist, Continue Watching And Trakt (Or Local Only)
+- Home Builds Behind The Profile Screen, So It's Ready When You Pick
+
+## Live TV
+- Faster Channel Starts And Changes
+- One Stream Connection At A Time, Never Two
+- The Preview Only Changes When You Press OK On A Channel
+- Other Categories: The Provider's Unlocked Categories, Under Their Own Fold-Out
+- Channels, Guide And Logos Load In The Background When The App Opens
+- Back From The Guide Keeps The Channel You Were Previewing
+- The Provider's Film List Is No Longer Downloaded
+
+## TV Guide And Player
+- New Top Box: Now, Next And The Description
+- The Player's Channel Banner Sits On A Dark Panel, With Up Next On The Right
+
+## Also
+- This What's New Panel, Shown Once After Each Update

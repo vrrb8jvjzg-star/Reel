@@ -299,6 +299,10 @@ private fun App() {
             LaunchedEffect(Unit) { app.profileUi.onExit = { exitSel = 0 } }
             com.reel.tv.ui.ProfileGateScreen(app)
         }
+        // What's New: once after each update, when you're past Who's Watching.
+        val actx = androidx.compose.ui.platform.LocalContext.current
+        var changelog by remember { mutableStateOf(com.reel.tv.ui.Changelog.pending(actx)) }
+        if (changelog && !app.pickerOpen) com.reel.tv.ui.ChangelogPanel(actx) { com.reel.tv.ui.Changelog.markSeen(actx); changelog = false }
         app.loading?.let { LoadingOverlay(it) }
         app.toast?.let { msg ->
             Text(

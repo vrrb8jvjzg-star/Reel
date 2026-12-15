@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 
 /** Right-hand panel in its own window, so the D-pad can't wander off behind it. */
 @Composable
-private fun SidePanel(onDismiss: () -> Unit, width: Int = 460, content: @Composable ColumnScope.() -> Unit) {
+internal fun SidePanel(onDismiss: () -> Unit, width: Int = 460, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
             Column(
@@ -82,7 +82,7 @@ private fun PanelLabel(text: String) =
 
 /** Full-width rounded row: label, optional subtitle, optional tick or chevron. */
 @Composable
-private fun PanelButton(
+internal fun PanelButton(
     label: String,
     sub: String? = null,
     checked: Boolean? = null,
@@ -139,7 +139,7 @@ private fun PanelField(value: String, onChange: (String) -> Unit, placeholder: S
 }
 
 @Composable
-private fun rememberAutoFocus(key: Any = Unit): FocusRequester {
+internal fun rememberAutoFocus(key: Any = Unit): FocusRequester {
     val fr = remember { FocusRequester() }
     LaunchedEffect(key) { delay(150); runCatching { fr.requestFocus() } }
     return fr
