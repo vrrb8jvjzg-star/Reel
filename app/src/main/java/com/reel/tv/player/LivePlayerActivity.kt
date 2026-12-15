@@ -307,7 +307,11 @@ class LivePlayerActivity : ComponentActivity() {
         val order = (1 until urls.size).map { (streamIdx + it) % urls.size }
         streamIdx = order.firstOrNull { urls[it] !in deadStreams } ?: order.first()
         hls = urls[streamIdx].contains(".m3u8")
-        flash(if (streamIdx == 0) "Back To The Main Stream" else "$why · Switching To Backup $streamIdx")
+        flash(when {
+            streamIdx == 0 -> "Back To The Main Stream"
+            why.isBlank() -> "Stream ${streamIdx + 1} Of ${urls.size}"
+            else -> "$why · Switching To Backup $streamIdx"
+        })
         load(ch)
         return true
     }
@@ -464,6 +468,11 @@ class LivePlayerActivity : ComponentActivity() {
     private fun pressBar(id: String) {
         when (id) {
             "last" -> { ui.value = ui.value.copy(bar = false, banner = false); previousChannel() }
+            // Your override: on to the channel's next backup stream, whatever the automatic checks think.
+            "next" -> list.getOrNull(index)?.let { ch ->
+                if (!nextStream(ch, "")) flash("This Channel Has No Backup Streams")
+                hideBannerLater()
+            }
             "list" -> openList()
             "guide" -> openGuide()
             "fav" -> list.getOrNull(index)?.let {
@@ -524,7 +533,7 @@ class LivePlayerActivity : ComponentActivity() {
     }
 }
 
-private val LIVE_BAR = listOf("last", "list", "guide", "fav")
+private val LIVE_BAR = listOf("last", "next", "list", "guide", "fav")
 
 @Composable
 private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
@@ -571,6 +580,7 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                                     val sel = i == u.barIndex
                                     val label = when (id) {
                                         "last" -> "↶  Last Channel"
+                                        "next" -> "⇄  Next Stream"
                                         "list" -> "☰  Channels"
                                         "guide" -> "▦  TV Guide"
                                         else -> if (ch.key in u.favourites) "★  Favourite" else "☆  Favourite"

@@ -409,6 +409,14 @@ object LiveStore {
      * The stream for the small preview: the best one below UHD. UHD streams are usually HDR, which the preview
      * (drawn like a picture, not as video) shows dim and flat, and they're heavy for this TV to decode twice.
      */
+    /** Streams to try for a preview, best below 4K first, then the rest in your order (4K last). */
+    fun previewUrls(ch: Channel): List<String> {
+        val m = myChannel(ch.key) ?: return listOf(ch.url)
+        fun uhd(s: StreamRef) = if (s.height > 0) s.height >= 2000 else ProviderIndex.qualityOf(s.name) >= 4
+        val ordered = m.streams.filterNot { uhd(it) } + m.streams.filter { uhd(it) }
+        return ordered.mapNotNull { streamUrl(it) }.distinct().ifEmpty { listOf(ch.url) }
+    }
+
     fun previewUrl(ch: Channel): String {
         val m = myChannel(ch.key) ?: return ch.url
         val s = m.streams.firstOrNull { if (it.height > 0) it.height < 2000 else ProviderIndex.qualityOf(it.name) < 4 } ?: return ch.url

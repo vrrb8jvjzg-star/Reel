@@ -486,9 +486,11 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
     var ratio by remember { mutableFloatStateOf(16f / 9f) }
     val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(300), label = "previewAlpha")
 
+    val failed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     DisposableEffect(Unit) {
         val l = object : Player.Listener {
             override fun onRenderedFirstFrame() { showing = true }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed.set(true) }
             override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
                 if (v.height > 0 && v.width > 0) ratio = v.width * v.pixelWidthHeightRatio / v.height
             }
@@ -508,11 +510,25 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
         if (ch == null || !enabled) return@LaunchedEffect
         delay(if (startedOnce) delayMs else 0L)
         startedOnce = true
-        val url = LiveStore.previewUrl(ch)
-        LiveConn.take(player, stopPreview)
-        player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls = url.contains(".m3u8")))
-        player.prepare()
-        player.playWhenReady = true
+        // Like the full-screen player: a stream that errors, or shows nothing new for about 6 seconds (stuck
+        // buffering or black and silent), is swapped for the channel's next one. Each is tried once.
+        for (url in LiveStore.previewUrls(ch)) {
+            failed.set(false)
+            LiveConn.take(player, stopPreview)
+            player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls = url.contains(".m3u8")))
+            player.prepare()
+            player.playWhenReady = true
+            var last = -1L
+            var still = 0
+            while (true) {
+                delay(2_000)
+                if (failed.get()) break
+                val drawn = (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong()
+                if (drawn != last) { last = drawn; still = 0 } else if (++still >= 3) break
+            }
+            player.stop()
+            showing = false
+        }
     }
 
     Box(modifier.background(Color.Black).clipToBounds(), contentAlignment = Alignment.Center) {
