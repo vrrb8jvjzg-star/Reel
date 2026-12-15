@@ -90,8 +90,19 @@ object LiveMedia {
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
 
-    fun source(url: String, headers: Map<String, String>, hls: Boolean): MediaSource {
+    fun source(url: String, headers: Map<String, String>, hls: Boolean, bytesIn: java.util.concurrent.atomic.AtomicLong? = null): MediaSource {
         val ds = OkHttpDataSource.Factory(Http.client)
+            // Counts the data actually arriving, so a stream that's "playing" a frozen picture can be spotted.
+            .apply {
+                if (bytesIn != null) setTransferListener(object : androidx.media3.datasource.TransferListener {
+                    override fun onTransferInitializing(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+                    override fun onTransferStart(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+                    override fun onBytesTransferred(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                        if (isNetwork) bytesIn.addAndGet(bytesTransferred.toLong())
+                    }
+                    override fun onTransferEnd(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+                })
+            }
             .setUserAgent(headers["User-Agent"] ?: Http.UA)
             .setDefaultRequestProperties(headers - "User-Agent")
         val item = MediaItem.Builder().setUri(url).apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
@@ -263,7 +274,7 @@ class LivePlayerActivity : ComponentActivity() {
         val url = urlsOf(ch).getOrElse(streamIdx) { ch.url }
         LiveConn.take(this) { player.stop() }
         if (!ui.value.loading) ui.value = ui.value.copy(loading = true)
-        player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls || url.contains(".m3u8")))
+        player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls || url.contains(".m3u8"), bytesIn))
         player.prepare()
         player.playWhenReady = true
         watchPicture(ch)
@@ -276,17 +287,33 @@ class LivePlayerActivity : ComponentActivity() {
      * (or, with no backup, a reconnect).
      */
     private var pictureJob: kotlinx.coroutines.Job? = null
+    private val bytesIn = java.util.concurrent.atomic.AtomicLong()
     private fun watchPicture(ch: Channel) {
         pictureJob?.cancel()
         if (catchupUrl != null) return
         pictureJob = lifecycleScope.launch {
             var last = -1L
             var still = 0
+            // Data arriving, over the last 12 seconds of playing. A live channel brings in megabits a second; a
+            // provider that's down but still "playing" a frozen picture or a holding slate brings in almost
+            // nothing. Under 200 kbit/s for 12 seconds = treated as a dead stream.
+            val window = ArrayDeque<Pair<Long, Long>>()
             while (true) {
                 delay(2_000)
                 if (list.getOrNull(index)?.key != ch.key) return@launch
                 // Buffering, paused or not started yet: the other rules (and you) are in charge.
-                if (!player.playWhenReady || player.playbackState != Player.STATE_READY) { still = 0; continue }
+                if (!player.playWhenReady || player.playbackState != Player.STATE_READY) { still = 0; window.clear(); continue }
+                val t = android.os.SystemClock.elapsedRealtime()
+                window.addLast(t to bytesIn.get())
+                while (window.size > 1 && t - window.first().first > 12_500) window.removeFirst()
+                if (t - window.first().first >= 11_500) {
+                    val bits = (window.last().second - window.first().second) * 8
+                    val kbps = bits / ((t - window.first().first) / 1000.0) / 1000.0
+                    if (kbps < 200) {
+                        if (!nextStream(ch, "No Signal")) reconnect(ch)
+                        return@launch
+                    }
+                }
                 // Picture frames only: a dead stream can keep sending silent sound, which looked "alive".
                 val drawn = (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong()
                 if (drawn != last) { last = drawn; still = 0; continue }

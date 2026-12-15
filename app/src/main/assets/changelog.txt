@@ -1,5 +1,6 @@
 ## Live TV
 - Auto Switch Now Also Catches A Frozen Or Black Stream: No New Picture For About 6 Seconds Moves To A Backup (Or Reconnects If There's No Backup)
+- Also Catches A Provider That's Down But Still Sending A Frozen Picture Or Holding Slate (Almost No Data Arriving)
 - The Player's Banner Is Back To A Compact Size
 - New Next Stream Button In The Player's Banner, To Switch Streams Yourself
 - Previews Try The Channel's Next Stream If One Won't Play
