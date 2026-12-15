@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,6 +85,7 @@ import com.reel.tv.data.live.LiveConn
 import com.reel.tv.data.live.Programme
 import com.reel.tv.player.LiveMedia
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -186,6 +188,8 @@ fun LiveScreen(app: AppState) {
     LaunchedEffect(previewing?.key) { previewing?.let { LiveStore.lastPreview.value = it.key } }
     // The provider's categories, opened and closed with OK on Other Categories.
     var otherExpanded by rememberSaveable { mutableStateOf(false) }
+    val sideScope = rememberCoroutineScope()
+    var groupJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val channelState = rememberLazyListState()
     var lastGroup by rememberSaveable { mutableStateOf(group) }
     LaunchedEffect(group) {
@@ -226,7 +230,11 @@ fun LiveScreen(app: AppState) {
                         moving = moving == g,
                         onMove = { d -> LiveStore.moveGroup(g, d) },
                         onMoveDone = { moving = null },
-                        onFocus = { if (!isOther) group = g },
+                        // The list switches once you pause on a category (not at every step of a scroll).
+                        onFocus = {
+                            groupJob?.cancel()
+                            if (!isOther) groupJob = sideScope.launch { kotlinx.coroutines.delay(220); group = g }
+                        },
                         onMenu = { if (g !in top && !isOther) groupMenu = g },
                     ) {
                         when {
@@ -244,7 +252,7 @@ fun LiveScreen(app: AppState) {
         Column(Modifier.width(340.dp).fillMaxHeight()) {
             Text("${LiveStore.groupLabel(group)} · ${list.size}", color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))
-            if (list.isEmpty()) {
+            if (list.isEmpty() && !(LiveStore.isProviderCat(group) && channels.isNotEmpty())) {
                 Text(
                     when {
                         channels.isEmpty() -> status ?: "Loading Channels…"

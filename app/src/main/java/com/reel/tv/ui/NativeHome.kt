@@ -430,6 +430,8 @@ internal class NativeHomeView(
         rowViews.values.forEach { it.setScreenShown(shown) }
     }
 
+    private var okDownSeen = false
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         lastKeyAt = android.os.SystemClock.uptimeMillis()
         val code = event.keyCode
@@ -446,12 +448,14 @@ internal class NativeHomeView(
             return true
         }
         if (ok) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { okDownAt = SystemClock.uptimeMillis(); longFired = false }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { okDownAt = SystemClock.uptimeMillis(); longFired = false; okDownSeen = true }
+            // A release whose press happened elsewhere (a hold on another screen) does nothing here.
+            if (event.action == KeyEvent.ACTION_UP && !okDownSeen) return true
             // A long hold fires while still held (like DebridStream), so the menu appears without letting go.
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && !longFired && SystemClock.uptimeMillis() - okDownAt > 600) {
                 longFired = true; pressOk(true)
             }
-            if (event.action == KeyEvent.ACTION_UP) { if (!longFired) pressOk(SystemClock.uptimeMillis() - okDownAt > 600); longFired = false }
+            if (event.action == KeyEvent.ACTION_UP) { if (!longFired) pressOk(SystemClock.uptimeMillis() - okDownAt > 600); longFired = false; okDownSeen = false }
             return true
         }
         if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN &&

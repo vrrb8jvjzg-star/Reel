@@ -286,23 +286,31 @@ object LiveStore {
 
     suspend fun loadProviderCats() {
         val all = ProviderIndex.categoryNames(playlists.value)
-        providerCats.value = all.filter { it !in ProviderIndex.locked }
+        val open = all.filter { it !in ProviderIndex.locked }
+        // Every unlocked category's channels, read in one pass, so none shows empty while it loads.
+        val todo = open.filter { it !in catCache }.toSet()
+        if (todo.isNotEmpty()) runCatching {
+            ProviderIndex.entriesInAll(playlists.value, todo).forEach { (name, es) -> catCache[name] = toChannels(name, es) }
+        }
+        providerCats.value = open
+        catVersion.value++
+    }
+
+    private fun toChannels(name: String, es: List<ProviderIndex.Entry>): List<Channel> = es.mapIndexedNotNull { i, e ->
+        val p = playlists.value.firstOrNull { it.id == e.pid } ?: return@mapIndexedNotNull null
+        val ext = if (Prefs.liveHls) "m3u8" else "ts"
+        Channel(
+            key = "px:${e.pid}:${e.sid}", playlistId = e.pid, name = e.name, group = PROVIDER_PREFIX + name,
+            logo = e.icon, url = "${p.server}/live/${p.username}/${p.password}/${e.sid}.$ext",
+            epgId = e.epg, number = i + 1, catchupDays = 0, streamId = e.sid,
+        )
     }
 
     private fun providerChannels(name: String): List<Channel> {
         catCache[name]?.let { return it }
         if (catLoading.add(name)) scope.launch {
             runCatching {
-                val es = ProviderIndex.entriesIn(playlists.value, name)
-                catCache[name] = es.mapIndexedNotNull { i, e ->
-                    val p = playlists.value.firstOrNull { it.id == e.pid } ?: return@mapIndexedNotNull null
-                    val ext = if (Prefs.liveHls) "m3u8" else "ts"
-                    Channel(
-                        key = "px:${e.pid}:${e.sid}", playlistId = e.pid, name = e.name, group = PROVIDER_PREFIX + name,
-                        logo = e.icon, url = "${p.server}/live/${p.username}/${p.password}/${e.sid}.$ext",
-                        epgId = e.epg, number = i + 1, catchupDays = 0, streamId = e.sid,
-                    )
-                }
+                catCache[name] = toChannels(name, ProviderIndex.entriesIn(playlists.value, name))
                 catVersion.value++
             }
             catLoading.remove(name)

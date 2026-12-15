@@ -567,19 +567,29 @@ object OkHold {
 
 fun Modifier.dpadClickable(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier = composed {
     var longFired by remember { mutableStateOf(false) }
+    // A press only counts if OK went down on this item: the release of a hold that opened a menu (or of a press
+    // on the screen before) lands here without its press, and is ignored. Applies everywhere, pop-ups included.
+    var downHere by remember { mutableStateOf(false) }
     this
         .onPreviewKeyEvent { ev ->
             val k = ev.nativeKeyEvent
-            if (onLongClick == null || k.keyCode !in okKeys) return@onPreviewKeyEvent false
+            if (k.keyCode !in okKeys) return@onPreviewKeyEvent false
             when (k.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    if (k.repeatCount == 0) longFired = false
-                    else if (!longFired && k.eventTime - k.downTime >= 450) { longFired = true; OkHold.held = true; onLongClick() }
+                    if (k.repeatCount == 0) {
+                        longFired = false
+                        downHere = !OkHold.held
+                    } else if (downHere && onLongClick != null && !longFired && k.eventTime - k.downTime >= 450) {
+                        longFired = true; OkHold.held = true; onLongClick()
+                    }
                     true
                 }
                 KeyEvent.ACTION_UP -> {
-                    if (!longFired) onClick()
+                    val fire = downHere && !longFired && !OkHold.held
+                    if (OkHold.held) OkHold.held = false
+                    downHere = false
                     longFired = false
+                    if (fire) onClick()
                     true
                 }
                 else -> false

@@ -140,6 +140,20 @@ object ProviderIndex {
         out.toList().also { catNames = it }
     }
 
+    /** The streams in several categories at once, in one read of the saved index. */
+    suspend fun entriesInAll(playlists: List<Playlist>, cats: Set<String>): Map<String, List<Entry>> = withContext(Dispatchers.IO) {
+        val out = HashMap<String, ArrayList<Entry>>()
+        for (p in playlists.filter { it.type == PlaylistType.XTREAM }) {
+            val f = file(p.id)
+            if (!f.exists()) continue
+            f.forEachLine { line ->
+                val c = line.split('\t')
+                if (c.size >= 3 && c[2] in cats) out.getOrPut(c[2]) { ArrayList() } += Entry(p.id, c[0], c[1], c[2], c.getOrNull(3)?.ifBlank { null }, c.getOrNull(4)?.ifBlank { null })
+            }
+        }
+        out
+    }
+
     /** The streams in one category, read straight from the saved index. */
     suspend fun entriesIn(playlists: List<Playlist>, cat: String): List<Entry> = withContext(Dispatchers.IO) {
         val out = ArrayList<Entry>()

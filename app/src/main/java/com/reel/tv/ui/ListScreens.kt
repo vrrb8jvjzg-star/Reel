@@ -126,7 +126,7 @@ fun SourcesScreen(app: AppState, s: Screen.Sources) {
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (focused) Color.White else if (on) Color(0x1FFFFFFF) else Color.Transparent)
                             .border(1.dp, if (on && !focused) Color(0xB3FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sel = g.name }
+                            .dpadClickable({ sel = g.name })
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -168,7 +168,7 @@ private fun SourceRow(src: Source, fr: FocusRequester?, back: FocusRequester?, o
             }
             .clip(RoundedCornerShape(10.dp))
             .background(if (focused) Color(0xF2FFFFFF) else Color(0x0EFFFFFF))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
+            .dpadClickable(onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

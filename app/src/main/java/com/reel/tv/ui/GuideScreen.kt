@@ -352,7 +352,7 @@ private fun GuideCell(
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) { app.rememberFocus(screen, focusKey); onFocused() } }
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
+            .dpadClickable(onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         val fg = when { focused -> Color.Black; past && !catchup -> TextSecondary; else -> TextPrimary }
