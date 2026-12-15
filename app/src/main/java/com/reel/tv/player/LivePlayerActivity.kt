@@ -266,6 +266,36 @@ class LivePlayerActivity : ComponentActivity() {
         player.setMediaSource(LiveMedia.source(url, LiveStore.headersFor(ch), hls || url.contains(".m3u8")))
         player.prepare()
         player.playWhenReady = true
+        watchPicture(ch)
+    }
+
+    /**
+     * The other way a stream fails: it connects and counts as "playing", but no picture or sound ever arrives (black
+     * and silent). That isn't buffering, so the 5-second rule never sees it. This watches the frames actually drawn
+     * (and audio actually played): nothing new for about 6 seconds while it should be playing = on to a backup
+     * (or, with no backup, a reconnect).
+     */
+    private var pictureJob: kotlinx.coroutines.Job? = null
+    private fun watchPicture(ch: Channel) {
+        pictureJob?.cancel()
+        if (catchupUrl != null) return
+        pictureJob = lifecycleScope.launch {
+            var last = -1L
+            var still = 0
+            while (true) {
+                delay(2_000)
+                if (list.getOrNull(index)?.key != ch.key) return@launch
+                // Buffering, paused or not started yet: the other rules (and you) are in charge.
+                if (!player.playWhenReady || player.playbackState != Player.STATE_READY) { still = 0; continue }
+                val drawn = (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong() +
+                    (player.audioDecoderCounters?.renderedOutputBufferCount ?: 0).toLong()
+                if (drawn != last) { last = drawn; still = 0; continue }
+                if (++still >= 3) {
+                    if (!nextStream(ch, "No Picture") && retries++ < MAX_RETRIES) { flash("No Picture · Reconnecting"); load(ch) }
+                    return@launch
+                }
+            }
+        }
     }
 
     /** Moves to the channel's next stream (wrapping round), quietly. Returns false if it has only one. */
@@ -483,6 +513,7 @@ class LivePlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        pictureJob?.cancel()
         if (catchupUrl == null) { player.stop(); LiveConn.drop(this) } else player.pause()
     }
 

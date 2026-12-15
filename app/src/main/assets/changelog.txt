@@ -1,3 +1,6 @@
+## Live TV
+- Auto Switch Now Also Catches A Black, Silent Stream: No Picture Or Sound For About 6 Seconds Moves To A Backup
+
 ## Profiles
 - New Icons: Animals, Vehicles And Sport
 - The App Logo Sits On Who's Watching
