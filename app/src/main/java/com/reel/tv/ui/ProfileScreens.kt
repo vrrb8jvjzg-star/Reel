@@ -151,8 +151,11 @@ class ProfileUi(private val app: AppState) {
     private fun pick(p: Profiles.Profile) {
         Profiles.choose(p.id)
         app.pickerOpen = false
-        // Home was built underneath: put focus on its hero.
-        kotlinx.coroutines.MainScope().launch { delay(30); runCatching { app.contentEntry?.requestFocus() } }
+        // Home was built underneath: start on the Home tab in the top bar (▼ goes to the hero).
+        kotlinx.coroutines.MainScope().launch {
+            delay(30)
+            if (runCatching { app.navFocus?.requestFocus() }.isFailure || app.navFocus == null) runCatching { app.contentEntry?.requestFocus() }
+        }
     }
 
     /** Moving along the picker loads that profile's lists straight away, so Home is right by the time OK is pressed. */
