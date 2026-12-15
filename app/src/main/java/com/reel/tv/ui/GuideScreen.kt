@@ -153,7 +153,7 @@ private fun GuideTopPanel(previewing: Channel?, focusCh: State<Channel?>, focusP
     val density = androidx.compose.ui.platform.LocalDensity.current
     val labelStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
     val leftW = remember(channels) {
-        val px = channels.maxOfOrNull { c -> measurer.measure("EARLIER  ·  ${c.number} ${c.name}".uppercase(), labelStyle).size.width } ?: 0
+        val px = channels.maxOfOrNull { c -> measurer.measure("LATER  ·  ${c.number} ${c.name}".uppercase(), labelStyle).size.width } ?: 0
         with(density) { px.toDp() }.coerceIn(200.dp, 380.dp) + 4.dp
     }
     val ch = focusCh.value
@@ -174,7 +174,7 @@ private fun GuideTopPanel(previewing: Channel?, focusCh: State<Channel?>, focusP
                 val tag = when {
                     prog == null -> ""
                     prog.isLive(now) -> "NOW"
-                    prog.stop <= now -> "EARLIER"
+                    prog.stop <= now -> "ENDED"
                     else -> "LATER"
                 }
                 ch?.let {
