@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -386,14 +387,15 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
         val me = remember(profiles, pv) { com.reel.tv.data.Profiles.current }
         var avatarFocused by remember { mutableStateOf(false) }
         Box(
-            Modifier.align(Alignment.CenterStart).size(36.dp)
+            Modifier.align(Alignment.CenterStart).size(30.dp)
                 .onFocusChanged { avatarFocused = it.isFocused }
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                .border(if (avatarFocused) 2.dp else 0.dp, if (avatarFocused) Color.White else Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .border(2.dp, if (avatarFocused) Color.White else Color.White.copy(alpha = 0.25f), androidx.compose.foundation.shape.CircleShape)
                 .dpadClickable({ app.profileUi.open(fromMenu = true) }),
             contentAlignment = Alignment.Center,
         ) {
-            com.reel.tv.ui.AvatarImage(me?.icon ?: "c1", 36.dp)
+            // The icon fills the circle (its own rounded corners fall outside it).
+            com.reel.tv.ui.AvatarImage(me?.icon ?: "c1", 30.dp, Modifier.scale(1.3f))
         }
         val tabs = listOf(
             NavItem(null, Icons.Default.Search, Screen.Search),
