@@ -287,15 +287,22 @@ class LivePlayerActivity : ComponentActivity() {
                 if (list.getOrNull(index)?.key != ch.key) return@launch
                 // Buffering, paused or not started yet: the other rules (and you) are in charge.
                 if (!player.playWhenReady || player.playbackState != Player.STATE_READY) { still = 0; continue }
-                val drawn = (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong() +
-                    (player.audioDecoderCounters?.renderedOutputBufferCount ?: 0).toLong()
+                // Picture frames only: a dead stream can keep sending silent sound, which looked "alive".
+                val drawn = (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong()
                 if (drawn != last) { last = drawn; still = 0; continue }
                 if (++still >= 3) {
-                    if (!nextStream(ch, "No Picture") && retries++ < MAX_RETRIES) { flash("No Picture · Reconnecting"); load(ch) }
+                    if (!nextStream(ch, "No Picture")) reconnect(ch)
                     return@launch
                 }
             }
         }
+    }
+
+    /** A channel with only one stream: try it again (a few times), rather than sit on a dead picture. */
+    private fun reconnect(ch: Channel) {
+        if (retries++ >= MAX_RETRIES) { flash("This Stream Isn't Working · Try Another Channel"); return }
+        flash("Reconnecting")
+        load(ch)
     }
 
     /** Moves to the channel's next stream (wrapping round), quietly. Returns false if it has only one. */
@@ -339,11 +346,11 @@ class LivePlayerActivity : ComponentActivity() {
                     val now = android.os.SystemClock.elapsedRealtime()
                     stalls.addLast(now)
                     while (stalls.isNotEmpty() && now - stalls.first() > 60_000) stalls.removeFirst()
-                    if (stalls.size >= 3) { stalls.clear(); nextStream(ch, "Keeps Buffering"); return }
+                    if (stalls.size >= 3) { stalls.clear(); if (!nextStream(ch, "Keeps Buffering")) reconnect(ch); return }
                 }
                 stallJob = lifecycleScope.launch {
                     delay(5_000)
-                    if (player.playbackState == Player.STATE_BUFFERING && list.getOrNull(index)?.key == ch.key) nextStream(ch, "Buffering")
+                    if (player.playbackState == Player.STATE_BUFFERING && list.getOrNull(index)?.key == ch.key && !nextStream(ch, "Buffering")) reconnect(ch)
                 }
             }
         }
@@ -547,12 +554,14 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                 Modifier
                     .align(Alignment.BottomCenter)
                     // A solid dark panel, so the text reads over any picture.
-                    .padding(start = 32.dp, end = 32.dp, bottom = 24.dp)
+                    .padding(start = 32.dp, end = 32.dp, bottom = 20.dp)
                     .fillMaxWidth()
+                    // Exactly as tall as what's in it (the Up Next divider was stretching it).
+                    .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xE60E121E))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 22.dp, vertical = 16.dp),
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ChannelLogo(ch, Modifier.width(110.dp).height(64.dp))
@@ -599,8 +608,8 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                 }
                 // Up Next in its own column on the right.
                 if (u.catchupTitle == null && next != null) {
-                    Box(Modifier.padding(horizontal = 20.dp).width(1.dp).height(96.dp).background(Color.White.copy(alpha = 0.12f)))
-                    Column(Modifier.width(170.dp)) {
+                    Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.12f)))
+                    Column(Modifier.width(170.dp).align(Alignment.CenterVertically)) {
                         Text("UP NEXT", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Spacer(Modifier.height(4.dp))
                         Text(next.title, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
