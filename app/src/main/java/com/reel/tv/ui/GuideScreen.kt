@@ -104,7 +104,7 @@ fun GuideScreen(app: AppState, group: String) {
             // One subtle bordered box around the preview and programme details.
             val previewing = previewCh.value ?: firstCh
             LaunchedEffect(previewing?.key) { previewing?.let { LiveStore.lastPreview.value = it.key } }
-            GuideTopPanel(previewing, focusCh, focusProg)
+            GuideTopPanel(previewing, focusCh, focusProg, list)
             Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(nameW)) {
                     Text("All Channels", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -147,7 +147,15 @@ fun GuideScreen(app: AppState, group: String) {
 }
 
 @Composable
-private fun GuideTopPanel(previewing: Channel?, focusCh: State<Channel?>, focusProg: State<Programme?>) {
+private fun GuideTopPanel(previewing: Channel?, focusCh: State<Channel?>, focusProg: State<Programme?>, channels: List<Channel>) {
+    // The Now/Next side is exactly as wide as your longest channel's label; the description gets the rest.
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val labelStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    val leftW = remember(channels) {
+        val px = channels.maxOfOrNull { c -> measurer.measure("EARLIER  ·  ${c.number} ${c.name}".uppercase(), labelStyle).size.width } ?: 0
+        with(density) { px.toDp() }.coerceIn(200.dp, 380.dp) + 4.dp
+    }
     val ch = focusCh.value
     val prog = focusProg.value
     val now = System.currentTimeMillis()
@@ -162,7 +170,7 @@ private fun GuideTopPanel(previewing: Channel?, focusCh: State<Channel?>, focusP
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(0.55f), verticalArrangement = Arrangement.Center) {
+            Column(Modifier.width(leftW), verticalArrangement = Arrangement.Center) {
                 val tag = when {
                     prog == null -> ""
                     prog.isLive(now) -> "NOW"
@@ -202,7 +210,7 @@ private fun GuideTopPanel(previewing: Channel?, focusCh: State<Channel?>, focusP
             Spacer(Modifier.width(14.dp))
             Text(
                 prog?.desc.orEmpty(), color = Color(0xFFAEB6C6), fontSize = 12.sp, lineHeight = 17.sp,
-                maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.45f),
+                maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
         }
     }
