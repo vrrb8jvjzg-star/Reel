@@ -110,6 +110,8 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
      */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
         .allowRgb565(true)
+        // The app's own connection pool, so pictures reuse the connections warmed at start.
+        .okHttpClient { com.reel.tv.data.Http.client }
         .crossfade(false)
         .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.12).build() }
         .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("image_cache")).maxSizeBytes(250L * 1024 * 1024).build() }
@@ -140,11 +142,16 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
         Library.init(this)
         DeviceCaps.init(this)
         LiveStore.init(this)
-        // While Who's Watching is up, Live TV's channels and guide load in the background (after Home's own start),
-        // so the Live TV tab opens with everything ready.
-        kotlinx.coroutines.MainScope().launch { kotlinx.coroutines.delay(1500); LiveStore.ensureLoaded() }
         Scrapers.init(this)
         com.reel.tv.data.Trailers.warmUp()
+        com.reel.tv.data.Http.warmConnections()
+        // The TV's list of video and audio decoders is slow to read the first time: read it now, in the
+        // background, so the first film or channel starts sooner.
+        Thread({
+            listOf("video/hevc", "video/avc", "video/dolby-vision", "audio/eac3", "audio/ac3").forEach { m ->
+                runCatching { androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(m, false, false) }
+            }
+        }, "warm-decoders").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 }
 
@@ -174,6 +181,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        Library.flush()
         ConfigServer.stop()
         super.onStop()
     }
@@ -298,6 +306,13 @@ private fun App() {
         if (app.pickerOpen) {
             LaunchedEffect(Unit) { app.profileUi.onExit = { exitSel = 0 } }
             com.reel.tv.ui.ProfileGateScreen(app)
+        }
+        // Live TV's channels, guide and logos load in the background once Home has finished building (it builds
+        // behind Who's Watching), so the two never compete and the Live TV tab opens with everything ready.
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.withTimeoutOrNull(6_000) { androidx.compose.runtime.snapshotFlow { app.homeReady }.first { it } }
+            kotlinx.coroutines.delay(1_200)
+            LiveStore.ensureLoaded()
         }
         // What's New: once after each update, when you're past Who's Watching.
         val actx = androidx.compose.ui.platform.LocalContext.current

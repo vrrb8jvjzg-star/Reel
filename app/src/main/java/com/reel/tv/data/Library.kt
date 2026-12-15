@@ -57,7 +57,15 @@ object Library {
     val continueWatching = MutableStateFlow<List<ContinueItem>>(emptyList())
 
     /** "tv:123:1:4" -> [positionMs, durationMs] */
-    private val progress = HashMap<String, LongArray>()
+    /** Resume points, oldest first; only the latest [MAX_PROGRESS] are kept. */
+    private val progress = LinkedHashMap<String, LongArray>()
+    private const val MAX_PROGRESS = 500
+
+    private fun putProgress(k: String, v: LongArray) {
+        progress.remove(k)
+        progress[k] = v
+        while (progress.size > MAX_PROGRESS) progress.remove(progress.keys.first())
+    }
 
     /**
      * Shows you're up to date with, waiting for the next episode to come out (season/episode = the last one
@@ -75,6 +83,8 @@ object Library {
     /** Loads one profile's library (replacing whatever was loaded). */
     @Synchronized
     fun load(ctx: Context, name: String) {
+        // Anything still waiting to be saved belongs to the profile being left: save it there first.
+        if (saveQueued && ::sp.isInitialized) writeNow()
         sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
         progress.clear(); waiting.clear(); traktResume.clear()
         watchlist.value = runCatching {
@@ -95,16 +105,44 @@ object Library {
         }
     }
 
+    /**
+     * Saving happens off the screen's thread and a moment later, so a burst of changes (the player saving every
+     * few seconds, a Trakt sync) is written once, and the picture never waits for it.
+     */
+    private val saver = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "library-save").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    @Volatile private var saveQueued = false
+
+    @Synchronized
     private fun persist() {
-        val p = JSONObject()
-        progress.forEach { (k, v) -> p.put(k, JSONArray().put(v[0]).put(v[1])) }
-        sp.edit()
-            .putString("watchlist", JSONArray(watchlist.value.map { it.toJson() }).toString())
-            .putString("continue", JSONArray(continueWatching.value.map { it.toJson() }).toString())
-            .putString("progress", p.toString())
-            .putString("waiting", JSONArray(waiting.map { it.toJson() }).toString())
-            .apply()
+        if (saveQueued) return
+        saveQueued = true
+        saver.schedule({ writeNow() }, 400, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
+
+    /** Writes anything waiting now (the app or player is closing). */
+    fun flush() { if (saveQueued) writeNow() }
+
+    private fun writeNow() {
+        val (target, wl, cw, pr, wt) = synchronized(this) {
+            saveQueued = false
+            Snap(sp, watchlist.value, continueWatching.value, progress.entries.map { it.key to it.value.copyOf() }, waiting.toList())
+        }
+        runCatching {
+            val p = JSONObject()
+            pr.forEach { (k, v) -> p.put(k, JSONArray().put(v[0]).put(v[1])) }
+            target.edit()
+                .putString("watchlist", JSONArray(wl.map { it.toJson() }).toString())
+                .putString("continue", JSONArray(cw.map { it.toJson() }).toString())
+                .putString("progress", p.toString())
+                .putString("waiting", JSONArray(wt.map { it.toJson() }).toString())
+                .apply()
+        }
+    }
+
+    private data class Snap(
+        val sp: android.content.SharedPreferences, val wl: List<Title>, val cw: List<ContinueItem>,
+        val pr: List<Pair<String, LongArray>>, val wt: List<ContinueItem>,
+    )
 
     // ---- Watchlist ----
     fun inWatchlist(t: Title) = watchlist.value.any { it.key == t.key }
@@ -221,7 +259,7 @@ object Library {
         val k = pKey(t, s, e)
         val set = traktWatched.value[t.key].orEmpty()
         if (watched) {
-            progress[k] = longArrayOf(1, 1)
+            synchronized(this) { putProgress(k, longArrayOf(1, 1)) }
             traktWatched.value = traktWatched.value + (t.key to (set + (s to e)))
         } else {
             progress.remove(k)
@@ -244,7 +282,7 @@ object Library {
         next: Triple<Int, Int, String?>?,
     ) {
         if (durationMs <= 0 || positionMs < 0) return
-        progress[pKey(t, s, e)] = longArrayOf(positionMs, durationMs)
+        synchronized(this) { putProgress(pKey(t, s, e), longArrayOf(positionMs, durationMs)) }
         val finished = positionMs.toDouble() / durationMs >= WATCHED_AT
         val others = continueWatching.value.filterNot { it.title.key == t.key }
         val now = System.currentTimeMillis()

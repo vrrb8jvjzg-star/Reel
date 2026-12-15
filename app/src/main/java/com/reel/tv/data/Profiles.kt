@@ -48,6 +48,8 @@ object Profiles {
             if (had) { list.value = listOf(Profile("p0", "Coleton", "orange1")); saveList() }
         }
         currentId = lastId?.takeIf { id -> list.value.any { it.id == id } } ?: list.value.firstOrNull()?.id ?: "p0"
+        // Library.init loads this profile and the app's start syncs Trakt, so picking it again changes nothing.
+        activated = true
     }
 
     /** Storage key for something that belongs to a profile (p0 keeps the original names). */

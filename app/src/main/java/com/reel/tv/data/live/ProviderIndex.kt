@@ -140,6 +140,55 @@ object ProviderIndex {
         out.toList().also { catNames = it }
     }
 
+    /**
+     * Your unlocked categories and their streams, for Other Categories. Kept in a small file of its own, so the app's
+     * start reads a few hundred lines instead of the provider's whole list; it's rebuilt (one read of the list) only
+     * when the list is refreshed or you lock or unlock a category.
+     */
+    suspend fun unlocked(playlists: List<Playlist>): Map<String, List<Entry>> = withContext(Dispatchers.IO) {
+        val xs = playlists.filter { it.type == PlaylistType.XTREAM }
+        val stamp = xs.joinToString("|") { "${it.id}:${file(it.id).lastModified()}" } + "#" + locked.sorted().joinToString("\u0001").hashCode()
+        val cache = File(dir, "unlocked_cats.tsv")
+        runCatching {
+            if (cache.exists()) cache.bufferedReader().use { r ->
+                if (r.readLine() == stamp) {
+                    val out = LinkedHashMap<String, ArrayList<Entry>>()
+                    r.forEachLine { line ->
+                        val c = line.split('\t')
+                        if (c.size >= 4) out.getOrPut(c[3]) { ArrayList() } += Entry(c[0], c[1], c[2], c[3], c.getOrNull(4)?.ifBlank { null }, c.getOrNull(5)?.ifBlank { null })
+                    }
+                    return@withContext out
+                }
+            }
+        }
+        // One pass over the provider's list: every category name in order, and the streams of the unlocked ones.
+        val out = LinkedHashMap<String, ArrayList<Entry>>()
+        val names = LinkedHashSet<String>()
+        for (p in xs) {
+            val f = file(p.id)
+            if (!f.exists()) continue
+            f.forEachLine { line ->
+                val c = line.split('\t')
+                if (c.size >= 3) {
+                    names += c[2]
+                    if (c[2] !in locked) out.getOrPut(c[2]) { ArrayList() } += Entry(p.id, c[0], c[1], c[2], c.getOrNull(3)?.ifBlank { null }, c.getOrNull(4)?.ifBlank { null })
+                }
+            }
+        }
+        catNames = names.toList()
+        runCatching {
+            val tmp = File(dir, "unlocked_cats.tsv.tmp")
+            tmp.bufferedWriter().use { w ->
+                w.write(stamp); w.newLine()
+                out.values.flatten().forEach { e ->
+                    w.write(listOf(e.pid, e.sid, e.name, e.cat, e.icon.orEmpty(), e.epg.orEmpty()).joinToString("\t") { it.replace('\t', ' ').replace('\n', ' ') }); w.newLine()
+                }
+            }
+            tmp.renameTo(cache)
+        }
+        out
+    }
+
     /** The streams in several categories at once, in one read of the saved index. */
     suspend fun entriesInAll(playlists: List<Playlist>, cats: Set<String>): Map<String, List<Entry>> = withContext(Dispatchers.IO) {
         val out = HashMap<String, ArrayList<Entry>>()

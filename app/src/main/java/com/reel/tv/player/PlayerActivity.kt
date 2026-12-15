@@ -1670,6 +1670,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        com.reel.tv.data.Library.flush()
         if (!released) player.pause()
     }
 

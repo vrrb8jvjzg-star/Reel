@@ -155,6 +155,14 @@ class ProfileUi(private val app: AppState) {
     private fun pick(p: Profiles.Profile) {
         Profiles.choose(p.id)
         app.pickerOpen = false
+        // The thing you're most likely to play: the top of Continue Watching. Its links are found and the best one
+        // readied in the background once Home has settled, so Play on it starts almost at once.
+        kotlinx.coroutines.MainScope().launch {
+            delay(3_000)
+            com.reel.tv.data.Library.continueWatching.value.firstOrNull()?.let { c ->
+                com.reel.tv.data.Launcher.prefetch(c.title, c.season, c.episode)
+            }
+        }
         // Home was built underneath: start on the Home tab in the top bar (▼ goes to the hero).
         kotlinx.coroutines.MainScope().launch {
             delay(30)

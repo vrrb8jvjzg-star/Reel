@@ -285,14 +285,11 @@ object LiveStore {
     private val catLoading = java.util.Collections.synchronizedSet(HashSet<String>())
 
     suspend fun loadProviderCats() {
-        val all = ProviderIndex.categoryNames(playlists.value)
-        val open = all.filter { it !in ProviderIndex.locked }
-        // Every unlocked category's channels, read in one pass, so none shows empty while it loads.
-        val todo = open.filter { !catCache.containsKey(it) }.toSet()
-        if (todo.isNotEmpty()) runCatching {
-            ProviderIndex.entriesInAll(playlists.value, todo).forEach { (name, es) -> catCache[name] = toChannels(name, es) }
-        }
-        providerCats.value = open
+        // Every unlocked category with its channels, from a small saved file (rebuilt only when needed), so none
+        // shows empty while it loads and the start never reads the provider's whole list.
+        val byCat = runCatching { ProviderIndex.unlocked(playlists.value) }.getOrDefault(emptyMap())
+        byCat.forEach { (name, es) -> catCache[name] = toChannels(name, es) }
+        providerCats.value = byCat.keys.toList()
         catVersion.value++
     }
 

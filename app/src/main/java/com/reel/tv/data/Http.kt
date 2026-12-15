@@ -17,11 +17,25 @@ object Http {
     const val UA = "Reel/1.0 (Android TV)"
 
     val client: OkHttpClient = OkHttpClient.Builder()
+        // TMDB pages ask for many things at once: let more run side by side to the same server (default 5).
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 8 })
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    /**
+     * Opens the secure connections to the main servers in the background (each costs this TV a noticeable moment
+     * the first time), so the first rows, pictures and Play don't wait for it. Pictures share these connections.
+     */
+    fun warmConnections() {
+        Thread({
+            listOf("https://api.themoviedb.org/", "https://image.tmdb.org/", "https://api.trakt.tv/", "https://www.premiumize.me/").forEach { u ->
+                runCatching { client.newCall(Request.Builder().url(u).head().header("User-Agent", UA).build()).execute().close() }
+            }
+        }, "warm-connections").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
 
     suspend fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0): String =
         withContext(Dispatchers.IO) {
