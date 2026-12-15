@@ -157,14 +157,6 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         if (s == Screen.Search) focusSearch++
         val same = stack.size == 1 && top == s
         setRoot(s)
-        // Live TV opens straight into the TV Guide; Back from there shows the rest of Live TV.
-        if (s == Screen.Live) {
-            kotlinx.coroutines.MainScope().launch {
-                kotlinx.coroutines.delay(40)
-                if (stack.size == 1 && top == Screen.Live) push(Screen.Guide(com.reel.tv.data.live.LiveStore.GROUP_ALL))
-            }
-            return
-        }
         if (s == Screen.Home || same) {
             kotlinx.coroutines.MainScope().launch {
                 kotlinx.coroutines.delay(if (same) 30 else 180)
