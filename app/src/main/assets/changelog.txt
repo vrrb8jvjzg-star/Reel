@@ -1,8 +1,13 @@
-## Profiles
-- Switch Profile: Your Icon Sits Top Left In The Top Bar. Press ◀ From Search, Then OK
-- Who's Watching Title Is Now Bold
+## Faster Start
+- Home Builds First; Live TV Loads Quietly Once Home Is Ready
+- Connections To TMDB, Trakt And Premiumize Open While You Pick A Profile
+- The Top Of Continue Watching Is Readied In The Background, So Play Starts Almost At Once
+- The First Film Or Channel You Open Starts Sooner
+- Trakt Syncs Once At Start, Not Twice
 
-## Smoother Remote
-- Holding OK To Open A Menu No Longer Picks The Menu's First Option When You Let Go (Everywhere In The App)
-- Live TV Sidebar: The Channel List Switches Once You Pause On A Category, So Scrolling Stays Smooth
-- Other Categories Load Ahead, So They Never Show Empty For A Moment
+## Smoother
+- Saving Your Place During Playback No Longer Touches The Screen's Thread
+- Other Categories Open From A Small Saved List Instead Of The Provider's Full Channel List
+
+## Tidier
+- Removed Unused Parts Of The App, So There's Less Running In The Background
