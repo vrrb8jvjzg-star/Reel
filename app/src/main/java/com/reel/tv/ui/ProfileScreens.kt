@@ -121,7 +121,11 @@ class ProfileUi(private val app: AppState) {
     var iconRow by mutableIntStateOf(0)
     var iconCol by mutableIntStateOf(0)
 
-    fun open() {
+    /** Opened from the profile icon in the top bar (Back returns to the app rather than offering to exit). */
+    var fromMenu = false
+
+    fun open(fromMenu: Boolean = false) {
+        this.fromMenu = fromMenu
         mode = Mode.PICK
         val list = Profiles.list.value
         sel = list.indexOfFirst { it.id == Profiles.currentId }.coerceAtLeast(0).coerceAtMost(list.size)
@@ -205,7 +209,12 @@ class ProfileUi(private val app: AppState) {
                 if (up && ok) {
                     if (sel >= n) startNew() else if (col == 0) startEdit(list[sel]) else pick(list[sel])
                 }
-                if (up && back) onExit()
+                if (up && back) {
+                    if (fromMenu) {
+                        app.pickerOpen = false
+                        kotlinx.coroutines.MainScope().launch { delay(30); runCatching { app.navFocus?.requestFocus() } }
+                    } else onExit()
+                }
                 return true
             }
             Mode.EDIT -> {
@@ -283,7 +292,7 @@ private fun WhoIsWatching(ui: ProfileUi) {
                 color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold,
             )
             Spacer(Modifier.height(14.dp))
-            Text("Who's Watching?", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("Who's Watching?", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(18.dp))
             profiles.forEachIndexed { i, p ->
                 val here = ui.sel == i

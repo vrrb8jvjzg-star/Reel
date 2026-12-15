@@ -365,14 +365,20 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
         modifier.fillMaxWidth().height(50.dp).onFocusChanged { app.navFocused = it.hasFocus; if (!it.hasFocus) app.browsingNav = false }
             .padding(horizontal = 40.dp),
     ) {
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.splash_mark),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(androidx.compose.ui.text.buildAnnotatedString { append("Debrid"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B3B))); append("Reel"); pop() }, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+        // Who's watching: their icon, top left. OK on it switches profile.
+        val profiles by com.reel.tv.data.Profiles.list.collectAsState()
+        val pv by com.reel.tv.data.Profiles.version.collectAsState()
+        val me = remember(profiles, pv) { com.reel.tv.data.Profiles.current }
+        var avatarFocused by remember { mutableStateOf(false) }
+        Box(
+            Modifier.align(Alignment.CenterStart).size(36.dp)
+                .onFocusChanged { avatarFocused = it.isFocused }
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .border(if (avatarFocused) 2.dp else 0.dp, if (avatarFocused) Color.White else Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .dpadClickable({ app.profileUi.open(fromMenu = true) }),
+            contentAlignment = Alignment.Center,
+        ) {
+            com.reel.tv.ui.AvatarImage(me?.icon ?: "c1", 36.dp)
         }
         val tabs = listOf(
             NavItem(null, Icons.Default.Search, Screen.Search),
