@@ -16,7 +16,7 @@ object Profiles {
     data class Profile(val id: String, val name: String, val icon: String) {
         fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("icon", icon)
         companion object {
-            fun fromJson(o: JSONObject) = Profile(o.getString("id"), o.optString("name"), o.optString("icon", "c1"))
+            fun fromJson(o: JSONObject) = Profile(o.getString("id"), o.optString("name"), o.optString("icon", "orange1"))
         }
     }
 

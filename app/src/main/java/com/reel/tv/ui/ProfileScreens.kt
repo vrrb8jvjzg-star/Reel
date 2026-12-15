@@ -81,8 +81,11 @@ object Avatars {
         "Blue" to Color(0xFF2C8BE8), "Orange" to Color(0xFFF2741C), "Red" to Color(0xFFE5414B), "Teal" to Color(0xFF1EB3AA),
     )
 
-    val groups: List<Group> = listOf(Group("The Classics", (1..6).map { "c$it" }, Color(0xFF5A6BFF))) +
-        colours.map { (name, tint) -> Group(name, (1..8).map { "${name.lowercase()}$it" }, tint) }
+    val groups: List<Group> = colours.map { (name, tint) -> Group(name, (1..8).map { "${name.lowercase()}$it" }, tint) } + listOf(
+        Group("Animals", (1..8).map { "animal$it" }, Color(0xFF3EA6E0)),
+        Group("Vehicles", (1..8).map { "vehicle$it" }, Color(0xFF43B97A)),
+        Group("Sport", (1..8).map { "sport$it" }, Color(0xFFF2674C)),
+    )
 
     fun groupOf(id: String): Int = groups.indexOfFirst { id in it.ids }.coerceAtLeast(0)
     fun url(id: String) = "file:///android_asset/avatars/$id.png"
@@ -141,7 +144,7 @@ class ProfileUi(private val app: AppState) {
 
     fun startNew() {
         isNew = true; draftId = null; draftName = ""
-        draftIcon = Avatars.groups[1 + Profiles.list.value.size % 8].ids.first()
+        draftIcon = Avatars.groups[Profiles.list.value.size % 8].ids.first()
         editSel = 0; confirmDelete = false
         mode = Mode.NAME
     }
@@ -295,10 +298,14 @@ private fun WhoIsWatching(ui: ProfileUi) {
         }
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xFF0B0E17), 0.34f to Color(0xF00B0E17), 0.62f to Color(0x000B0E17))))
         Column(Modifier.padding(start = 64.dp, top = 44.dp)) {
-            Text(
-                androidx.compose.ui.text.buildAnnotatedString { append("Debrid"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B3B))); append("Reel"); pop() },
-                color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(androidx.compose.ui.res.painterResource(com.reel.tv.R.drawable.splash_mark), null, Modifier.size(24.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    androidx.compose.ui.text.buildAnnotatedString { append("Debrid"); pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B3B))); append("Reel"); pop() },
+                    color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold,
+                )
+            }
             Spacer(Modifier.height(14.dp))
             Text("Who's Watching?", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(18.dp))

@@ -395,7 +395,7 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
             contentAlignment = Alignment.Center,
         ) {
             // The icon fills the circle (its own rounded corners fall outside it).
-            com.reel.tv.ui.AvatarImage(me?.icon ?: "c1", 30.dp, Modifier.scale(1.3f))
+            com.reel.tv.ui.AvatarImage(me?.icon ?: "orange1", 30.dp, Modifier.scale(1.3f))
         }
         val tabs = listOf(
             NavItem(null, Icons.Default.Search, Screen.Search),
