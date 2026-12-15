@@ -81,7 +81,7 @@ fun GuideScreen(app: AppState, group: String) {
     val focusCh = remember { mutableStateOf<Channel?>(null) }
     val focusProg = remember { mutableStateOf<Programme?>(null) }
     // The preview stays on the top channel (or the one picked with OK) while moving around.
-    val previewCh = remember { mutableStateOf<Channel?>(null) }
+    val previewCh = remember { mutableStateOf(LiveStore.lastPreview.value?.let { k -> list.firstOrNull { it.key == k } }) }
     val firstCh = list.firstOrNull()
     // Each row's "on now" cell, so ▲ ▼ land on what's showing rather than the first programme.
     val liveFocus = remember { HashMap<String, FocusRequester>() }
@@ -101,7 +101,9 @@ fun GuideScreen(app: AppState, group: String) {
         Column(Modifier.fillMaxSize()) {
             // ---- preview and details of the focused channel
             // One subtle bordered box around the preview and programme details.
-            GuideTopPanel(previewCh.value ?: firstCh, focusCh, focusProg)
+            val previewing = previewCh.value ?: firstCh
+            LaunchedEffect(previewing?.key) { previewing?.let { LiveStore.lastPreview.value = it.key } }
+            GuideTopPanel(previewing, focusCh, focusProg)
             Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(nameW)) {
                     Text("All Channels", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

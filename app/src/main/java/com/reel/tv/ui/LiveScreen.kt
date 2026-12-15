@@ -146,7 +146,10 @@ fun LiveScreen(app: AppState) {
     val providerCats by LiveStore.providerCats.collectAsState()
     val catVersion by LiveStore.catVersion.collectAsState()
     val groups = remember(channels, custom, hidden, providerCats) { LiveStore.groups() }
-    var group by rememberSaveable { mutableStateOf(if (favs.isNotEmpty()) LiveStore.GROUP_FAVOURITES else LiveStore.GROUP_ALL) }
+    // Coming back from the guide: All Channels, on the channel that was previewing there.
+    val cameBack = LiveStore.lastPreview.value
+    var group by rememberSaveable { mutableStateOf(LiveStore.GROUP_ALL) }
+    LaunchedEffect(Unit) { if (cameBack != null) { group = LiveStore.GROUP_ALL; app.rememberFocus(screen, cameBack) } }
     LaunchedEffect(groups) { if (group !in groups) group = LiveStore.GROUP_ALL }
     val list = remember(channels, group, favs, recents, custom, catVersion) { LiveStore.channelsIn(group) }
 
@@ -177,9 +180,10 @@ fun LiveScreen(app: AppState) {
 
     // The preview stays on the top channel (or the one picked with OK) while scrolling.
     // It only changes with OK on a channel, never by moving around the categories.
-    var previewCh by remember { mutableStateOf<Channel?>(null) }
+    var previewCh by remember { mutableStateOf(cameBack?.let { k -> channels.firstOrNull { it.key == k } }) }
     val firstOfAll = remember(channels) { LiveStore.channelsIn(LiveStore.GROUP_ALL).firstOrNull() }
     val previewing = previewCh ?: firstOfAll
+    LaunchedEffect(previewing?.key) { previewing?.let { LiveStore.lastPreview.value = it.key } }
     // The provider's categories, opened and closed with OK on Other Categories.
     var otherExpanded by rememberSaveable { mutableStateOf(false) }
     val channelState = rememberLazyListState()

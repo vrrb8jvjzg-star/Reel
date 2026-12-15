@@ -59,6 +59,9 @@ object LiveStore {
 
     private var appCtx: Context? = null
 
+    /** The channel last previewed (on Live TV or in the guide), so the other screen carries on with it. */
+    val lastPreview = MutableStateFlow<String?>(null)
+
     /** Fetches every channel's logo ahead (into the image cache), so the guide and list don't fill in as you scroll. */
     private fun warmLogos() {
         val c = appCtx ?: return
