@@ -523,6 +523,9 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
             while (true) {
                 delay(2_000)
                 if (failed.get()) break
+                // Stopped by something else (the full-screen player took the stream, or the app went away): stop
+                // here too, never take it back.
+                if (player.playbackState == Player.STATE_IDLE) return@LaunchedEffect
                 val drawn = (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong()
                 if (drawn != last) { last = drawn; still = 0 } else if (++still >= 3) break
             }

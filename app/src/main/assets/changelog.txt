@@ -1,5 +1,7 @@
 ## Live TV
 - Auto Switch Now Also Catches A Black, Silent Stream: No Picture Or Sound For About 6 Seconds Moves To A Backup
+- New Next Stream Button In The Player's Banner, To Switch Streams Yourself
+- Previews Try The Channel's Next Stream If One Won't Play
 
 ## Profiles
 - New Icons: Animals, Vehicles And Sport
