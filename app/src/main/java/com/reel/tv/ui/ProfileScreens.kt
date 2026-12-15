@@ -304,10 +304,6 @@ private fun WhoIsWatching(ui: ProfileUi) {
                     Spacer(Modifier.width(16.dp))
                     Column {
                         Text(p.name, color = if (here) TextPrimary else TextSecondary, fontSize = if (here) 22.sp else 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        if (here) Text(
-                            Profiles.traktUserOf(p.id)?.let { "Trakt · $it" } ?: "On This TV Only",
-                            color = TextSecondary, fontSize = 12.sp,
-                        )
                     }
                 }
             }
