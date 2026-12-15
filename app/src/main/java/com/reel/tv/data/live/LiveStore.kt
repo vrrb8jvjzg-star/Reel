@@ -165,7 +165,6 @@ object LiveStore {
         raw = raw.filterNot { it.playlistId == id }
         publish()
         saveChannels()
-        scope.launch { Vod.removePlaylist(id) }
     }
 
     fun playlistFor(ch: Channel): Playlist? = playlists.value.firstOrNull { it.id == ch.playlistId }
@@ -189,20 +188,17 @@ object LiveStore {
             if (lists.isEmpty()) return@launch
             status.value = "Loading Channels…"
             val all = ArrayList<Channel>()
-            val allVod = ArrayList<Vod.Item>()
             val errors = mutableListOf<String>()
             val multi = lists.size > 1
             for (p in lists) {
                 if (p.type == PlaylistType.XTREAM) {
                     // Xtream: only your own channels are kept. The provider's full list (57,000 channels) is only
                     // fetched when you open Find Channels, never at start-up.
-                    if (Prefs.vodOtherSources) runCatching { PlaylistLoader.load(p) }.onSuccess { r -> allVod += r.vod; r.serverTz?.let { serverTz[p.id] = it } }
                     continue
                 }
                 runCatching { PlaylistLoader.load(p) }
                     .onSuccess { r ->
                         all += if (multi) r.channels.map { it.copy(group = "${p.name} · ${it.group}") } else r.channels
-                        allVod += r.vod
                         r.epgUrl?.let { epgUrls[p.id] = it } ?: epgUrls.remove(p.id)
                         r.serverTz?.let { serverTz[p.id] = it }
                     }
@@ -212,7 +208,6 @@ object LiveStore {
                     }
             }
             saveMeta()
-            if (allVod.isNotEmpty() || !Prefs.vodOtherSources) Vod.replace(allVod)
             if (all.isNotEmpty() || lists.all { it.type == PlaylistType.XTREAM }) {
                 raw = all
                 publish()

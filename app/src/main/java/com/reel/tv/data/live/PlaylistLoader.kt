@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 /** Loads live channels from an Xtream Codes login or an M3U playlist. */
 object PlaylistLoader {
-    data class Result(val channels: List<Channel>, val epgUrl: String?, val serverTz: String?, val vod: List<Vod.Item> = emptyList())
+    data class Result(val channels: List<Channel>, val epgUrl: String?, val serverTz: String?)
 
     suspend fun load(p: Playlist): Result = when (p.type) {
         PlaylistType.XTREAM -> xtream(p)
@@ -63,31 +63,7 @@ object PlaylistLoader {
                 streamId = id,
             )
         }
-        return Result(channels, p.epgUrl.ifBlank { "$base/xmltv.php?$auth" }, tz, if (Prefs.vodOtherSources) xtreamVod(p) else emptyList())
-    }
-
-    /** The provider's films and series list (episodes are fetched only when you pick a show). */
-    private suspend fun xtreamVod(p: Playlist): List<Vod.Item> {
-        val base = p.server
-        val auth = xtreamAuth(p)
-        val h = headers(p)
-        fun tmdbOf(o: org.json.JSONObject): Int? =
-            (o.str("tmdb") ?: o.str("tmdb_id"))?.toIntOrNull()?.takeIf { it > 0 }
-        val films = runCatching {
-            JSONArray(Http.get("$base/player_api.php?$auth&action=get_vod_streams", h, 240_000)).objects().mapNotNull { o ->
-                val name = o.str("name") ?: return@mapNotNull null
-                val id = o.str("stream_id") ?: return@mapNotNull null
-                Vod.Item(p.id, name, Vod.norm(name), o.str("year")?.toIntOrNull() ?: Vod.yearOf(name), tmdbOf(o), 'm', id, o.str("container_extension"))
-            }
-        }.getOrDefault(emptyList())
-        val series = runCatching {
-            JSONArray(Http.get("$base/player_api.php?$auth&action=get_series", h, 240_000)).objects().mapNotNull { o ->
-                val name = o.str("name") ?: return@mapNotNull null
-                val id = o.str("series_id") ?: return@mapNotNull null
-                Vod.Item(p.id, name, Vod.norm(name), Vod.yearOf(o.optString("releaseDate")) ?: Vod.yearOf(name), tmdbOf(o), 's', id, null)
-            }
-        }.getOrDefault(emptyList())
-        return films + series
+        return Result(channels, p.epgUrl.ifBlank { "$base/xmltv.php?$auth" }, tz)
     }
 
     // ------------------------------------------------------------------ M3U
@@ -123,7 +99,6 @@ object PlaylistLoader {
             var epg: String? = null
             var pending: Pending? = null
             val out = ArrayList<Channel>()
-            val vod = ArrayList<Vod.Item>()
             val usedKeys = HashSet<String>()
             reader.lineSequence().forEach { raw ->
                 val l = raw.trim()
@@ -138,14 +113,8 @@ object PlaylistLoader {
                     else -> {
                         val e = pending
                         pending = null
+                        // Film and episode lines aren't channels (the app's films come from debrid), so they're skipped.
                         if (e != null && vodRe.containsMatchIn(l)) {
-                            // Film / episode lines become "Other sources", not channels.
-                            val name = e.name.ifBlank { e.attrs["tvg-name"] ?: "" }
-                            val ep = Vod.episodeOf(name)
-                            if (name.isNotBlank() && Prefs.vodOtherSources) {
-                                vod += if (ep != null) Vod.Item(p.id, name, Vod.norm(name), null, null, 'e', l, null, ep.first, ep.second)
-                                else Vod.Item(p.id, name, Vod.norm(name), Vod.yearOf(name), null, 'm', l, null)
-                            }
                         } else if (e != null) {
                             val name = e.name.ifBlank { e.attrs["tvg-name"] ?: "Channel ${out.size + 1}" }
                             val group = (e.attrs["group-title"] ?: e.group)?.trim()?.ifBlank { null } ?: "Other"
@@ -168,8 +137,8 @@ object PlaylistLoader {
                     }
                 }
             }
-            if (out.isEmpty() && vod.isEmpty()) throw IOException("${p.name}: no channels found in the playlist")
-            Result(out, p.epgUrl.ifBlank { epg }, null, vod)
+            if (out.isEmpty()) throw IOException("${p.name}: no channels found in the playlist")
+            Result(out, p.epgUrl.ifBlank { epg }, null)
         }
     }
 }

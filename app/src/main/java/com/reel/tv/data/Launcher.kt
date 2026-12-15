@@ -19,18 +19,15 @@ object Launcher {
     suspend fun imdbFor(t: Title): String =
         Tmdb.details(t.tmdbId, t.type).imdbId ?: throw IllegalStateException("No IMDb id for ${t.name}, so addons can't find it")
 
-    /** Debrid links first (ranked by your preferences), then IPTV VOD matches as "other sources". */
+    /** Debrid links, ranked by your preferences. (IPTV lives entirely in the Live TV tab.) */
     suspend fun find(t: Title, s: Int?, e: Int?): Found = coroutineScope {
-        // Films and shows only use debrid links; IPTV lives entirely in the Live TV tab.
-        val vodOn = false
-        if (!Prefs.hasLinkSources && !vodOn) throw IllegalStateException("Turn on a link source in Settings")
+        if (!Prefs.hasLinkSources) throw IllegalStateException("Turn on a link source in Settings")
         val d = Tmdb.cachedDetails(t.tmdbId, t.type) ?: Tmdb.details(t.tmdbId, t.type)
         com.reel.tv.Perf.step("info")
         val imdb = d.imdbId ?: throw IllegalStateException("No IMDb id for ${t.name}, so addons can't find it")
         Ranker.runtimeMin = d.runtime ?: if (s != null) 50 else 120
         Ranker.isEpisode = s != null
         val streams = async { if (!Prefs.hasLinkSources) emptyList() else Addons.streams(t.type, imdb, s, e) }
-        val vod = async { if (vodOn) runCatching { com.reel.tv.data.live.Vod.find(t, s, e) }.getOrDefault(emptyList()) else emptyList() }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }
         var raw = streams.await()
         // Still only in cinemas: anything that isn't a proper web or disc release is a recording or a fake.
@@ -57,7 +54,7 @@ object Launcher {
         com.reel.tv.Perf.step("search")
         // The cache check never holds things up for long: unknown links just stay unknown.
         val checked = kotlinx.coroutines.withTimeoutOrNull(1_500) { Debrid.markCached(raw) } ?: raw
-        val ranked = Ranker.rank(checked) + vod.await()
+        val ranked = Ranker.rank(checked)
         if (ranked.isEmpty()) throw NoStreamException()
         // Turn the top link into a playable address straight away, while the rest finishes.
         Debrid.prewarm(ranked.firstOrNull(), s, e)

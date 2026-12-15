@@ -157,14 +157,14 @@ class ProfileUi(private val app: AppState) {
         app.pickerOpen = false
         // The thing you're most likely to play: the top of Continue Watching. Its links are found and the best one
         // readied in the background once Home has settled, so Play on it starts almost at once.
-        kotlinx.coroutines.MainScope().launch {
+        AppScope.launch {
             delay(3_000)
             com.reel.tv.data.Library.continueWatching.value.firstOrNull()?.let { c ->
                 com.reel.tv.data.Launcher.prefetch(c.title, c.season, c.episode)
             }
         }
         // Home was built underneath: start on the Home tab in the top bar (▼ goes to the hero).
-        kotlinx.coroutines.MainScope().launch {
+        AppScope.launch {
             delay(30)
             if (runCatching { app.navFocus?.requestFocus() }.isFailure || app.navFocus == null) runCatching { app.contentEntry?.requestFocus() }
         }
@@ -175,7 +175,7 @@ class ProfileUi(private val app: AppState) {
     private fun warm() {
         val p = Profiles.list.value.getOrNull(sel) ?: return
         warmJob?.cancel()
-        warmJob = kotlinx.coroutines.MainScope().launch { delay(250); Profiles.activate(p.id) }
+        warmJob = AppScope.launch { delay(250); Profiles.activate(p.id) }
     }
 
     private fun saveDraft() {
@@ -220,7 +220,7 @@ class ProfileUi(private val app: AppState) {
                 if (up && back) {
                     if (fromMenu) {
                         app.pickerOpen = false
-                        kotlinx.coroutines.MainScope().launch { delay(30); runCatching { app.navFocus?.requestFocus() } }
+                        AppScope.launch { delay(30); runCatching { app.navFocus?.requestFocus() } }
                     } else onExit()
                 }
                 return true

@@ -1,5 +1,8 @@
 package com.reel.tv.ui
 
+/** One long-lived scope for small app-wide jobs (short delays, focus moves), instead of a new one each time. */
+internal val AppScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+
 import android.content.Context
 import android.content.Intent
 import com.reel.tv.data.live.Channel
@@ -158,7 +161,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         val same = stack.size == 1 && top == s
         setRoot(s)
         if (s == Screen.Home || same) {
-            kotlinx.coroutines.MainScope().launch {
+            AppScope.launch {
                 kotlinx.coroutines.delay(if (same) 30 else 180)
                 runCatching { contentEntry?.requestFocus() }
             }
