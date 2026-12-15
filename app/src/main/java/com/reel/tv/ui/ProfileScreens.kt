@@ -117,7 +117,7 @@ class ProfileUi(private val app: AppState) {
     // Profile being made or edited
     var draftId by mutableStateOf<String?>(null)
     var draftName by mutableStateOf("")
-    var draftIcon by mutableStateOf("c1")
+    var draftIcon by mutableStateOf("orange1")
     var isNew by mutableStateOf(true)
     var editSel by mutableIntStateOf(0)
     var confirmDelete by mutableStateOf(false)

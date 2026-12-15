@@ -1,3 +1,11 @@
+## Profiles
+- New Icons: Animals, Vehicles And Sport
+- The App Logo Sits On Who's Watching
+- Your Profile Icon In The Top Bar Is Smaller, In A Circle
+
+## Fixed
+- Turning Trailers On No Longer Closes The App
+
 ## Faster Start
 - Home Builds First; Live TV Loads Quietly Once Home Is Ready
 - Connections To TMDB, Trakt And Premiumize Open While You Pick A Profile
