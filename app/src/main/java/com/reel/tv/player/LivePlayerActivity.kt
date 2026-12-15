@@ -91,16 +91,14 @@ object LiveMedia {
         .build()
 
     /**
-     * Readings of (clock, bytes arrived, buffered position). True when the stream is bringing in under 200 kbit/s
-     * per second of video it adds: a frozen picture or holding slate from a provider that's down. Judged per
-     * second of video, not per second of clock, because once the buffer is full the player stops downloading for
-     * a while on purpose, and that mustn't look like a dead stream. Too little video added to judge = not dead.
+     * Readings of (clock, bytes arrived), taken only while the player is actively downloading. True when under
+     * 200 kbit/s arrived: a provider that's down but still "playing" a frozen picture or holding slate. Readings
+     * stop (and the window is cleared) whenever the buffer is full and the player pauses downloading on purpose,
+     * so that quiet spell can never look like a dead stream.
      */
-    fun starved(w: ArrayDeque<Triple<Long, Long, Long>>): Boolean {
-        val addedMs = w.last().third - w.first().third
-        if (addedMs < 3_000) return false
-        val kbps = (w.last().second - w.first().second) * 8 / (addedMs / 1000.0) / 1000.0
-        return kbps < 200
+    fun starved(w: ArrayDeque<Pair<Long, Long>>): Boolean {
+        val ms = w.last().first - w.first().first
+        return (w.last().second - w.first().second) * 8 / (ms / 1000.0) / 1000.0 < 200
     }
 
     fun source(url: String, headers: Map<String, String>, hls: Boolean, bytesIn: java.util.concurrent.atomic.AtomicLong? = null): MediaSource {
@@ -310,19 +308,19 @@ class LivePlayerActivity : ComponentActivity() {
             // Data arriving, over the last 12 seconds of playing. A live channel brings in megabits a second; a
             // provider that's down but still "playing" a frozen picture or a holding slate brings in almost
             // nothing. Under 200 kbit/s over the window below = treated as a dead stream.
-            val window = ArrayDeque<Triple<Long, Long, Long>>()
+            val window = ArrayDeque<Pair<Long, Long>>()
             while (true) {
                 delay(2_000)
                 if (list.getOrNull(index)?.key != ch.key) return@launch
                 // Buffering, paused or not started yet: the other rules (and you) are in charge.
                 if (!player.playWhenReady || player.playbackState != Player.STATE_READY) { still = 0; window.clear(); continue }
                 val t = android.os.SystemClock.elapsedRealtime()
-                window.addLast(Triple(t, bytesIn.get(), player.bufferedPosition))
+                if (!player.isLoading) window.clear() else window.addLast(t to bytesIn.get())
                 // Plain .ts streams send data constantly, so 6 seconds is enough. HLS streams arrive in chunks a few
                 // seconds apart, so they get 10 seconds to avoid switching a healthy channel between chunks.
                 val span = if (hls) 10_000L else 6_000L
                 while (window.size > 1 && t - window.first().first > span + 1_000) window.removeFirst()
-                if (t - window.first().first >= span - 500) {
+                if (window.isNotEmpty() && t - window.first().first >= span - 500) {
                     if (LiveMedia.starved(window)) {
                         if (!nextStream(ch, "No Signal")) reconnect(ch)
                         return@launch

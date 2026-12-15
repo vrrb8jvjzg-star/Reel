@@ -524,7 +524,7 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
             var still = 0
             // Same no-data rule as the player: a provider that's down but still "playing" a frozen picture or a
             // holding slate brings in almost nothing (under 200 kbit/s over 6 s, or 10 s for HLS).
-            val window = ArrayDeque<Triple<Long, Long, Long>>()
+            val window = ArrayDeque<Pair<Long, Long>>()
             val span = if (hls) 10_000L else 6_000L
             var dead = false
             while (true) {
@@ -537,7 +537,8 @@ fun LivePreview(ch: Channel?, enabled: Boolean, modifier: Modifier = Modifier, s
                 if (drawn != last) { last = drawn; still = 0 } else if (++still >= 3) break
                 if (player.playbackState != Player.STATE_READY) { window.clear(); continue }
                 val t = android.os.SystemClock.elapsedRealtime()
-                window.addLast(Triple(t, bytesIn.get(), player.bufferedPosition))
+                if (!player.isLoading) { window.clear(); continue }
+                window.addLast(t to bytesIn.get())
                 while (window.size > 1 && t - window.first().first > span + 1_000) window.removeFirst()
                 if (t - window.first().first >= span - 500 && LiveMedia.starved(window)) { dead = true; break }
             }
