@@ -288,7 +288,7 @@ object LiveStore {
         val all = ProviderIndex.categoryNames(playlists.value)
         val open = all.filter { it !in ProviderIndex.locked }
         // Every unlocked category's channels, read in one pass, so none shows empty while it loads.
-        val todo = open.filter { it !in catCache }.toSet()
+        val todo = open.filter { !catCache.containsKey(it) }.toSet()
         if (todo.isNotEmpty()) runCatching {
             ProviderIndex.entriesInAll(playlists.value, todo).forEach { (name, es) -> catCache[name] = toChannels(name, es) }
         }
