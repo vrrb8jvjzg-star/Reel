@@ -1,8 +1,5 @@
 package com.reel.tv.ui
 
-/** One long-lived scope for small app-wide jobs (short delays, focus moves), instead of a new one each time. */
-internal val AppScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
-
 import android.content.Context
 import android.content.Intent
 import com.reel.tv.data.live.Channel
@@ -23,6 +20,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** One long-lived scope for small app-wide jobs (short delays, focus moves), instead of a new one each time. */
+internal val AppScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
 
 sealed interface Screen {
     val stateKey: String
