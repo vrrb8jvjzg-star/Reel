@@ -676,6 +676,13 @@ fun StreamsEditor(key: String, onAddMore: () -> Unit, onDismiss: () -> Unit) {
                     }
                 }
             }
+            item {
+                // Some providers' listings for a channel are an hour out. Cycles: As Sent → +1 Hour → -1 Hour.
+                val label = when (m.guideShift) { 60 -> "Guide Times: 1 Hour Later"; -60 -> "Guide Times: 1 Hour Earlier"; else -> "Guide Times: As Sent" }
+                PanelButton(label, "If The Guide Is Showing The Wrong Programme, Press To Shift It An Hour") {
+                    LiveStore.setGuideShift(key, when (m.guideShift) { 0 -> 60; 60 -> -60; else -> 0 })
+                }
+            }
             if (results.values.any { !it.ok }) item {
                 PanelButton("Remove Failed", danger = true) {
                     LiveStore.setStreams(key, m.streams.filter { results[it.pid + ":" + it.sid]?.ok != false }.ifEmpty { m.streams })

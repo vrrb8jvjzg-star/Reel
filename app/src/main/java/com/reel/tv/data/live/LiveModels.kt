@@ -145,17 +145,22 @@ data class StreamRef(
 }
 
 /** One of your channels: one name and logo, with its streams behind it (main first, then backups). */
-data class MyChannel(val id: String, val name: String, val logo: String?, val streams: List<StreamRef>, val guide: String? = null) {
+data class MyChannel(
+    val id: String, val name: String, val logo: String?, val streams: List<StreamRef>, val guide: String? = null,
+    /** Minutes added to this channel's guide times, for a provider whose listings are an hour out. */
+    val guideShift: Int = 0,
+) {
     val key get() = "my:$id"
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("n", name).put("l", logo ?: JSONObject.NULL)
         .put("s", org.json.JSONArray(streams.map { it.toJson() })).put("g", guide ?: JSONObject.NULL)
+        .apply { if (guideShift != 0) put("gs", guideShift) }
 
     companion object {
         fun fromJson(o: JSONObject): MyChannel {
             val a = o.optJSONArray("s")
             return MyChannel(o.getString("id"), o.optString("n"), o.str("l"),
-                (0 until (a?.length() ?: 0)).map { StreamRef.fromJson(a!!.getJSONObject(it)) }, o.str("g"))
+                (0 until (a?.length() ?: 0)).map { StreamRef.fromJson(a!!.getJSONObject(it)) }, o.str("g"), o.optInt("gs"))
         }
     }
 }

@@ -492,6 +492,12 @@ object LiveStore {
 
     fun setStreams(key: String, streams: List<StreamRef>) = updateMine(key) { it.copy(streams = streams) }
 
+    /** Moves this channel's guide times by [minutes] (e.g. +60 when the guide is an hour behind) and reloads it. */
+    fun setGuideShift(key: String, minutes: Int) {
+        updateMine(key) { it.copy(guideShift = minutes) }
+        myChannel(key)?.let { m -> scope.launch { XtreamGuide.refresh(listOf(m), merge = true) } }
+    }
+
     private fun updateMine(key: String, f: (MyChannel) -> MyChannel) {
         myChannels.value = myChannels.value.map { if (it.key == key) f(it) else it }
         saveMine()

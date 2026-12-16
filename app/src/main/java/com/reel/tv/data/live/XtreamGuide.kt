@@ -34,8 +34,9 @@ object XtreamGuide {
                         // weeks of listings per channel, which for a few hundred channels filled the TV's memory.
                         val now = System.currentTimeMillis() / 1000
                         m.key to o.optJSONArray("epg_listings")?.objects().orEmpty().mapNotNull { e ->
-                            val start = e.optString("start_timestamp").toLongOrNull() ?: return@mapNotNull null
-                            val stop = e.optString("stop_timestamp").toLongOrNull() ?: return@mapNotNull null
+                            val shift = m.guideShift * 60L
+                            val start = (e.optString("start_timestamp").toLongOrNull() ?: return@mapNotNull null) + shift
+                            val stop = (e.optString("stop_timestamp").toLongOrNull() ?: return@mapNotNull null) + shift
                             if (stop < now - 6 * 3600 || start > now + 48 * 3600) return@mapNotNull null
                             Programme(start * 1000, stop * 1000, b64(e.optString("title")).take(120), b64(e.optString("description")).take(400))
                         }
