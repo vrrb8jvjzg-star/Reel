@@ -1,2 +1,5 @@
 ## Updates
 - The Update Prompt Now Shows After You Pick A Profile, With Update Now Ready To Press
+
+## Live TV
+- All Channels, The Channel Numbers And The TV Guide Now Follow The Order Of Your Categories In The Side Bar

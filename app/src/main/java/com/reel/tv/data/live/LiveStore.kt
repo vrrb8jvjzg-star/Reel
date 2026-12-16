@@ -98,6 +98,7 @@ object LiveStore {
             JSONArray(txt).objects().map { MyChannel.fromJson(it) }
         }.getOrDefault(emptyList())
         if (sp.contains("my_channels")) { saveMineFile(); sp.edit().remove("my_channels").apply() }
+        followCategories(save = false) // categories you'd already re-ordered take effect straight away
         runCatching {
             val o = JSONObject(sp.getString("meta", "{}") ?: "{}")
             o.optJSONObject("epg")?.let { e -> e.keys().forEach { epgUrls[it] = e.getString(it) } }
@@ -604,6 +605,23 @@ object LiveStore {
         l.add(j, l.removeAt(i))
         customGroups.value = l
         saveGroups()
+        followCategories()
+    }
+
+    /**
+     * All Channels (and so the channel numbers, the TV Guide and channel up/down) follow the order of your
+     * categories: the first category's channels first, in their order, then the next category's, and so on.
+     * Channels in no category keep their place at the end.
+     */
+    private fun followCategories(save: Boolean = true) {
+        val byKey = myChannels.value.associateBy { it.key }
+        val ordered = LinkedHashMap<String, MyChannel>()
+        customGroups.value.forEach { g -> g.keys.forEach { k -> byKey[k]?.let { ordered.putIfAbsent(k, it) } } }
+        myChannels.value.forEach { ordered.putIfAbsent(it.key, it) }
+        val next = ordered.values.toList()
+        if (next.map { it.key } == myChannels.value.map { it.key }) return
+        myChannels.value = next
+        if (save) saveMine()
     }
 
     fun moveGroupTo(group: String, top: Boolean) {
@@ -614,13 +632,14 @@ object LiveStore {
         if (top) l.add(0, g) else l.add(g)
         customGroups.value = l
         saveGroups()
+        followCategories()
     }
 
     fun moveInGroupTo(group: String, key: String, top: Boolean) = updateGroup(group) {
         val l = it.keys.toMutableList()
         if (l.remove(key)) { if (top) l.add(0, key) else l.add(key) }
         it.copy(keys = l)
-    }
+    }.also { followCategories() }
 
     fun inGroup(group: String, key: String) = customGroups.value.any { CUSTOM_PREFIX + it.id == group && key in it.keys }
 
@@ -634,7 +653,7 @@ object LiveStore {
         val j = i + delta
         if (i >= 0 && j in l.indices) l.add(j, l.removeAt(i))
         it.copy(keys = l)
-    }
+    }.also { followCategories() }
 
     fun hideGroup(group: String) {
         hiddenGroups.value = hiddenGroups.value + group
