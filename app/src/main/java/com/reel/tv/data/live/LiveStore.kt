@@ -100,15 +100,16 @@ object LiveStore {
             JSONArray(txt).objects().map { MyChannel.fromJson(it) }
         }.getOrDefault(emptyList())
         if (sp.contains("my_channels")) { saveMineFile(); sp.edit().remove("my_channels").apply() }
-        // Guide times are now read correctly for the provider's time zone, so any hour shifts set by hand to make
-        // up for it are cleared once (otherwise they'd now put the guide an hour out the other way).
-        if (!sp.getBoolean("guide_tz_fixed", false)) {
+        // Your provider's guide is an hour out on every channel: one setting for all channels (set to an hour
+        // earlier, which you confirmed by hand on every channel), with the per-channel shifts cleared.
+        if (!sp.getBoolean("guide_shift_all", false)) {
             guideNeedsReload = true
             if (myChannels.value.any { it.guideShift != 0 }) {
                 myChannels.value = myChannels.value.map { it.copy(guideShift = 0) }
                 saveMineFile()
             }
-            sp.edit().putBoolean("guide_tz_fixed", true).apply()
+            if (myChannels.value.isNotEmpty()) com.reel.tv.data.Prefs.liveGuideShift = -60
+            sp.edit().putBoolean("guide_shift_all", true).apply()
         }
         followCategories(save = false) // categories you'd already re-ordered take effect straight away
         runCatching {

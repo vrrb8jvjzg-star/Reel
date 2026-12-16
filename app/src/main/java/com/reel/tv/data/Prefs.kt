@@ -269,6 +269,11 @@ object Prefs {
         get() = bool("start_live", false)
         set(v) = putBool("start_live", v)
 
+    /** Minutes added to every channel's guide times, for a provider whose listings are out (yours: an hour). */
+    var liveGuideShift: Int
+        get() = int("live_guide_shift", 0)
+        set(v) = putInt("live_guide_shift", v)
+
     /** Xtream stream format: false = MPEG-TS (default, like UHF), true = HLS. */
     var liveHls: Boolean
         get() = bool("live_hls", false)

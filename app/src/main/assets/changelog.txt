@@ -1,3 +1,2 @@
 ## Live TV
-- TV Guide Times Fixed For Every Channel: They Were An Hour Out Because The Provider's Clock Is On European Time
-- The Hour Shifts You Set By Hand Have Been Reset, As They're No Longer Needed
+- TV Guide Times Fixed: Back To Matching What's On, With One Setting For All Channels (Settings › Live TV › TV Guide Times), Set To 1 Hour Earlier
