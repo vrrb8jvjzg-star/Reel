@@ -20,6 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -43,12 +46,20 @@ fun UpdateDialog(u: Updater.Update) {
     val progress by Updater.progress.collectAsState()
     val status by Updater.status.collectAsState()
     val fr = remember { FocusRequester() }
-    LaunchedEffect(u.code) { delay(150); runCatching { fr.requestFocus() } }
+    // Take the focus, and take it back if the page underneath grabs it while it settles (e.g. just after
+    // choosing a profile), so OK always lands on Update Now.
+    var hasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(u.code) {
+        for (wait in listOf(150L, 250L, 400L, 600L)) {
+            delay(wait)
+            if (!hasFocus) runCatching { fr.requestFocus() }
+        }
+    }
     BackHandler { Updater.dismiss() }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.width(440.dp).clip(RoundedCornerShape(18.dp)).background(Surface2)
+            Modifier.onFocusChanged { hasFocus = it.hasFocus }.width(440.dp).clip(RoundedCornerShape(18.dp)).background(Surface2)
                 .border(1.5.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

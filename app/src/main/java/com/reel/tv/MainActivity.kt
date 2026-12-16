@@ -334,7 +334,8 @@ private fun App() {
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             )
         }
-        update?.let { UpdateDialog(it) }
+        // Shown once Who's Watching is closed, so it isn't hidden behind it and gets the focus straight away.
+        if (!app.pickerOpen) update?.let { UpdateDialog(it) }
         exitSel?.let { com.reel.tv.ui.ExitPrompt(it) }
         if (Prefs.perfOverlayState.value) PerfMeter(Modifier.align(Alignment.BottomEnd))
         // The update prompt comes first; any "closed unexpectedly" note waits until it's gone.

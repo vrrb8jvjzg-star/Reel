@@ -1,3 +1,2 @@
-## Live TV
-- Moving A Category Now Scrolls With It, So You Can Always See Where It's Going
-- Your Stream Order Is Kept: Test All Streams No Longer Re-Sorts, And New Streams Slot In By Quality Without Moving The Ones You've Placed
+## Updates
+- The Update Prompt Now Shows After You Pick A Profile, With Update Now Ready To Press
