@@ -1,5 +1,6 @@
 package com.reel.tv.ui
 
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.draw.clipToBounds
 import android.view.KeyEvent
@@ -367,10 +368,19 @@ private fun GroupItem(
 ) {
     var focused by remember { mutableStateOf(false) }
     val fg = when { moving -> Color.Black; focused -> Color.Black; selected -> TextPrimary; else -> TextSecondary }
+    // While moving a category, the list follows it, so it never slides out of sight past the bottom (or top).
+    val inView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    var moves by remember { mutableStateOf(0) }
+    LaunchedEffect(moves) {
+        if (moves == 0) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        inView.bringIntoView()
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .padding(start = if (indent) 14.dp else 0.dp)
+            .bringIntoViewRequester(inView)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused && !moving) onFocus() }
             .clip(RoundedCornerShape(8.dp))
             .background(when { moving -> Gold; focused -> Color.White; selected -> Color.White.copy(alpha = 0.1f); else -> Color.Transparent })
@@ -378,8 +388,8 @@ private fun GroupItem(
                 val k = ev.nativeKeyEvent
                 if (moving) {
                     when (k.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_UP -> { if (k.action == KeyEvent.ACTION_DOWN) onMove(-1); true }
-                        KeyEvent.KEYCODE_DPAD_DOWN -> { if (k.action == KeyEvent.ACTION_DOWN) onMove(1); true }
+                        KeyEvent.KEYCODE_DPAD_UP -> { if (k.action == KeyEvent.ACTION_DOWN) { onMove(-1); moves++ }; true }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> { if (k.action == KeyEvent.ACTION_DOWN) { onMove(1); moves++ }; true }
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BACK -> {
                             if (k.action == KeyEvent.ACTION_UP) onMoveDone(); true
                         }

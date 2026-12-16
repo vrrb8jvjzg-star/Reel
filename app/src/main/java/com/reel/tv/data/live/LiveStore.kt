@@ -479,9 +479,14 @@ object LiveStore {
 
     fun addStreams(key: String, more: List<ProviderIndex.Entry>) = updateMine(key) { m ->
         val have = m.streams.map { it.pid + ":" + it.sid }.toSet()
-        m.copy(streams = (m.streams + more.filter { it.pid + ":" + it.sid !in have }
-            .map { StreamRef(it.pid, it.sid, it.name, it.epg, measured[it.sid]?.first ?: 0, measured[it.sid]?.second ?: 0) })
-            .sortedByDescending { it.rank })
+        // The streams you already have keep the order you've set; each new one slots in by quality, just above
+        // the first existing stream it beats.
+        val out = m.streams.toMutableList()
+        more.filter { it.pid + ":" + it.sid !in have }
+            .map { StreamRef(it.pid, it.sid, it.name, it.epg, measured[it.sid]?.first ?: 0, measured[it.sid]?.second ?: 0) }
+            .sortedByDescending { it.rank }
+            .forEach { n -> val at = out.indexOfFirst { n.rank > it.rank }; if (at < 0) out.add(n) else out.add(at, n) }
+        m.copy(streams = out)
     }
 
     fun setStreams(key: String, streams: List<StreamRef>) = updateMine(key) { it.copy(streams = streams) }

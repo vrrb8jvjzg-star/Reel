@@ -666,11 +666,11 @@ fun StreamsEditor(key: String, onAddMore: () -> Unit, onDismiss: () -> Unit) {
                             val pl = LiveStore.playlists.value.firstOrNull { it.id == s.pid }
                             results[s.pid + ":" + s.sid] = com.reel.tv.data.live.StreamProbe.probe(ctx, url, pl?.let { com.reel.tv.data.live.PlaylistLoader.headers(it) } ?: emptyMap())
                         }
-                        // Keep what was measured and re-order: best quality, then frame rate.
+                        // Keep what was measured, but not re-ordered: the order you've set stays as it is.
                         LiveStore.myChannel(key)?.let { cur ->
                             LiveStore.setStreams(key, cur.streams.map { s ->
                                 results[s.pid + ":" + s.sid]?.takeIf { it.ok }?.let { s.copy(height = it.height, fps = it.fps) } ?: s
-                            }.sortedByDescending { it.rank })
+                            })
                         }
                         testing = false
                     }
