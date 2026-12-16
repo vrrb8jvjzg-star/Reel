@@ -1,25 +1,2 @@
-## Live TV
-- Auto Switch Is Quick Again (About 6 Seconds) And No Longer Switches Away From Working Streams
-- Previews Remember Streams That Didn't Work And Skip Them For The Rest Of The Session
-
-## Profiles
-- New Icons: Animals, Vehicles And Sport
-- The App Logo Sits On Who's Watching
-- Your Profile Icon In The Top Bar Is Smaller, In A Circle
-
-## Fixed
-- Turning Trailers On No Longer Closes The App
-
-## Faster Start
-- Home Builds First; Live TV Loads Quietly Once Home Is Ready
-- Connections To TMDB, Trakt And Premiumize Open While You Pick A Profile
-- The Top Of Continue Watching Is Readied In The Background, So Play Starts Almost At Once
-- The First Film Or Channel You Open Starts Sooner
-- Trakt Syncs Once At Start, Not Twice
-
-## Smoother
-- Saving Your Place During Playback No Longer Touches The Screen's Thread
-- Other Categories Open From A Small Saved List Instead Of The Provider's Full Channel List
-
 ## Tidier
-- Removed Unused Parts Of The App, So There's Less Running In The Background
+- What's New Now Only Shows What Changed In The Latest Update
