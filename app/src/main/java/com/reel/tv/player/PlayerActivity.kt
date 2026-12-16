@@ -178,6 +178,7 @@ class PlayerActivity : ComponentActivity() {
     private val autoSkipped = HashSet<Long>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        DvAsHdr10Renderer.onWrongColours = dvReload
         super.onCreate(savedInstanceState)
         // Film first: trailers stop downloading and free their video decoders while we start.
         com.reel.tv.ui.TrailerPlayers.filmPlaying = true
@@ -438,6 +439,7 @@ class PlayerActivity : ComponentActivity() {
                 .setSubtitleConfigurations(subtitleConfigs(r))
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build())
                 .build()
+            DvAsHdr10Renderer.forceDv = false
             player.setMediaItem(item, startMs)
             player.prepare()
             player.playWhenReady = true
@@ -531,6 +533,15 @@ class PlayerActivity : ComponentActivity() {
             .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build()).build()
         player.setMediaItem(item, pos)
         player.prepare()
+    }
+
+    /** Reloads the file at the same spot so it plays through the Dolby Vision decoder (see DvAsHdr10Renderer). */
+    private val dvReload: () -> Unit = {
+        if (::player.isInitialized) player.currentMediaItem?.let { item ->
+            val pos = player.currentPosition
+            player.setMediaItem(item, pos)
+            player.prepare()
+        }
     }
 
     /** This copy's fingerprint (also the key its timing fix is remembered under). */
@@ -1693,6 +1704,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (DvAsHdr10Renderer.onWrongColours === dvReload) DvAsHdr10Renderer.onWrongColours = null
         com.reel.tv.ui.TrailerPlayers.filmPlaying = false
         releaseNow()
         super.onDestroy()
@@ -1820,8 +1832,36 @@ private class DvAsHdr10Renderer(b: androidx.media3.exoplayer.video.MediaCodecVid
         requiresSecureDecoder: Boolean,
     ): List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> {
         val all = super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder)
-        if (!com.reel.tv.data.Prefs.dvAsHdr10 || format.sampleMimeType != androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION) return all
+        fallingBack = false
+        if (!com.reel.tv.data.Prefs.dvAsHdr10 || forceDv || format.sampleMimeType != androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION) return all
         val plain = all.filter { it.mimeType != androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION }
+        fallingBack = plain.isNotEmpty()
         return plain.ifEmpty { all }
+    }
+
+    private var fallingBack = false
+
+    /**
+     * Checks the picture underneath really is HDR10 or HLG. Some files are labelled profile 8 but are converted
+     * from profile 5, with nothing usable underneath: played that way they come out grey with wrong colours
+     * (a yellow Netflix logo). If the decoder reports anything other than HDR10/HLG, this file goes back to the
+     * Dolby Vision decoder.
+     */
+    override fun onOutputFormatChanged(format: androidx.media3.common.Format, mediaFormat: android.media.MediaFormat?) {
+        super.onOutputFormatChanged(format, mediaFormat)
+        if (!fallingBack || mediaFormat == null) return
+        val transfer = if (mediaFormat.containsKey(android.media.MediaFormat.KEY_COLOR_TRANSFER))
+            mediaFormat.getInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER) else -1
+        if (transfer == android.media.MediaFormat.COLOR_TRANSFER_ST2084 || transfer == android.media.MediaFormat.COLOR_TRANSFER_HLG) return
+        fallingBack = false
+        forceDv = true
+        android.os.Handler(android.os.Looper.getMainLooper()).post { onWrongColours?.invoke() }
+    }
+
+    companion object {
+        /** Set when the current file has to use the Dolby Vision decoder; cleared for each new file. */
+        @Volatile var forceDv = false
+        /** The player reloads the file at the same spot (a moment's blip) when this fires. */
+        var onWrongColours: (() -> Unit)? = null
     }
 }

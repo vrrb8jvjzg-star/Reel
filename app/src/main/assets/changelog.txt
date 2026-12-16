@@ -1,2 +1,2 @@
-## Live TV
-- TV Guide Times Fixed: Back To Matching What's On, With One Setting For All Channels (Settings › Live TV › TV Guide Times), Set To 1 Hour Earlier
+## Picture
+- Play Dolby Vision As HDR10 Now Checks The Picture Underneath Is Really HDR. Files Converted From Netflix-Style Dolby Vision (Which Came Out Grey With A Yellow Netflix Logo) Switch Back To Dolby Vision Automatically
