@@ -251,17 +251,18 @@ object Prefs {
         set(v) = putBool("subs_auto", v)
 
     var matchFrameRate: Boolean
-        get() = bool("match_fps", true)
-        set(v) = putBool("match_fps", v)
+        // Off by default: on a TV with Fire TV built in, switching the screen's refresh rate as a film starts can
+        // knock it out of Dolby Vision/HDR mode (a washed-out picture). DebridStream warns the same.
+        get() = bool("match_fps_v2", false)
+        set(v) = putBool("match_fps_v2", v)
 
     /**
-     * Dolby Vision profiles 7, 8 and 10 are played through the TV's normal decoder, as the HDR10 (or HLG) picture
-     * underneath, instead of the Dolby Vision decoder, which on this TV can drop into a washed-out picture.
-     * Profile 5 has nothing underneath, so it always uses the Dolby Vision decoder.
+     * Like DebridStream: Dolby Vision profile 7 (Blu-ray remuxes, whose extra layer this TV can't decode) plays as
+     * its HDR10 picture through the normal decoder. Profiles 5 and 8 always use the Dolby Vision decoder.
      */
     var dvAsHdr10: Boolean
-        get() = bool("dv_as_hdr10", true)
-        set(v) = putBool("dv_as_hdr10", v)
+        get() = bool("dv_p7_hdr10", true)
+        set(v) = putBool("dv_p7_hdr10", v)
 
     // ---- Live TV ----
     /** Open on the Live TV screen instead of Home. */
