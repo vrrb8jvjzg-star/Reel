@@ -54,6 +54,8 @@ object LiveStore {
 
     private val epgUrls = HashMap<String, String>()
     private val serverTz = HashMap<String, String>()
+    /** The provider's own time zone (from its server info), for reading its guide times. */
+    fun serverTzFor(playlistId: String): String? = serverTz[playlistId]
     private var channelsUpdatedAt = 0L
     private var refreshJob: Job? = null
 
@@ -98,6 +100,16 @@ object LiveStore {
             JSONArray(txt).objects().map { MyChannel.fromJson(it) }
         }.getOrDefault(emptyList())
         if (sp.contains("my_channels")) { saveMineFile(); sp.edit().remove("my_channels").apply() }
+        // Guide times are now read correctly for the provider's time zone, so any hour shifts set by hand to make
+        // up for it are cleared once (otherwise they'd now put the guide an hour out the other way).
+        if (!sp.getBoolean("guide_tz_fixed", false)) {
+            guideNeedsReload = true
+            if (myChannels.value.any { it.guideShift != 0 }) {
+                myChannels.value = myChannels.value.map { it.copy(guideShift = 0) }
+                saveMineFile()
+            }
+            sp.edit().putBoolean("guide_tz_fixed", true).apply()
+        }
         followCategories(save = false) // categories you'd already re-ordered take effect straight away
         runCatching {
             val o = JSONObject(sp.getString("meta", "{}") ?: "{}")
@@ -178,8 +190,11 @@ object LiveStore {
         if (playlists.value.isEmpty()) return
         val now = System.currentTimeMillis()
         if (channels.value.isEmpty() || now - channelsUpdatedAt > CHANNELS_MAX_AGE) refresh()
-        else if (now - Epg.updatedAt > EPG_MAX_AGE) refreshGuide()
+        else if (guideNeedsReload || now - Epg.updatedAt > EPG_MAX_AGE) { guideNeedsReload = false; refreshGuide() }
     }
+
+    /** Set when the saved guide was read the old way, so it's fetched again on first use. */
+    private var guideNeedsReload = false
 
     /** Reloads every playlist, then the guide. */
     fun refresh() {

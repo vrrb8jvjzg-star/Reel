@@ -1,7 +1,3 @@
-## Updates
-- The Update Prompt Now Shows After You Pick A Profile, With Update Now Ready To Press
-
 ## Live TV
-- All Channels, The Channel Numbers And The TV Guide Now Follow The Order Of Your Categories In The Side Bar
-
-- Guide Times Can Be Shifted An Hour For A Channel Whose Listings Are Out (Channel Options › Streams)
+- TV Guide Times Fixed For Every Channel: They Were An Hour Out Because The Provider's Clock Is On European Time
+- The Hour Shifts You Set By Hand Have Been Reset, As They're No Longer Needed
