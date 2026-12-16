@@ -401,12 +401,14 @@ object LiveStore {
     }
 
     private fun asChannel(m: MyChannel, i: Int): Channel? {
-        val urls = m.streams.mapNotNull { streamUrl(it) }
+        val live = m.streams.filter { streamUrl(it) != null }
+        val urls = live.mapNotNull { streamUrl(it) }
         val first = m.streams.firstOrNull { streamUrl(it) != null } ?: return null
         return Channel(
             key = m.key, playlistId = first.pid, name = m.name, group = "", logo = m.logo, url = urls.first(),
             epgId = m.streams.firstNotNullOfOrNull { it.epg }, number = i + 1, catchupDays = 0, streamId = first.sid,
             backups = urls.drop(1),
+            heights = live.map { it.height }, fpss = live.map { it.fps },
         )
     }
 

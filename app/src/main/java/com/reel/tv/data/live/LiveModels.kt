@@ -63,6 +63,9 @@ data class Channel(
     val providerName: String = name,
     /** Your channels: the other streams behind it, best first, tried in turn if the main one fails or stalls. */
     val backups: List<String> = emptyList(),
+    /** Measured quality of each stream (main first, then backups): height and frame rate, 0 if not tested. */
+    val heights: List<Int> = emptyList(),
+    val fpss: List<Int> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("k", key).put("p", playlistId).put("n", name).put("g", group)

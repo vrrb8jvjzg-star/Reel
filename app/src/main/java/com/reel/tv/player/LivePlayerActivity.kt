@@ -249,7 +249,7 @@ class LivePlayerActivity : ComponentActivity() {
     private fun tune(i: Int, immediate: Boolean) {
         if (list.isEmpty()) return
         val target = ((i % list.size) + list.size) % list.size
-        if (target != index) previousKey = list[index].key
+        if (target != index) list.getOrNull(index)?.key?.let { previousKey = it }
         index = target
         val ch = list[target]
         ui.value = ui.value.copy(channel = ch, listIndex = target, clock = System.currentTimeMillis())
@@ -263,8 +263,12 @@ class LivePlayerActivity : ComponentActivity() {
 
     private fun start(ch: Channel) {
         retries = 0
-        // Streams that failed earlier this session are skipped (unless every one has).
-        streamIdx = urlsOf(ch).indexOfFirst { it !in deadStreams }.coerceAtLeast(0)
+        autoSwitched = false
+        rememberJob?.cancel()
+        // A backup that took over recently (same quality and frame rate as the main) starts first; otherwise
+        // streams that failed earlier this session are skipped (unless every one has).
+        val remembered = StreamMemory.get(this, ch.key)?.let { urlsOf(ch).indexOf(it) }?.takeIf { it > 0 && it !in deadIdx(ch) }
+        streamIdx = remembered ?: urlsOf(ch).indexOfFirst { it !in deadStreams }.coerceAtLeast(0)
         hls = urlsOf(ch)[streamIdx].contains(".m3u8")
         LiveStore.markWatched(ch)
         load(ch)
@@ -275,6 +279,18 @@ class LivePlayerActivity : ComponentActivity() {
     private var stallJob: kotlinx.coroutines.Job? = null
 
     private fun urlsOf(ch: Channel) = listOf(ch.url) + ch.backups
+    private fun deadIdx(ch: Channel) = urlsOf(ch).indices.filter { urlsOf(ch)[it] in deadStreams }.toSet()
+
+    /** True when backup [i] has been measured at the same quality and frame rate as the main stream. */
+    private fun sameAsMain(ch: Channel, i: Int): Boolean {
+        val h0 = ch.heights.getOrNull(0) ?: 0; val f0 = ch.fpss.getOrNull(0) ?: 0
+        val h = ch.heights.getOrNull(i) ?: 0; val f = ch.fpss.getOrNull(i) ?: 0
+        return h0 > 0 && f0 > 0 && h == h0 && kotlin.math.abs(f - f0) <= 1
+    }
+
+    /** Set when the main (or a backup) failed and the app moved on by itself; cleared on a manual switch. */
+    private var autoSwitched = false
+    private var rememberJob: kotlinx.coroutines.Job? = null
 
     private var playedSinceLoad = false
     private val stalls = ArrayDeque<Long>()
@@ -349,6 +365,8 @@ class LivePlayerActivity : ComponentActivity() {
         val urls = urlsOf(ch)
         if (urls.size < 2) return false
         deadStreams += urls[streamIdx]
+        if (streamIdx > 0) StreamMemory.forget(this, ch.key) // a remembered backup that has now failed
+        autoSwitched = why.isNotBlank()
         // On to the next stream that hasn't failed this session; if they all have, simply the next one.
         val order = (1 until urls.size).map { (streamIdx + it) % urls.size }
         streamIdx = order.firstOrNull { urls[it] !in deadStreams } ?: order.first()
@@ -378,6 +396,18 @@ class LivePlayerActivity : ComponentActivity() {
             if (state == Player.STATE_READY) {
                 playedSinceLoad = true
                 list.getOrNull(index)?.let { urlsOf(it).getOrNull(streamIdx) }?.let { deadStreams -= it }
+                // A backup that took over after a failure, matches the main's quality and frame rate, and plays
+                // well for 30 seconds is remembered for 12 hours, so the channel starts on it next time.
+                val ch = list.getOrNull(index)
+                if (ch != null && autoSwitched && streamIdx > 0 && sameAsMain(ch, streamIdx)) {
+                    val idx = streamIdx
+                    rememberJob?.cancel()
+                    rememberJob = lifecycleScope.launch {
+                        delay(30_000)
+                        if (list.getOrNull(index)?.key == ch.key && streamIdx == idx && player.playbackState == Player.STATE_READY)
+                            StreamMemory.put(this@LivePlayerActivity, ch.key, urlsOf(ch)[idx])
+                    }
+                }
             }
             if (state == Player.STATE_BUFFERING && catchupUrl == null) {
                 val ch = list.getOrNull(index) ?: return
@@ -476,6 +506,11 @@ class LivePlayerActivity : ComponentActivity() {
             }
         }
 
+        // Number buttons: type a channel number; it tunes 1.5 seconds after the last digit.
+        if (code in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
+            if (down && event.repeatCount == 0) typeDigit(code - KeyEvent.KEYCODE_0)
+            return true
+        }
         when (code) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) tune(index - 1, immediate = false); return true }
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) tune(index + 1, immediate = false); return true }
@@ -495,6 +530,30 @@ class LivePlayerActivity : ComponentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private var typed = ""
+    private var typedJob: kotlinx.coroutines.Job? = null
+    private fun typeDigit(d: Int) {
+        if (typed.length >= 4) typed = ""
+        typed += d
+        flash("Channel $typed")
+        typedJob?.cancel()
+        typedJob = lifecycleScope.launch {
+            delay(1_500)
+            val n = typed.toIntOrNull(); typed = ""
+            if (n == null || n == 0) return@launch
+            val i = list.indexOfFirst { it.number == n }
+            if (i >= 0) { if (i != index) tune(i, immediate = true); return@launch }
+            // Not in the list you came from (e.g. a category): switch to All Channels.
+            val all = LiveStore.channelsIn(LiveStore.GROUP_ALL)
+            val j = all.indexOfFirst { it.number == n }
+            if (j < 0) { flash("No Channel $n"); return@launch }
+            previousKey = list.getOrNull(index)?.key
+            list = all
+            index = -1
+            tune(j, immediate = true)
+        }
     }
 
     private fun previousChannel() {
@@ -716,4 +775,19 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
             )
         }
     }
+}
+
+
+/** Backups that took over from a failed main stream, remembered per channel for 12 hours. */
+internal object StreamMemory {
+    private const val KEEP_MS = 12 * 3600_000L
+    private fun sp(c: android.content.Context) = c.getSharedPreferences("live_stream_memory", android.content.Context.MODE_PRIVATE)
+    fun get(c: android.content.Context, key: String): String? {
+        val v = sp(c).getString(key, null) ?: return null
+        val at = v.substringBefore('|').toLongOrNull() ?: return null
+        if (System.currentTimeMillis() - at > KEEP_MS) { forget(c, key); return null }
+        return v.substringAfter('|')
+    }
+    fun put(c: android.content.Context, key: String, url: String) = sp(c).edit().putString(key, "${System.currentTimeMillis()}|$url").apply()
+    fun forget(c: android.content.Context, key: String) = sp(c).edit().remove(key).apply()
 }

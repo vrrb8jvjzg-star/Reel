@@ -1,3 +1,3 @@
-## Picture
-- Dolby Vision Now Works Like DebridStream: Profiles 5 And 8 Play As Dolby Vision, Profile 7 Converts To HDR10 (Settings › Playback)
-- Match Frame Rate Is Now Off By Default, As It Can Wash Out Dolby Vision On TVs With Fire TV Built In
+## Live TV
+- Type A Channel Number With The Remote's Number Buttons To Jump Straight To It
+- If A Channel's Main Stream Fails And A Backup Of The Same Quality And Frame Rate Takes Over, The Channel Starts On That Backup For The Next 12 Hours
