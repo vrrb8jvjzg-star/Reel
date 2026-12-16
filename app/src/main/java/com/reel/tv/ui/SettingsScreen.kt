@@ -241,6 +241,7 @@ fun SettingsScreen(app: AppState) {
                     item { Toggle("Autoplay Next Episode", Prefs.autoplayNext, v, Modifier.focusRequester(first)) { Prefs.autoplayNext = it } }
                     item { Cycle("Skip Intro & Recap", Prefs.autoSkipIntro, listOf(false to "Show A Skip Button", true to "Skip Automatically"), v) { Prefs.autoSkipIntro = it } }
                     item { Toggle("Match Frame Rate (Smooth 24p Films)", Prefs.matchFrameRate, v) { Prefs.matchFrameRate = it } }
+                    item { Toggle("Play Dolby Vision As HDR10 (Stops The Washed-Out Picture)", Prefs.dvAsHdr10, v) { Prefs.dvAsHdr10 = it } }
                     item { InfoRow("Subtitles", "Foreign parts only by default: English subtitles appear only when non-English is spoken. ☰ Menu during playback for full English or SDH.") }
                     item { Header("OpenSubtitles (Foreign Parts)") }
                     item { KeyField("OpenSubtitles API Key (opensubtitles.com/consumers)", Prefs.osApiKey, v) { Prefs.osApiKey = it } }

@@ -267,6 +267,27 @@ class PlayerActivity : ComponentActivity() {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
                 if (Prefs.downmixStereo) DefaultAudioSink.Builder(context).setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES).build()
                 else super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+
+            // The standard video renderer, swapped for one that can skip the Dolby Vision decoder (see DvAsHdr10Renderer).
+            override fun buildVideoRenderers(
+                context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean, eventHandler: android.os.Handler,
+                eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener, allowedVideoJoiningTimeMs: Long,
+                out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>,
+            ) {
+                super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+                val i = out.indexOfFirst { it is androidx.media3.exoplayer.video.MediaCodecVideoRenderer }
+                if (i >= 0) out[i] = DvAsHdr10Renderer(
+                    androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder(context)
+                        .setCodecAdapterFactory(getCodecAdapterFactory())
+                        .setMediaCodecSelector(mediaCodecSelector)
+                        .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+                        .setEnableDecoderFallback(enableDecoderFallback)
+                        .setEventHandler(eventHandler)
+                        .setEventListener(eventListener)
+                        .setMaxDroppedFramesToNotify(50)
+                )
+            }
         }
             // FFmpeg only when the TV can't decode/pass through, or first if "Force Software Audio" is on.
             .setExtensionRendererMode(
@@ -1781,5 +1802,26 @@ private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             )
         }
+    }
+}
+
+
+/**
+ * With "Play Dolby Vision As HDR10" on: for Dolby Vision profiles 7, 8 and 10 the Dolby Vision decoders are left
+ * out, so the file plays through the TV's normal HEVC (or AV1) decoder as the HDR10/HLG picture underneath. This
+ * TV's Dolby Vision decoder can drop into a washed-out picture. Profile 5 has no picture underneath, so no other
+ * decoder is offered for it and it keeps the Dolby Vision decoder.
+ */
+private class DvAsHdr10Renderer(b: androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder) :
+    androidx.media3.exoplayer.video.MediaCodecVideoRenderer(b) {
+    override fun getDecoderInfos(
+        mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+        format: androidx.media3.common.Format,
+        requiresSecureDecoder: Boolean,
+    ): List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> {
+        val all = super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder)
+        if (!com.reel.tv.data.Prefs.dvAsHdr10 || format.sampleMimeType != androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION) return all
+        val plain = all.filter { it.mimeType != androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION }
+        return plain.ifEmpty { all }
     }
 }

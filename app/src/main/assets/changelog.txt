@@ -1,2 +1,5 @@
+## Picture
+- Dolby Vision Films And Shows Now Play As HDR10 Through The TV's Normal Decoder, Which Stops The Washed-Out Picture (Settings › Playback To Switch Off)
+
 ## Tidier
 - What's New Now Only Shows What Changed In The Latest Update
