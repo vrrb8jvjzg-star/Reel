@@ -28,6 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -721,7 +724,27 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
 
         if (u.listOpen) {
             val state = rememberLazyListState()
-            LaunchedEffect(u.listIndex) { state.scrollToItem((u.listIndex - 5).coerceAtLeast(0)) }
+            // Opens on the playing channel; after that the list glides one row at a time, and only once the
+            // highlight nears the top or bottom edge (the list jumping on every press was the flashing).
+            var placed by remember { mutableStateOf(false) }
+            LaunchedEffect(u.listIndex) {
+                if (!placed) { state.scrollToItem((u.listIndex - 5).coerceAtLeast(0)); placed = true; return@LaunchedEffect }
+                val vis = state.layoutInfo.visibleItemsInfo
+                val first = vis.firstOrNull()?.index ?: 0
+                val last = vis.lastOrNull()?.index ?: 0
+                when {
+                    vis.isEmpty() || u.listIndex < first || u.listIndex > last -> state.scrollToItem((u.listIndex - 5).coerceAtLeast(0))
+                    u.listIndex <= first + 1 -> state.animateScrollToItem((u.listIndex - 2).coerceAtLeast(0))
+                    u.listIndex >= last - 1 -> state.animateScrollToItem((u.listIndex - (last - first) + 2).coerceAtLeast(0))
+                }
+            }
+            // All the logos are fetched as soon as the list opens, so none pop in while scrolling.
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            LaunchedEffect(Unit) {
+                list.mapNotNull { it.logo }.distinct().forEach { url ->
+                    coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(url).build())
+                }
+            }
             Column(
                 Modifier
                     .align(Alignment.CenterStart)
@@ -747,7 +770,8 @@ private fun LiveOverlay(u: LivePlayerActivity.Ui, list: List<Channel>) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("${c.number}", color = if (sel) Color.DarkGray else TextSecondary, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-                            ChannelLogo(c, Modifier.width(50.dp).height(30.dp))
+                            // On a dark tile (as in Live TV and the Guide), so white logos still show on the white highlight.
+                            ChannelLogo(c, Modifier.width(50.dp).height(30.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF161A24)).padding(2.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(c.name, color = if (sel) Color.Black else TextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)

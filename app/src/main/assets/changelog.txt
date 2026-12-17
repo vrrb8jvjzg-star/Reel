@@ -1,2 +1,6 @@
 ## Home
 - Continue Watching (And Other Rows) Now Update Out Of Sight: The New Row Is Built Underneath And Fades In Once Ready, Instead Of Rebuilding On Screen
+
+## Live TV
+- The Channel List In The Player Scrolls Smoothly, With No Flashing, And Logos Are Loaded Before You Scroll
+- Logos Show On A Dark Tile, So White Logos (Like Channel 5) Are Visible When Highlighted
