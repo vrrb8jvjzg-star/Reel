@@ -261,7 +261,7 @@ fun SettingsScreen(app: AppState) {
                     item { Toggle("Preview The Highlighted Channel", Prefs.livePreview, v) { Prefs.livePreview = it } }
                     item {
                         Cycle("TV Guide Times (All Channels)", Prefs.liveGuideShift,
-                            listOf(-60 to "1 Hour Earlier", 0 to "As Sent", 60 to "1 Hour Later"), v) { Prefs.liveGuideShift = it; LiveStore.refreshGuide() }
+                            listOf(-60 to "1 Hour Earlier", 0 to "As Sent", 60 to "1 Hour Later"), v) { Prefs.liveGuideShift = it; com.reel.tv.data.live.Epg.version.value++ }
                     }
                     item { Cycle("Xtream Stream Format", Prefs.liveHls, listOf(false to "MPEG-TS (Recommended)", true to "HLS (m3u8)"), v) { Prefs.liveHls = it; LiveStore.refresh() } }
                 }

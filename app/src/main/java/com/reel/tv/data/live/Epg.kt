@@ -55,11 +55,16 @@ object Epg {
         version.value++
     }
 
-    /** Programmes for a channel, shifted by its "EPG offset" if you set one. */
+    /**
+     * Programmes for a channel, moved by the guide time settings as they're read: Settings › Live TV › TV Guide
+     * Times (every channel) plus the channel's own shift. Applied here, so a change takes effect on every channel
+     * at once, whatever guide the listings came from and without fetching them again.
+     */
     fun programmes(ch: Channel): List<Programme> {
         val list = data[ch.key].orEmpty()
-        if (ch.epgOffsetMin == 0) return list
-        val d = ch.epgOffsetMin * 60_000L
+        val off = ch.epgOffsetMin + com.reel.tv.data.Prefs.liveGuideShift
+        if (off == 0) return list
+        val d = off * 60_000L
         return list.map { it.copy(start = it.start + d, stop = it.stop + d) }
     }
 

@@ -102,6 +102,8 @@ object LiveStore {
         if (sp.contains("my_channels")) { saveMineFile(); sp.edit().remove("my_channels").apply() }
         // Your provider's guide is an hour out on every channel: one setting for all channels (set to an hour
         // earlier, which you confirmed by hand on every channel), with the per-channel shifts cleared.
+        // Saved listings had the old shifts baked in: fetch them again, exactly as sent.
+        if (!sp.getBoolean("guide_shift_read_time", false)) { guideNeedsReload = true; sp.edit().putBoolean("guide_shift_read_time", true).apply() }
         if (!sp.getBoolean("guide_shift_all", false)) {
             guideNeedsReload = true
             if (myChannels.value.any { it.guideShift != 0 }) {
@@ -409,6 +411,7 @@ object LiveStore {
             epgId = m.streams.firstNotNullOfOrNull { it.epg }, number = i + 1, catchupDays = 0, streamId = first.sid,
             backups = urls.drop(1),
             heights = live.map { it.height }, fpss = live.map { it.fps },
+            epgOffsetMin = m.guideShift,
         )
     }
 
@@ -513,7 +516,7 @@ object LiveStore {
     /** Moves this channel's guide times by [minutes] (e.g. +60 when the guide is an hour behind) and reloads it. */
     fun setGuideShift(key: String, minutes: Int) {
         updateMine(key) { it.copy(guideShift = minutes) }
-        myChannel(key)?.let { m -> scope.launch { XtreamGuide.refresh(listOf(m), merge = true) } }
+        Epg.version.value++
     }
 
     private fun updateMine(key: String, f: (MyChannel) -> MyChannel) {
