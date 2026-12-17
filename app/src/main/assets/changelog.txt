@@ -1,3 +1,2 @@
-## Live TV
-- Type A Channel Number With The Remote's Number Buttons To Jump Straight To It
-- If A Channel's Main Stream Fails And A Backup Of The Same Quality And Frame Rate Takes Over, The Channel Starts On That Backup For The Next 12 Hours
+## Home
+- Continue Watching (And Other Rows) Now Update Out Of Sight: The New Row Is Built Underneath And Fades In Once Ready, Instead Of Rebuilding On Screen

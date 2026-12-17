@@ -299,10 +299,15 @@ internal class NativeHomeView(
         }
         cwKeys = cw.map { it.title.key }
         sigs.clear(); sigs.putAll(sig); lastRows = rows
-        rowViews.keys.filter { j -> rowsChanged || kindAt(j) in changedKinds }.forEach { j ->
-            rowViews.remove(j)?.let { page.removeView(it); it.release() }
-        }
+        // A row whose content changed is rebuilt underneath the old one, which stays on top until the new row's
+        // pictures have had a moment to load (mostly straight from memory), then fades away — so a refresh just
+        // after start-up (e.g. Trakt moving Continue Watching on) never shows a half-built row.
+        val outgoing = rowViews.keys.filter { j -> rowsChanged || kindAt(j) in changedKinds }.mapNotNull { j -> rowViews.remove(j) }
+        outgoing.forEach { it.translationZ = 1f }
         syncSlots()
+        outgoing.forEach { old ->
+            old.animate().alpha(0f).setStartDelay(450).setDuration(180).withEndAction { page.removeView(old); old.release() }.start()
+        }
         applyPositions()
         updateStates()
         if (rows.isNotEmpty()) prefetch()
