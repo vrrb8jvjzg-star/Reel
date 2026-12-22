@@ -435,7 +435,7 @@ internal class NativeHomeView(
             )
             rv.sig = sigs[kind]
             rowViews[j] = rv
-            if (covered) rv.setScreenShown(false)
+            if (unseen) rv.setScreenShown(false) // quiet until it's on view
             rv.translationY = dp(slotY(j.toFloat()) - slotY(pos))
             page.addView(rv, LayoutParams(LayoutParams.MATCH_PARENT, dpi(N_ROW_SLOT)))
         }
@@ -511,12 +511,14 @@ internal class NativeHomeView(
         super.onWindowVisibilityChanged(visibility)
         val shown = visibility == View.VISIBLE
         if (!shown) TrailerPlayers.idle() // leaving Home (e.g. to play something): free every trailer decoder
-        // Covered by a film (not just being closed): anything waiting to change does so now, unseen.
-        if (!shown) post {
-            if (released || !isAttachedToWindow || windowVisibility == View.VISIBLE || shownData == null) return@post
-            pendingData?.let { prepJob?.cancel(); pendingData = null; applyData(it) } ?: refreshRows(everything = true)
-            applyPositions(); updateStates()
-        }
+        // Covered by a film (not just being closed): anything waiting to change does so unseen, once the film has
+        // had a few seconds to get going undisturbed.
+        if (!shown) postDelayed({
+            if (!released && isAttachedToWindow && windowVisibility != View.VISIBLE && shownData != null) {
+                pendingData?.let { prepJob?.cancel(); pendingData = null; applyData(it) } ?: refreshRows(everything = true)
+                applyPositions(); updateStates()
+            }
+        }, 4_000)
         hero?.setScreenShown(shown && !covered)
         rowViews.values.forEach { it.setScreenShown(shown && !covered) }
     }
