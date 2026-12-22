@@ -55,7 +55,6 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioCapabilities
@@ -255,7 +254,7 @@ class PlayerActivity : ComponentActivity() {
             playSource(r.startIndex.coerceIn(0, r.sources.lastIndex), r.resumeMs)
         }
         lifecycleScope.launch {
-            while (isActive) { delay(500); tick() }
+            while (isActive) { delay(500); tick(); watchForStall() }
         }
     }
 
@@ -304,14 +303,8 @@ class PlayerActivity : ComponentActivity() {
                 .apply { if (Prefs.downmixStereo) setMaxAudioChannelCount(2) }
                 .build()
         )
-        // Remuxes run at 40-100 Mbps: buffer generously so Wi-Fi hiccups don't stall.
-        val load = DefaultLoadControl.Builder()
-            // Start once 1s is buffered (was 2.5s); keep filling well ahead after that.
-            .setBufferDurationsMs(30_000, 120_000, 1_000, 2_500)
-            .setTargetBufferBytes(64 * 1024 * 1024) // kept modest: this TV has little memory
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
-        val dataSource = PrefetchDataSource.Factory(OkHttpDataSource.Factory(Http.client).setUserAgent(Http.UA))
+        val load = FilmLoadControl.create()
+        val dataSource = PrefetchDataSource.Factory(OkHttpDataSource.Factory(Http.media).setUserAgent(Http.UA))
         return ExoPlayer.Builder(this, renderers)
             .setTrackSelector(selector)
             .setLoadControl(load)
@@ -346,6 +339,7 @@ class PlayerActivity : ComponentActivity() {
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             val b = state == Player.STATE_BUFFERING
+            bufferingSince = if (!b) 0L else if (bufferingSince == 0L) SystemClock.elapsedRealtime() else bufferingSince
             if (overlay.value.buffering != b) overlay.value = overlay.value.copy(buffering = b)
             if (state == Player.STATE_READY) com.reel.tv.Perf.step("ready")
             if (state == Player.STATE_READY) {
@@ -353,7 +347,7 @@ class PlayerActivity : ComponentActivity() {
                 val r = req
                 if (r != null && !fractionSeekDone && r.resumeMs == 0L && r.resumeFraction > 0f && player.duration > 0) {
                     fractionSeekDone = true
-                    player.seekTo((player.duration * r.resumeFraction).toLong())
+                    jumpTo((player.duration * r.resumeFraction).toLong())
                 }
             }
             if (state == Player.STATE_ENDED) onEnded()
@@ -370,7 +364,7 @@ class PlayerActivity : ComponentActivity() {
             // "Rewind After Pause": back 5 s when you resume after a break of more than 10 s.
             if (!isPlaying && player.playbackState == Player.STATE_READY) pausedAt = SystemClock.elapsedRealtime()
             if (isPlaying && pausedAt > 0 && Prefs.rewindAfterPause && SystemClock.elapsedRealtime() - pausedAt > 10_000) {
-                player.seekTo((player.currentPosition - 5_000).coerceAtLeast(0))
+                jumpTo((player.currentPosition - 5_000).coerceAtLeast(0))
             }
             if (isPlaying) pausedAt = 0L
             hud.value = hud.value.copy(playing = isPlaying)
@@ -382,12 +376,15 @@ class PlayerActivity : ComponentActivity() {
             if (playedOnThisSource && !retriedSameSource) {
                 // Mid-film network blip: try the same link once from where we were.
                 retriedSameSource = true
+                troubleAt = SystemClock.elapsedRealtime()
                 flash("Connection Dropped, Reconnecting…")
+                jumpTo(lastPos)
                 player.prepare()
-                player.seekTo(lastPos)
                 player.playWhenReady = true
                 return
             }
+            // It dropped again soon after: ask for a new address for the same file before giving up on it.
+            if (playedOnThisSource && !freshLinkTried) { freshLink(); return }
             sourceFailed(error.errorCodeName)
         }
 
@@ -401,6 +398,7 @@ class PlayerActivity : ComponentActivity() {
             pendingSubLabel?.let { l ->
                 subtitleOptions().firstOrNull { it.label == l }?.let { pendingSubLabel = null; applySub(it); refreshPanel() }
             } ?: reapplySubtitleChoice()
+            if (hud.value.panel == HudPanel.SUBTITLES) refreshPanel()
         }
     }
 
@@ -418,6 +416,8 @@ class PlayerActivity : ComponentActivity() {
         startPos = startMs
         playedOnThisSource = false
         retriedSameSource = false
+        freshLinkTried = false
+        bufferingSince = 0L
         fpsMatched = false
         val src = r.sources[i]
         setStatus("${r.displayTitle}\n${describe(src)}")
@@ -433,12 +433,7 @@ class PlayerActivity : ComponentActivity() {
                 sourceFailed(e.message ?: "couldn't open link")
                 return@launch
             }
-            val item = MediaItem.Builder()
-                .setUri(url)
-                .setSubtitleConfigurations(subtitleConfigs(r))
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build())
-                .build()
-            player.setMediaItem(item, startMs)
+            player.setMediaItem(mediaItem(url), startMs)
             player.prepare()
             player.playWhenReady = true
             matchSubs(url)
@@ -453,17 +448,95 @@ class PlayerActivity : ComponentActivity() {
     }
     private var loadToken = 0
 
+    private fun mediaItem(url: String): MediaItem = MediaItem.Builder()
+        .setUri(url)
+        .setSubtitleConfigurations(req?.let { subtitleConfigs(it) } ?: emptyList())
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(req?.displayTitle).build())
+        .build()
+
+    // ---- keeping it going
+
+    /** When the current wait began (0 = not waiting). */
+    private var bufferingSince = 0L
+    private var freshLinkTried = false
+    /** When it last ran into trouble: after 3 good minutes, it gets its full set of second chances back. */
+    private var troubleAt = 0L
+
+    /**
+     * Stuck waiting part-way through: after 15 seconds the same file is asked for afresh and carries on from the same
+     * place; if that gets stuck as well, the next link takes over from there. (You had to do this by hand.)
+     */
+    private fun watchForStall() {
+        val now = SystemClock.elapsedRealtime()
+        if (switching || released || !playedOnThisSource) return
+        if (!player.playWhenReady) { if (bufferingSince > 0L) bufferingSince = now; return } // paused: waiting doesn't count
+        if (player.isPlaying && troubleAt > 0 && now - troubleAt > 3 * 60_000) { troubleAt = 0L; retriedSameSource = false; freshLinkTried = false }
+        if (player.playbackState != Player.STATE_BUFFERING || bufferingSince == 0L || now - bufferingSince < 15_000) return
+        bufferingSince = now
+        if (!freshLinkTried) freshLink() else sourceFailed("kept buffering")
+    }
+
+    /** The same file from a new address, from the same place. */
+    private fun freshLink() {
+        val r = req ?: return
+        val src = r.sources.getOrNull(sourceIndex) ?: return
+        freshLinkTried = true
+        troubleAt = SystemClock.elapsedRealtime()
+        val at = player.currentPosition.takeIf { it > 0 } ?: lastPos
+        val i = sourceIndex
+        setStatus(r.displayTitle)
+        lifecycleScope.launch {
+            Debrid.forget(src, r.season, r.episode)
+            val url = try {
+                kotlinx.coroutines.withTimeoutOrNull(6_000) { Debrid.resolve(src, r.season, r.episode) }
+            } catch (c: CancellationException) { throw c } catch (_: Exception) { null }
+            if (released || switching || sourceIndex != i) return@launch
+            if (url == null) { sourceFailed("no new link"); return@launch }
+            matchedFor = url // the same file: its subtitles are already matched
+            player.setMediaItem(mediaItem(url), at)
+            player.prepare()
+            player.playWhenReady = true
+        }
+    }
+
+    /**
+     * Moves to [ms]. A long jump lands on the nearest full picture (within a few seconds), which starts straight away;
+     * an exact spot makes the TV work through every frame since the last full picture first, which on a 4K file was a
+     * good part of the wait. Short steps stay close to what you asked for, and skips and resumes are exact.
+     */
+    private fun jumpTo(ms: Long, scrub: Boolean = false) {
+        val by = ms - player.currentPosition
+        player.setSeekParameters(when {
+            !scrub -> androidx.media3.exoplayer.SeekParameters.EXACT
+            abs(by) >= 45_000 -> androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
+            by > 0 -> androidx.media3.exoplayer.SeekParameters(3_000_000, 7_000_000)
+            else -> androidx.media3.exoplayer.SeekParameters(4_000_000, 1_000_000)
+        })
+        player.seekTo(ms)
+    }
+
     private fun sourceFailed(reason: String) {
         val r = req ?: return
         attempts++
         val next = sourceIndex + 1
         if (attempts <= MAX_FALLBACKS && next < r.sources.size) {
             // Quietly move on to the next link: the spinner just keeps going.
-            playSource(next, if (playedOnThisSource) lastPos else startPos)
+            if (playedOnThisSource) switchTo(next, lastPos) else playSource(next, startPos)
         } else {
             setStatus(null)
             showNoStream()
         }
+    }
+
+    /**
+     * Part-way through, a different link gets a fresh picture surface: reusing the old one (especially going between
+     * Dolby Vision / HDR / SDR files) left the picture black with the sound playing.
+     */
+    private fun switchTo(i: Int, at: Long) {
+        player.stop()
+        val sv = playerView.videoSurfaceView
+        sv?.visibility = View.GONE
+        playerView.post { if (!released) { sv?.visibility = View.VISIBLE; playSource(i, at) } }
     }
 
     /** OpenSubtitles results: English SRT only. */
@@ -546,6 +619,7 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         if (matchedFor == url || r.imdbId.isBlank()) return
         matchedFor = url
+        subsWaiting = false
         lifecycleScope.launch {
             val hs = withContext(Dispatchers.IO) { SubHash.of(url) } ?: return@launch
             fileKey = "${hs.first}:${hs.second}"
@@ -559,12 +633,18 @@ class PlayerActivity : ComponentActivity() {
             if (!changed && saved == 0L) return@launch
             if (changed) req = cur.copy(subs = merged)
             subOffsetMs = saved
+            // Subtitles aren't on: nothing to reload now (it made the start of the film stop and go again). They're
+            // brought in when you open Subtitles.
+            if (subChoice != SubChoice.ENGLISH && subChoice != SubChoice.SDH) { subsWaiting = true; return@launch }
             if (player.currentPosition > 3 * 60_000) return@launch // too far in to reload unasked
             val onOnline = subtitleOptions().any { it.label.contains("OpenSubtitles") && it.group?.isTrackSelected(it.trackIndex) == true }
             reloadSubs(if (onOnline) "OpenSubtitles 1" else null)
             if (saved != 0L) flash("Subtitle Timing: ${fmtOffset()} (Remembered)")
         }
     }
+
+    /** Better-matched subtitles have been found but not loaded yet. */
+    private var subsWaiting = false
 
     private fun fmtOffset() = if (subOffsetMs == 0L) "As Downloaded" else
         (if (subOffsetMs > 0) "+" else "−") + String.format(java.util.Locale.UK, "%.1fs", kotlin.math.abs(subOffsetMs) / 1000.0) +
@@ -790,17 +870,15 @@ class PlayerActivity : ComponentActivity() {
 
         var upNext: UpNext? = null
         val n = nextEp
-        if (r.isEpisode && Prefs.autoplayNext && n != null && !upNextDismissed) {
-            // Proper credits timing first; then the end of the dialogue (if it's in the last 6 minutes and not right at
-            // the end); otherwise the last 30 seconds.
-            nextEp?.let { n ->
-                if (!nextPrefetched && r.isEpisode && dur - player.currentPosition < 8 * 60_000) {
-                    nextPrefetched = true
-                    com.reel.tv.data.Launcher.prefetch(r.title, n.season, n.number)
-                }
+        // The next episode's links are looked up in the last 8 minutes, and the very link it will use is made ready.
+        if (n != null && !nextPrefetched && r.isEpisode && dur - pos < 8 * 60_000) {
+            nextPrefetched = true
+            lifecycleScope.launch {
+                runCatching { Debrid.prewarm(sameRelease(Launcher.get(r.title, n.season, n.number).sources).firstOrNull(), n.season, n.number) }
             }
-            val fromSubs = subCreditsMs?.takeIf { it in (dur - 6 * 60_000) until (dur - 25_000) }
-            @Suppress("UNUSED_VARIABLE") val unused = fromSubs // (the subtitle guess came in too early: not used for the pop-up)
+        }
+        if (r.isEpisode && Prefs.autoplayNext && n != null && !upNextDismissed) {
+            // Proper credits timing if it's known; otherwise the last 30 seconds.
             val trigger = credits?.startMs?.takeIf { it < dur } ?: (dur - 30_000)
             if (pos >= trigger) {
                 if (!player.isPlaying) {
@@ -816,7 +894,7 @@ class PlayerActivity : ComponentActivity() {
 
         if (skippable != null && Prefs.autoSkipIntro && skippable.startMs !in autoSkipped) {
             autoSkipped += skippable.startMs
-            player.seekTo(skippable.endMs ?: (pos + 85_000))
+            jumpTo(skippable.endMs ?: (pos + 85_000))
             flash("Skipped ${if (skippable.kind == SegmentKind.RECAP) "recap" else "intro"}")
             return
         }
@@ -877,15 +955,22 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         saveProgress(ended = true)
         scrobble("stop", 100.0, finished = true)
-        if (r.isEpisode && Prefs.autoplayNext && nextEp != null) playNext() else finish()
+        // Next Episode turned down (Back on the pop-up): the episode plays out, then back to where you were.
+        if (r.isEpisode && Prefs.autoplayNext && nextEp != null && !upNextDismissed) playNext() else finish()
     }
 
     private fun doSkip(seg: Segment) {
         when (seg.kind) {
             SegmentKind.CREDITS -> { saveProgress(ended = true); scrobble("stop", maxOf(progressPercent(), 95.0), finished = true); finish() }
-            else -> player.seekTo(seg.endMs ?: (player.currentPosition + 85_000))
+            else -> jumpTo(seg.endMs ?: (player.currentPosition + 85_000))
         }
         overlay.value = overlay.value.copy(skip = null)
+    }
+
+    /** Keeps the same release group/quality across a binge when possible. */
+    private fun sameRelease(l: List<Source>): List<Source> {
+        val bg = req?.sources?.getOrNull(sourceIndex)?.bingeGroup ?: return l
+        return l.sortedByDescending { it.bingeGroup == bg }
     }
 
     private fun playNext() {
@@ -915,10 +1000,9 @@ class PlayerActivity : ComponentActivity() {
         overlay.value = OverlayState(status = "${r.title.name}\nS${n.season}:E${n.number} · ${n.name}")
         lifecycleScope.launch {
             try {
-                val found = Launcher.find(r.title, n.season, n.number)
-                // Keep the same release group/quality across a binge when possible.
-                val bg = r.sources.getOrNull(sourceIndex)?.bingeGroup
-                val ordered = if (bg != null) found.sources.sortedByDescending { it.bingeGroup == bg } else found.sources
+                // Already looked up in the last minutes of this episode, so this is normally instant.
+                val found = Launcher.get(r.title, n.season, n.number)
+                val ordered = sameRelease(found.sources)
                 req = r.copy(
                     season = n.season, episode = n.number, episodeName = n.name,
                     sources = ordered.take(60), startIndex = 0, subs = found.subs, resumeMs = 0,
@@ -1132,7 +1216,7 @@ class PlayerActivity : ComponentActivity() {
     private fun commitScrub() {
         val to = hud.value.scrubTo ?: return
         scrubJob?.cancel()
-        player.seekTo(to)
+        jumpTo(to, scrub = true)
         hud.value = hud.value.copy(scrubTo = null, position = to)
         scheduleHide()
     }
@@ -1154,6 +1238,7 @@ class PlayerActivity : ComponentActivity() {
     // ---- side panels
 
     private fun openPanel(p: HudPanel, keepIndex: Boolean = false) {
+        if (p == HudPanel.SUBTITLES && subsWaiting) { subsWaiting = false; lifecycleScope.launch { reloadSubs() } }
         val items = when (p) {
             HudPanel.SUBTITLES -> subtitleItems()
             HudPanel.AUDIO -> audioItems()
@@ -1417,12 +1502,7 @@ class PlayerActivity : ComponentActivity() {
                     flash("Switching Link…")
                     attempts = 0
                     val at = player.currentPosition
-                    // A fresh picture surface for the new link: reusing the old one (especially going between Dolby
-                    // Vision / HDR / SDR files) left the picture black with the sound playing.
-                    player.stop()
-                    val sv = playerView.videoSurfaceView
-                    sv?.visibility = View.GONE
-                    playerView.post { sv?.visibility = View.VISIBLE; playSource(iv.index, at) }
+                    switchTo(iv.index, at)
                 }
                 hud.value = hud.value.copy(panel = null)
                 showHud(HudZone.SEEK)

@@ -116,12 +116,14 @@ internal object Rows {
         org.json.JSONArray(prefs(ctx).getString(key, "[]")).let { a -> (0 until a.length()).map { Title.fromJson(a.getJSONObject(it)) } }
     }.getOrDefault(emptyList()).also { if (it.isNotEmpty()) mem[key] = it }
 
-    suspend fun refresh(ctx: Context, specs: List<Spec>): Map<String, List<Title>> = coroutineScope {
-        specs.map { s -> async { s.key to runCatching { s.load() }.getOrDefault(emptyList()) } }.awaitAll()
+    /** Refreshes the lists last fetched more than [maxAgeMs] ago; returns only the ones that were. */
+    suspend fun refresh(ctx: Context, specs: List<Spec>, maxAgeMs: Long = 3 * 3_600_000L): Map<String, List<Title>> = coroutineScope {
+        val now = System.currentTimeMillis()
+        specs.filter { cached(ctx, it.key).isEmpty() || now - prefs(ctx).getLong("at:${it.key}", 0L) !in 0L..maxAgeMs }.map { s -> async { s.key to runCatching { s.load() }.getOrDefault(emptyList()) } }.awaitAll()
             .filter { it.second.isNotEmpty() }
             .onEach { (k, v) ->
                 mem[k] = v
-                prefs(ctx).edit().putString(k, org.json.JSONArray(v.map { it.toJson() }).toString()).apply()
+                prefs(ctx).edit().putString(k, org.json.JSONArray(v.map { it.toJson() }).toString()).putLong("at:$k", now).apply()
             }.toMap()
     }
 }
@@ -133,7 +135,9 @@ fun ShowsHome(app: AppState) {
     var hero by remember { mutableStateOf(Rows.cached(ctx, Rows.showsHero.key)) }
     var rows by remember { mutableStateOf(Rows.showsRows.map { it.title to Rows.cached(ctx, it.key) }) }
     LaunchedEffect(Unit) {
+        if (rows.all { it.second.isNotEmpty() }) kotlinx.coroutines.delay(2_500) // the page itself comes first
         val fresh = Rows.refresh(ctx, listOf(Rows.showsHero) + Rows.showsRows)
+        if (fresh.isEmpty()) return@LaunchedEffect
         fresh[Rows.showsHero.key]?.let { if (hero.isEmpty()) hero = it }
         rows = Rows.showsRows.map { s -> s.title to (fresh[s.key] ?: Rows.cached(ctx, s.key)) }
     }
@@ -147,7 +151,9 @@ fun MoviesHome(app: AppState) {
     var hero by remember { mutableStateOf(Rows.cached(ctx, Rows.moviesHero.key)) }
     var rows by remember { mutableStateOf(Rows.moviesRows.map { it.title to Rows.cached(ctx, it.key) }) }
     LaunchedEffect(Unit) {
+        if (rows.all { it.second.isNotEmpty() }) kotlinx.coroutines.delay(2_500) // the page itself comes first
         val fresh = Rows.refresh(ctx, listOf(Rows.moviesHero) + Rows.moviesRows)
+        if (fresh.isEmpty()) return@LaunchedEffect
         fresh[Rows.moviesHero.key]?.let { if (hero.isEmpty()) hero = it }
         rows = Rows.moviesRows.map { s -> s.title to (fresh[s.key] ?: Rows.cached(ctx, s.key)) }
     }

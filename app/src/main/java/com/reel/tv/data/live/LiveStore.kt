@@ -384,7 +384,7 @@ object LiveStore {
                 logo = ed.logo ?: c.logo,
                 epgId = ed.epgId ?: c.epgId,
                 epgSource = ed.epgSource,
-                epgOffsetMin = ed.offsetMin,
+                epgOffsetMin = c.epgOffsetMin + ed.offsetMin,
                 providerName = c.name,
             )
         }

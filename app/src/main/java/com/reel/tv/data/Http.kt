@@ -18,12 +18,31 @@ object Http {
 
     val client: OkHttpClient = OkHttpClient.Builder()
         // TMDB pages ask for many things at once: let more run side by side to the same server (default 5).
-        .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 8 })
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 12 })
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    private var cacheDir: java.io.File? = null
+    fun init(dir: java.io.File) { cacheDir = dir }
+
+    /**
+     * TMDB answers kept on storage for as long as TMDB says they're good for (a few hours), so details, logos and
+     * episode lists seen earlier come back without the internet, even after a restart.
+     */
+    val catalogue: OkHttpClient by lazy {
+        cacheDir?.let { client.newBuilder().cache(okhttp3.Cache(java.io.File(it, "tmdb"), 40L * 1024 * 1024)).build() } ?: client
+    }
+
+    /**
+     * Films and shows: if nothing arrives for 12 seconds the connection is dead, so give up on it and let the player
+     * open a new one where it left off (it used to sit there for 30).
+     */
+    val media: OkHttpClient by lazy {
+        client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+    }
 
     /**
      * Opens the secure connections to the main servers in the background (each costs this TV a noticeable moment
@@ -37,9 +56,9 @@ object Http {
         }, "warm-connections").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 
-    suspend fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0): String =
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0, via: OkHttpClient = client): String =
         withContext(Dispatchers.IO) {
-            val c = if (timeoutMs > 0) client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build() else client
+            val c = if (timeoutMs > 0) via.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build() else via
             val req = Request.Builder().url(url).header("User-Agent", UA)
                 .apply { headers.forEach { (k, v) -> header(k, v) } }
                 .build()
@@ -95,8 +114,8 @@ object Http {
         }
 
     /** Fetches and parses off the main thread (TMDB details can be hundreds of KB). */
-    suspend fun getJson(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0): JSONObject {
-        val body = get(url, headers, timeoutMs)
+    suspend fun getJson(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Long = 0, via: OkHttpClient = client): JSONObject {
+        val body = get(url, headers, timeoutMs, via)
         return withContext(Dispatchers.Default) { JSONObject(body) }
     }
 }

@@ -44,6 +44,9 @@ object Debrid {
         }
     }
 
+    /** Forgets a link that has stopped working, so the next [resolve] asks for a new one. */
+    fun forget(source: Source, season: Int?, episode: Int?) { resolved.remove(rkey(source, season, episode)) }
+
     suspend fun resolve(source: Source, season: Int?, episode: Int?): String {
         source.url?.let { return it }
         val k = rkey(source, season, episode)

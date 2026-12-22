@@ -114,14 +114,16 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
         // The app's own connection pool, so pictures reuse the connections warmed at start.
         .okHttpClient { com.reel.tv.data.Http.client }
         .crossfade(false)
-        .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.12).build() }
+        .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.16).build() }
         .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("image_cache")).maxSizeBytes(250L * 1024 * 1024).build() }
         .build()
 
     /** When the TV says memory is getting short, let go of pictures held in memory (they reload from storage). */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        // (Running a little low: the loader itself lets go of half. Emptying it completely each time meant the pictures
+        // you were looking at had to be loaded again.)
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
         }
     }
@@ -136,6 +138,7 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
             runCatching { java.io.File(filesDir, "last_crash.txt").writeText("${java.util.Date()}\n${android.util.Log.getStackTraceString(e)}") }
             previous?.uncaughtException(t, e)
         }
+        com.reel.tv.data.Http.init(cacheDir)
         Prefs.init(this)
         Thread { com.reel.tv.ui.HeroPreload.load(this) }.start()
         Schemes.load()
@@ -144,7 +147,7 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
         DeviceCaps.init(this)
         LiveStore.init(this)
         Scrapers.init(this)
-        com.reel.tv.data.Trailers.warmUp()
+        if (Prefs.trailerAutoplay) com.reel.tv.data.Trailers.warmUp()
         com.reel.tv.data.Http.warmConnections()
         // The TV's list of video and audio decoders is slow to read the first time: read it now, in the
         // background, so the first film or channel starts sooner.

@@ -1,0 +1,55 @@
+package com.reel.tv.ui
+
+import android.content.Context
+import android.graphics.drawable.ColorDrawable
+import coil.decode.DecodeResult
+import coil.decode.Decoder
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import com.reel.tv.data.Title
+import com.reel.tv.data.Tmdb
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Fetches pictures before they're needed. Only two at a time, so the picture you're actually looking at never queues
+ * behind ones that might be wanted later.
+ */
+internal object PicWarm {
+    private val gate = Semaphore(2)
+
+    /** A picture saved to storage without being decoded: no work for the processor, nothing pushed out of memory. */
+    private val skipDecode = Decoder.Factory { _, _, _ -> Decoder { DecodeResult(ColorDrawable(0), false) } }
+
+    suspend fun toDisk(ctx: Context, url: String?) {
+        if (url == null) return
+        gate.withPermit {
+            runCatching {
+                coil.Coil.imageLoader(ctx).execute(
+                    ImageRequest.Builder(ctx).data(url).memoryCachePolicy(CachePolicy.DISABLED).decoderFactory(skipDecode).size(1, 1).build()
+                )
+            }
+        }
+    }
+
+    /** Exactly what a tile asks for (so the tile finds it in memory and shows it in the same frame). */
+    fun posterRequest(ctx: Context, t: Title): ImageRequest = ImageRequest.Builder(ctx)
+        .data(Tmdb.img(t.poster, "w500")).size(POSTER_SIZE).transformations(TrimPosterFrame).build()
+
+    fun wideRequest(ctx: Context, t: Title): ImageRequest = ImageRequest.Builder(ctx)
+        .data(Tmdb.img(t.backdrop ?: t.poster, "w1280")).size(WIDE_SIZE).build()
+
+    suspend fun toMemory(ctx: Context, r: ImageRequest) { gate.withPermit { runCatching { coil.Coil.imageLoader(ctx).execute(r) } } }
+
+    /** Everything a row shows with [target] selected, decoded and ready; gives up waiting after [maxMs]. */
+    suspend fun rowReady(ctx: Context, items: List<Title>, target: Int, maxMs: Long) {
+        val loader = coil.Coil.imageLoader(ctx)
+        val want = ((target - 1)..(target + 4)).mapNotNull { items.getOrNull(it) }.map { posterRequest(ctx, it) } +
+            ((target - 1)..(target + 1)).mapNotNull { items.getOrNull(it) }.map { wideRequest(ctx, it) }
+        withTimeoutOrNull(maxMs) { coroutineScope { want.map { r -> async { runCatching { loader.execute(r) } } }.awaitAll() } }
+    }
+}

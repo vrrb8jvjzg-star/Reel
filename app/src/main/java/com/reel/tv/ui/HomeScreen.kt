@@ -142,7 +142,8 @@ fun HomeScreen(app: AppState) {
     LaunchedEffect(prefsVersion, traktSynced) {
         if (!Prefs.hasCatalogue) return@LaunchedEffect
         delay(8_000)
-        val fresh = Rows.refresh(homeCtx, listOf(Rows.anticipatedMovies, Rows.anticipatedShows))
+        val fresh = Rows.refresh(homeCtx, listOf(Rows.anticipatedMovies, Rows.anticipatedShows), maxAgeMs = 12 * 3_600_000L)
+        if (fresh.isEmpty()) return@LaunchedEffect
         anticipated = listOf(Rows.anticipatedMovies, Rows.anticipatedShows).map { s -> s.title to (fresh[s.key] ?: Rows.cached(homeCtx, s.key)) }
     }
 
@@ -151,7 +152,11 @@ fun HomeScreen(app: AppState) {
         if (!Prefs.hasCatalogue) return@LaunchedEffect
         error = null
         // With last session's lists already on screen, let the hero load first before refreshing them.
-        if (trendingMovies.isNotEmpty()) delay(12_000)
+        // Looked up less than 2 hours ago: still right, and it's a lot of work for this TV to repeat every time.
+        if (trendingMovies.isNotEmpty() && trendingShows.isNotEmpty()) {
+            if (System.currentTimeMillis() - homeCache.getLong("at", 0L) in 0L..2 * 3_600_000L) return@LaunchedEffect
+            delay(12_000)
+        }
         kotlinx.coroutines.coroutineScope {
             val m = async {
                 runCatching {
@@ -169,6 +174,7 @@ fun HomeScreen(app: AppState) {
             homeCache.edit()
                 .putString("tm", org.json.JSONArray(trendingMovies.map { it.toJson() }).toString())
                 .putString("ts", org.json.JSONArray(trendingShows.map { it.toJson() }).toString())
+                .apply { if (mv.isNotEmpty() && tv.isNotEmpty()) putLong("at", System.currentTimeMillis()) }
                 .apply()
             // Next launch's first hero (first trending film) gets its picture and logo saved ready to show.
             (trendingMovies.firstOrNull() ?: trendingShows.firstOrNull())?.let { first ->
@@ -271,7 +277,7 @@ fun AgeBadge(cert: String, fontSize: androidx.compose.ui.unit.TextUnit) {
 private fun SetupPrompt(app: AppState) {
     val url = remember { ConfigServer.url() }
     Column(Modifier.fillMaxSize().padding(start = 120.dp, top = 80.dp, end = 80.dp)) {
-        Text("Welcome To Reel", color = TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        Text("Welcome To DebridReel", color = TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
         Text("To Get Started, Add:", color = TextSecondary, fontSize = 16.sp)
         Spacer(Modifier.height(12.dp))
@@ -294,18 +300,6 @@ private fun SetupPrompt(app: AppState) {
     }
 }
 
-/** Card pictures at about the size they're shown (half the memory and graphics work of full-size files). */
-private val POSTER_PX = coil.size.Size(360, 540)
-private val WIDE_PX = coil.size.Size(1000, 563)
-
-/** Moves focus to a row once it's on screen, retrying for a few frames while it's being laid out. */
-private suspend fun focusWhenReady(fr: FocusRequester) {
-    repeat(10) {
-        withFrameNanos { }
-        if (runCatching { fr.requestFocus() }.isSuccess) return
-    }
-}
-
 /** Title-logo paths remembered between launches, so the hero's logo can show the moment Home opens. */
 object LogoCache {
     private val map = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -321,23 +315,6 @@ object LogoCache {
         if (map.put(key, path) != path) sp?.edit()?.putString(key, path)?.apply()
     }
 }
-
-/** Average colour of a small bitmap, pushed brighter and more saturated so it reads as a glow. */
-internal fun vividAverage(b: android.graphics.Bitmap): Color {
-    var r = 0L; var g = 0L; var bl = 0L; var n = 0L
-    for (y in 0 until b.height) for (x in 0 until b.width) {
-        val c = b.getPixel(x, y)
-        r += (c shr 16) and 255; g += (c shr 8) and 255; bl += c and 255; n++
-    }
-    if (n == 0L) return Color(0xFF6A5ACD)
-    val hsv = FloatArray(3)
-    android.graphics.Color.RGBToHSV((r / n).toInt(), (g / n).toInt(), (bl / n).toInt(), hsv)
-    hsv[1] = (hsv[1] * 1.6f).coerceIn(0.35f, 0.9f)
-    hsv[2] = hsv[2].coerceIn(0.65f, 1f)
-    return Color(android.graphics.Color.HSVToColor(hsv))
-}
-
-private class GlowCache { var value: androidx.compose.ui.graphics.ImageBitmap? = null; var key: Any? = null }
 
 /**
  * Only as much of a description as three lines can show. Measuring a whole long description just to cut it off

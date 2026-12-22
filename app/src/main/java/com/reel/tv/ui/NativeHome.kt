@@ -116,6 +116,9 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
         }
     }
     LaunchedEffect(trendingMovies, trendingShows, cw, rotation, more) { view.setData(trendingMovies, trendingShows, cw, rotation, more) }
+    // Straight from the library as well: this keeps running while a film covers Home, so Continue Watching is already
+    // in its new order when you come back.
+    LaunchedEffect(Unit) { Library.continueWatching.collect { view.setContinue(it) } }
     // Built behind Who's Watching, but no trailer or rotation until it's actually shown.
     LaunchedEffect(app.pickerOpen) { view.setCovered(app.pickerOpen) }
     LaunchedEffect(Unit) {
@@ -210,19 +213,16 @@ internal class NativeHomeView(
     private var keepJob: Job? = null
     private var pageFocused = false
 
-    private val wash = WashView(ctx)
     private val page = FrameLayout(ctx).apply { clipChildren = true; clipToPadding = true }
     private var hero: HeroView? = null
     private val rowViews = HashMap<Int, RowView>()
     private val sigs = HashMap<String, String>()
-    private var lastRows: List<String> = emptyList()
 
     init {
         isFocusable = true
         isFocusableInTouchMode = true
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         clipChildren = true
-        // (The colour wash is no longer added: fixed background colour like the rest of the page.)
         addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { topMargin = dpi(N_PAGE_TOP) })
         // The splash hands over once the first hero picture is up, or after 2.5s at the latest.
         scope.launch { delay(2_500); app.homeReady = true }
@@ -246,36 +246,94 @@ internal class NativeHomeView(
         }
     }
 
-    private var cwKeys: List<String> = emptyList()
-
-    /** When a key was last pressed: fresh lists arriving at start-up wait until you pause, so rows never rebuild mid-move. */
+    /** When a key was last pressed: fresh lists wait until you pause, so rows never change mid-move. */
     private var lastKeyAt = 0L
-    private var pendingData: (() -> Unit)? = null
-    private val applyPending = object : Runnable {
-        override fun run() {
-            val wait = 1_200 - (android.os.SystemClock.uptimeMillis() - lastKeyAt)
-            if (wait > 0) { postDelayed(this, wait); return }
-            pendingData?.let { pendingData = null; it() }
+
+    private class Data(val m: List<Title>, val s: List<Title>, val c: List<ContinueItem>, val rot: List<Title>, val more: List<Pair<String, List<Title>>>)
+    private var shownData: Data? = null
+    private var pendingData: Data? = null
+    private var prepJob: Job? = null
+    /** Set when you've just removed something yourself: the row updates at once instead of waiting for a pause. */
+    private var urgent = false
+    private var released = false
+
+    /** Nothing of this page can be seen right now (a film is playing on top, or Who's Watching covers it). */
+    private val unseen get() = covered || windowVisibility != View.VISIBLE || !isAttachedToWindow
+
+    fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>, more: List<Pair<String, List<Title>>> = emptyList()) =
+        submit(Data(m, s, c, rot, more))
+
+    /** Continue Watching on its own, straight from the library, so it's brought up to date while a film covers Home. */
+    fun setContinue(c: List<ContinueItem>) {
+        val base = pendingData ?: shownData ?: return
+        if (c == base.c) return
+        submit(Data(base.m, base.s, c, base.rot, base.more))
+    }
+
+    /**
+     * New lists. Out of sight, they're applied straight away. On view, the new row's pictures are fetched and decoded
+     * first and the page waits until you've paused, so nothing is ever seen filling in.
+     */
+    private fun submit(d: Data) {
+        prepJob?.cancel()
+        if (rows.isEmpty() || unseen) { pendingData = null; urgent = false; applyData(d); return }
+        pendingData = d
+        prepJob = scope.launch {
+            preload(d)
+            while (!urgent && SystemClock.uptimeMillis() - lastKeyAt < 1_200) delay(150)
+            urgent = false
+            pendingData = null
+            applyData(d)
         }
     }
 
-    fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>, more: List<Pair<String, List<Title>>> = emptyList()) {
-        if (rows.isEmpty() || android.os.SystemClock.uptimeMillis() - lastKeyAt > 1_200) { pendingData = null; applyData(m, s, c, rot, more); return }
-        pendingData = { applyData(m, s, c, rot, more) }
-        removeCallbacks(applyPending); post(applyPending)
+    private fun rowsOf(d: Data) = buildList {
+        if (d.c.isNotEmpty()) add("cw"); if (d.m.isNotEmpty()) add("tm"); if (d.s.isNotEmpty()) add("ts")
+        d.more.forEach { if (it.second.isNotEmpty()) add("x:" + it.first) }
     }
 
-    private fun applyData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>, more: List<Pair<String, List<Title>>>) {
-        extra = more.filter { it.second.isNotEmpty() }
+    private fun titlesOf(d: Data, kind: String): List<Title> = when (kind) {
+        "cw" -> d.c.map { it.title }; "tm" -> d.m.take(30); "ts" -> d.s.take(30)
+        else -> d.more.firstOrNull { "x:" + it.first == kind }?.second.orEmpty().take(30)
+    }
+
+    /** What each row holds, to tell whether a row on the page is up to date. */
+    private fun sigOf(d: Data, kind: String): String =
+        if (kind == "cw") d.c.joinToString { "${it.title.key}:${it.season}:${it.episode}:${(it.fraction * 100).toInt()}" }
+        else titlesOf(d, kind).joinToString { it.key }
+
+    /** Rows that can be seen where the page is resting: the current one and the top of the next. */
+    private val inView get() = maxOf(slot, 0)..(slot + 1)
+
+    /** Rows whose change is shown while you're looking at them; the others are swapped once they're out of sight. */
+    private fun updatesInView(kind: String?) = watch || kind == "cw"
+
+    private suspend fun preload(d: Data) {
+        val r = rowsOf(d)
+        if (r.isEmpty()) return
+        for (j in inView) {
+            val kind = r[j % r.size]
+            val rv = rowViews[j] ?: continue
+            if (rv.kind == kind && (rv.sig == sigOf(d, kind) || !updatesInView(kind))) continue
+            // Only episode numbers or progress moved on: updated in place, no pictures needed.
+            if (kind == "cw" && rv.kind == "cw" && rv.keys == d.c.map { it.title.key }) continue
+            val items = titlesOf(d, kind)
+            PicWarm.rowReady(context, items, (mem.targets[j] ?: 0).coerceIn(0, maxOf(0, items.size - 1)), 2_500)
+        }
+    }
+
+    private fun applyData(d: Data) {
+        shownData = d
+        val m = d.m; val s = d.s; val c = d.c
+        extra = d.more.filter { it.second.isNotEmpty() }
         if (extra.isNotEmpty()) post { warmExtra() }
-        val cwChanged = c.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" } != cw.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }
+        fun first(l: List<ContinueItem>) = l.firstOrNull()?.let { "${it.title.key}:${it.season}:${it.episode}" }
+        val cwChanged = first(c) != first(cw)
         movies = m; shows = s; cw = c
-        if (rotation.isEmpty() && rot.isNotEmpty()) rotation = rot
-        rows = buildList {
-            if (cw.isNotEmpty()) add("cw"); if (movies.isNotEmpty()) add("tm"); if (shows.isNotEmpty()) add("ts")
-            extra.forEach { add("x:" + it.first) }
-        }
-        if (cwChanged && cw.isNotEmpty()) mem.targets.keys.toList().forEach { j -> if (j >= 0 && kindAt(j) == "cw") mem.targets[j] = 0 }
+        if (rotation.isEmpty() && d.rot.isNotEmpty()) rotation = d.rot
+        rows = rowsOf(d)
+        if (cwChanged && cw.isNotEmpty() && !keepCwPlace) mem.targets.keys.toList().forEach { j -> if (j >= 0 && kindAt(j) == "cw") mem.targets[j] = 0 }
+        keepCwPlace = false
         if (hero == null && !watch) {
             hero = HeroView(context, app, scope, mem) { app.homeReady = true }.also {
                 if (covered) it.setScreenShown(false)
@@ -283,35 +341,48 @@ internal class NativeHomeView(
             }
         }
         hero?.setRotation(rotation)
-        // Only rows whose content actually changed are rebuilt (a quiet refresh or coming back from playback).
-        val sig = mapOf(
-            "cw" to cw.joinToString { "${it.title.key}:${it.season}:${it.episode}:${(it.fraction * 100).toInt()}" },
-            "tm" to movies.take(30).joinToString { it.key },
-            "ts" to shows.take(30).joinToString { it.key },
-        ) + extra.associate { (name, list) -> "x:$name" to list.take(30).joinToString { it.key } }
-        var changedKinds = sig.filter { (k, v) -> sigs[k] != v }.keys
-        val rowsChanged = rows != lastRows
+        sigs.clear(); rows.forEach { sigs[it] = sigOf(d, it) }
         // Back from watching: usually the same shows, only an episode number / progress moved on. Those tiles are
-        // updated where they are; rebuilding the row was what made it flash.
-        if (!rowsChanged && "cw" in changedKinds && cwKeys == cw.map { it.title.key }) {
-            rowViews.values.filter { it.kind == "cw" }.forEach { it.updateCw(cw) }
-            changedKinds = changedKinds - "cw"
-        }
-        cwKeys = cw.map { it.title.key }
-        sigs.clear(); sigs.putAll(sig); lastRows = rows
-        // A row whose content changed is rebuilt underneath the old one, which stays on top until the new row's
-        // pictures have had a moment to load (mostly straight from memory), then fades away — so a refresh just
-        // after start-up (e.g. Trakt moving Continue Watching on) never shows a half-built row.
-        val outgoing = rowViews.keys.filter { j -> rowsChanged || kindAt(j) in changedKinds }.mapNotNull { j -> rowViews.remove(j) }
-        outgoing.forEach { it.translationZ = 1f }
-        syncSlots()
-        outgoing.forEach { old ->
-            old.animate().alpha(0f).setStartDelay(450).setDuration(180).withEndAction { page.removeView(old); old.release() }.start()
-        }
+        // updated where they are.
+        val cwKeys = cw.map { it.title.key }
+        rowViews.forEach { (j, rv) -> if (rv.kind == "cw" && kindAt(j) == "cw" && rv.keys == cwKeys && rv.sig != sigs["cw"]) { rv.updateCw(cw); rv.sig = sigs["cw"] } }
+        refreshRows(everything = unseen)
         applyPositions()
         updateStates()
         if (rows.isNotEmpty()) prefetch()
     }
+
+    private fun upToDate(j: Int, rv: RowView) = rv.kind == kindAt(j) && rv.sig == sigs[rv.kind]
+
+    /**
+     * Brings rows up to date. Each row is judged on its own, so one list changing never rebuilds the rest. Rows out of
+     * sight are simply rebuilt. A row you can see either waits until it has left the screen, or (Continue Watching,
+     * Watchlist, or a row that has changed place) is built complete underneath and the old one fades off it.
+     */
+    private fun refreshRows(everything: Boolean) {
+        dropGhosts()
+        rowViews.entries.filter { (j, rv) -> !upToDate(j, rv) }.map { it.key }.forEach { j ->
+            val rv = rowViews[j] ?: return@forEach
+            val seen = !everything && j in inView
+            if (seen && rv.kind == kindAt(j) && !updatesInView(rv.kind)) return@forEach
+            rowViews.remove(j)
+            if (!seen) { page.removeView(rv); rv.release(); return@forEach }
+            rv.translationZ = 1f
+            val g = Ghost(rv, j)
+            ghosts += g
+            rv.animate().alpha(0f).setStartDelay(60).setDuration(200).withEndAction { if (ghosts.remove(g)) { page.removeView(rv); rv.release() } }.start()
+        }
+        syncSlots()
+    }
+
+    /** Old rows fading off their replacements. They keep their place, and go at once if you move. */
+    private class Ghost(val view: RowView, val j: Int)
+    private val ghosts = ArrayList<Ghost>()
+    private fun dropGhosts() {
+        val g = ghosts.toList(); ghosts.clear()
+        g.forEach { it.view.animate().cancel(); page.removeView(it.view); it.view.release() }
+    }
+    private var keepCwPlace = false
 
     private fun extraList(kind: String) = extra.firstOrNull { "x:" + it.first == kind }?.second.orEmpty()
 
@@ -362,6 +433,7 @@ internal class NativeHomeView(
                 cw = if (kind == "cw") cw else emptyList(),
                 target = (mem.targets[j] ?: 0).coerceIn(0, maxOf(0, countFor(kind) - 1)),
             )
+            rv.sig = sigs[kind]
             rowViews[j] = rv
             if (covered) rv.setScreenShown(false)
             rv.translationY = dp(slotY(j.toFloat()) - slotY(pos))
@@ -374,9 +446,11 @@ internal class NativeHomeView(
         hero?.translationY = dp(slotY(-1f) - base)
         hero?.visibility = if (pos < 0.999f) View.VISIBLE else View.INVISIBLE
         for ((j, rv) in rowViews) rv.translationY = dp(slotY(j.toFloat()) - base)
+        for (g in ghosts) g.view.translationY = dp(slotY(g.j.toFloat()) - base)
     }
 
     private fun moveTo(newSlot: Int) {
+        dropGhosts()
         slot = newSlot
         mem.slot = slot
         syncSlots(onlyVisible = true)
@@ -396,11 +470,27 @@ internal class NativeHomeView(
                 delay(300 + 250)
                 if (slot >= 0) hero?.parked()
                 keptSlot = slot
-                syncSlots()
+                refreshRows(everything = false) // rows waiting for fresh content are swapped now they're out of sight
+                applyPositions(); updateStates()
                 // Rows that have left the screen go back to their first card.
                 mem.targets.keys.filter { it < slot - 1 || it > slot + 2 }.forEach { mem.targets.remove(it) }
             }
         }
+    }
+
+    /**
+     * On the first row of a later lap of the loop: the same rows are re-numbered as the first lap (nothing on screen
+     * changes, nothing is rebuilt), so the hero is directly above again.
+     */
+    private fun backToFirstLap() {
+        slotAnim?.cancel(); keepJob?.cancel(); dropGhosts()
+        val by = slot
+        val moved = rowViews.toList(); rowViews.clear()
+        moved.forEach { (j, rv) -> if (j >= by) rowViews[j - by] = rv else { page.removeView(rv); rv.release() } }
+        val t = mem.targets.toMap(); mem.targets.clear()
+        t.forEach { (j, v) -> if (j >= by) mem.targets[j - by] = v }
+        slot = 0; keptSlot = 0; pos = (pos - by).coerceAtLeast(0f)
+        applyPositions()
     }
 
     private fun updateStates() {
@@ -421,6 +511,12 @@ internal class NativeHomeView(
         super.onWindowVisibilityChanged(visibility)
         val shown = visibility == View.VISIBLE
         if (!shown) TrailerPlayers.idle() // leaving Home (e.g. to play something): free every trailer decoder
+        // Covered by a film (not just being closed): anything waiting to change does so now, unseen.
+        if (!shown) post {
+            if (released || !isAttachedToWindow || windowVisibility == View.VISIBLE || shownData == null) return@post
+            pendingData?.let { prepJob?.cancel(); pendingData = null; applyData(it) } ?: refreshRows(everything = true)
+            applyPositions(); updateStates()
+        }
         hero?.setScreenShown(shown && !covered)
         rowViews.values.forEach { it.setScreenShown(shown && !covered) }
     }
@@ -481,12 +577,12 @@ internal class NativeHomeView(
                     slot < 0 -> { runCatching { app.navFocus?.requestFocus() } }
                     watch && (n == 0 || slot % n == 0) -> {
                         // Watchlist: up from the first row goes to the top bar.
-                        if (slot != 0) { slotAnim?.cancel(); pos = 0f; keptSlot = 0; rowViews.values.forEach { page.removeView(it); it.release() }; rowViews.clear(); moveTo(0) }
+                        if (slot != 0) { backToFirstLap(); moveTo(0) }
                         runCatching { app.navFocus?.requestFocus() }
                     }
                     n == 0 || slot % n == 0 -> {
                         // Up from the first row (on any lap of the loop) brings the hero back.
-                        if (slot != 0) { slotAnim?.cancel(); pos = 0f; keptSlot = 0; rowViews.values.forEach { page.removeView(it); it.release() }; rowViews.clear() }
+                        if (slot != 0) backToFirstLap()
                         moveTo(-1)
                     }
                     else -> moveTo(slot - 1)
@@ -497,6 +593,7 @@ internal class NativeHomeView(
                 val step = if (code == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
                 if (slot < 0) hero?.rotate(step)
                 else rowViews[slot]?.let { rv ->
+                    dropGhosts()
                     val t = (rv.target + step).coerceIn(0, maxOf(0, rv.count - 1))
                     if (t != rv.target) { rv.moveTo(t); mem.targets[slot] = t }
                 }
@@ -526,6 +623,7 @@ internal class NativeHomeView(
                 1 -> {
                     // Stay on the neighbouring card; the row rebuilds without this one.
                     mem.targets[row] = i.coerceAtMost(cw.size - 2).coerceAtLeast(0)
+                    keepCwPlace = true; urgent = true
                     Library.forget(item.title)
                 }
             }
@@ -561,12 +659,12 @@ internal class NativeHomeView(
         val rv = rowViews[slot] ?: return
         val i = rv.target
         when (rv.kind) {
-            "cw" -> cw.getOrNull(i)?.let { if (long) showCwMenu(i, it) else app.playContinue(it) }
+            "cw" -> rv.cwAt(i)?.let { if (long) showCwMenu(i, it) else app.playContinue(it) }
             else -> rv.titleAt(i)?.let { app.openDetails(it) }
         }
     }
 
-    /** Warms the first cards' pictures, one at a time, once the first hero is up. */
+    /** Once the first hero is up: the first tiles of the first rows into memory, the ones after them onto storage. */
     private var prefetched = false
     private fun prefetch() {
         if (prefetched) return
@@ -574,22 +672,17 @@ internal class NativeHomeView(
         scope.launch {
             while (!app.homeReady) delay(100)
             delay(600)
-            val loader = coil.Coil.imageLoader(context)
-            val urls = cw.take(4).flatMap { listOf(Tmdb.img(it.title.poster, "w500"), Tmdb.img(it.title.backdrop ?: it.title.poster, "w1280")) } +
-                (movies.take(5) + shows.take(5) + extra.take(3).flatMap { it.second.take(5) })
-                    .flatMap { listOf(Tmdb.img(it.poster, "w500"), Tmdb.img(it.backdrop, "w1280")) }
-            for (u in urls.filterNotNull().distinct()) {
-                runCatching {
-                    loader.execute(coil.request.ImageRequest.Builder(context).data(u).size(if ("/w500/" in u) POSTER_SIZE else WIDE_SIZE)
-                        .apply { if ("/w500/" in u) transformations(TrimPosterFrame) }.build())
-                }
-            }
+            val lists = listOf(cw.map { it.title }, movies, shows).filter { it.isNotEmpty() } + extra.map { it.second }
+            lists.take(2).forEach { l -> l.take(2).forEach { PicWarm.toMemory(context, PicWarm.wideRequest(context, it)) } }
+            lists.take(3).forEach { l -> l.take(8).forEach { t ->
+                PicWarm.toDisk(context, Tmdb.img(t.poster, "w500")); PicWarm.toDisk(context, Tmdb.img(t.backdrop, "w1280"))
+            } }
         }
     }
 
     /**
-     * The extra rows' details (for the logos) and the next few pictures, a row at a time as the rows come in, so
-     * a tile opens with its picture and logo already there instead of them arriving a moment later.
+     * The extra rows' first tiles, a row at a time: posters, wide pictures and logos saved to storage, so moving down
+     * to a row finds everything there. A title's details are only looked up here if its logo isn't known yet.
      */
     private val warmedRows = HashSet<String>()
     private fun warmExtra() {
@@ -598,94 +691,30 @@ internal class NativeHomeView(
         todo.forEach { warmedRows += it.first }
         scope.launch {
             while (!app.homeReady) delay(100)
-            delay(800)
-            val loader = coil.Coil.imageLoader(context)
-            for ((_, list) in todo) for (t in list.take(10)) {
-                val d = runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()
-                d?.logo?.let { LogoCache.put(t.key, it); loader.enqueue(coil.request.ImageRequest.Builder(context).data(Tmdb.img(it, "w500")).build()) }
-            }
-            for ((_, list) in todo) for (t in list.drop(5).take(5)) {
-                Tmdb.img(t.backdrop, "w1280")?.let {
-                    loader.enqueue(coil.request.ImageRequest.Builder(context).data(it).memoryCachePolicy(coil.request.CachePolicy.DISABLED).size(64, 64).build())
+            delay(1_500)
+            for ((_, list) in todo) {
+                for (t in list.take(6)) PicWarm.toDisk(context, Tmdb.img(t.poster, "w500"))
+                for (t in list.take(5)) {
+                    PicWarm.toDisk(context, Tmdb.img(t.backdrop, "w1280"))
+                    val logo = LogoCache.get(t.key) ?: runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull()?.logo?.also { LogoCache.put(t.key, it) }
+                    PicWarm.toDisk(context, Tmdb.img(logo, "w500"))
                 }
             }
         }
     }
 
     fun release() {
+        released = true
         slotAnim?.cancel()
+        dropGhosts()
         hero?.release()
         rowViews.values.forEach { it.release() }
         scope.cancel()
     }
 }
 
-private val POSTER_SIZE = coil.size.Size(360, 540)
-private val WIDE_SIZE = coil.size.Size(1000, 563)
-
-// ------------------------------------------------------------------------------------------------ backdrop wash
-
-/** The hero's own colour across the whole page: bright at the top, deepening to a dark shade at the bottom. */
-private class WashView(ctx: Context) : View(ctx) {
-    private var color = 0xFF6A5ACD.toInt()
-    private val paint = Paint()
-    private val side = Paint()
-    private var shown = true
-    private var colorAnim: ValueAnimator? = null
-
-    fun setColor(input: Int) {
-        // Bright yellows, oranges and limes look garish as a whole-screen colour: tone those hues right down
-        // (to the sort of warm brown Chicago Fire gets). Every other colour is left alone.
-        val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(input, it) }
-        val raw = if (hsv[0] in 20f..95f) {
-            hsv[1] = hsv[1].coerceAtMost(0.5f); hsv[2] = hsv[2].coerceAtMost(0.55f)
-            android.graphics.Color.HSVToColor(hsv)
-        } else input
-        // Darker colours are toned down (shown at lower strength over the app background) so they don't look too bold.
-        val r = ((raw shr 16) and 255) / 255f; val g = ((raw shr 8) and 255) / 255f; val b = (raw and 255) / 255f
-        val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
-        val strength = (0.55f + 0.45f * (lum / 0.45f)).coerceIn(0.55f, 1f)
-        val c = mix(Bg.toArgb(), raw, strength)
-        colorAnim?.cancel()
-        colorAnim = ValueAnimator.ofArgb(color, c).apply {
-            duration = 600
-            addUpdateListener { color = it.animatedValue as Int; rebuild(); invalidate() }
-            start()
-        }
-    }
-
-    fun setShown(s: Boolean) {
-        if (s == shown) return
-        shown = s
-        animate().cancel()
-        animate().alpha(if (s) 1f else 0f).setDuration(if (s) 450 else 250).start()
-    }
-
-    private fun mix(a: Int, b: Int, f: Float): Int {
-        fun ch(sh: Int) = (((a shr sh) and 255) * (1 - f) + ((b shr sh) and 255) * f).toInt() and 255
-        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
-    }
-
-    private fun rebuild() {
-        val h = height.toFloat().coerceAtLeast(1f)
-        paint.shader = LinearGradient(
-            0f, 0f, 0f, h,
-            intArrayOf(mix(color, 0xFFFFFFFF.toInt(), 0.06f), mix(color, 0xFF000000.toInt(), 0.3f), mix(color, 0xFF000000.toInt(), 0.72f)),
-            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
-        )
-        side.shader = LinearGradient(0f, 0f, width * 0.3f, 0f, 0x2E000000, 0x00000000, Shader.TileMode.CLAMP)
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { rebuild() }
-
-    override fun onDraw(canvas: Canvas) {
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        canvas.drawRect(0f, 0f, width * 0.3f, height.toFloat(), side)
-    }
-
-    companion object { var current: WashView? = null }
-    init { current = this }
-}
+internal val POSTER_SIZE = coil.size.Size(360, 540)
+internal val WIDE_SIZE = coil.size.Size(1000, 563)
 
 // ------------------------------------------------------------------------------------------------ meta line
 
@@ -997,7 +1026,6 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     }
 
     private fun show() {
-        handing = false
         unfreezeView()
         showing = true
         sv.setHole(true)
@@ -1028,33 +1056,6 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         still.visibility = View.GONE
         still.setImageDrawable(null)
     }
-
-    private var handing = false
-    private var grabbing = false
-    private var stopPending = false
-
-    /**
-     * Hero moving to the next title: the trailer stops on its frame (kept as a picture) and [ready] is called so the
-     * next artwork can fade in over it. [endHandOff] clears the picture once that's done.
-     */
-    fun handOff(ready: () -> Unit) {
-        job?.cancel(); awaitingFirst = false
-        pause()
-        if (!showing) { ready(); return }
-        showing = false; handing = true; frozen = true
-        cover?.animate()?.cancel()
-        onShowing(false)
-        grabbing = true
-        grab((vw / 2).coerceAtLeast(1), (vh / 2).coerceAtLeast(1)) { b ->
-            grabbing = false
-            if (released) return@grab
-            if (b != null) { still.setImageBitmap(b); still.visibility = View.VISIBLE }
-            sv.setHole(false)
-            if (stopPending) { stopPending = false; handle?.run { stop(); clearMediaItems() } }
-            ready()
-        }
-    }
-    fun endHandOff() { if (!handing) return; handing = false; if (!showing) unfreezeView() }
 
     fun pause() { handle?.run { playWhenReady = false; volume = 0f } }
     fun cancelPending() { job?.cancel(); awaitingFirst = false }
@@ -1090,10 +1091,8 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
     fun stop() {
         job?.cancel()
         awaitingFirst = false
-        if (showing) hide(150) else if (frozen && !handing) hideNowInternal()
-        // Mid hand-off the video is still on screen until its frame has been copied: stopping the player now
-        // blanks it (the black flash on the hero). Stop once the copy is up.
-        if (grabbing) stopPending = true else handle?.run { stop(); clearMediaItems() }
+        if (showing) hide(150) else if (frozen) hideNowInternal()
+        handle?.run { stop(); clearMediaItems() }
         key = null
         measuredBars = false
     }
@@ -1103,7 +1102,6 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         stop()
         hideNowInternal()
         released = true
-        if (stopPending) { stopPending = false; grabbing = false; handle?.run { stop(); clearMediaItems() } }
         LiveTrailers.remove(this)
         handle?.let { h -> listener?.let { TrailerPlayers.recycle(h, it) } }
         handle = null
@@ -1240,7 +1238,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         index = hm.heroIndex.coerceIn(0, r.size - 1)
         showTitle(animate = false)
         // Get the first couple of hero trailers ready before they're needed.
-        r.take(2).forEach { t -> scope.launch { runCatching { Tmdb.details(t.tmdbId, t.type).trailerKeys.firstOrNull()?.let { Trailers.resolve(it) } } } }
+        if (Prefs.trailerAutoplay) r.take(2).forEach { t -> scope.launch { runCatching { Tmdb.details(t.tmdbId, t.type).trailerKeys.firstOrNull()?.let { Trailers.resolve(it) } } } }
     }
 
     fun rotate(step: Int) {
@@ -1284,26 +1282,26 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         prefetchNeighbours()
     }
 
-    /** The titles either side are decoded into memory now, so moving to them shows their picture instantly. */
+    /**
+     * The titles either side are decoded into memory now, so moving to them shows their picture instantly; the next
+     * few are saved to storage. The sharpest version of the next one is readied last.
+     */
+    private var aheadJob: Job? = null
     private fun prefetchNeighbours() {
         if (rotation.size < 2) return
-        val loader = coil.Coil.imageLoader(context)
-        for (d in intArrayOf(1, -1)) {
-            val t = rotation[((index + d) % rotation.size + rotation.size) % rotation.size]
-            loader.enqueue(coil.request.ImageRequest.Builder(context).data(Tmdb.img(t.backdrop, "w1280")).size(1280, 720).build())
+        fun at(d: Int) = rotation[((index + d) % rotation.size + rotation.size) % rotation.size]
+        aheadJob?.cancel()
+        aheadJob = scope.launch {
+            for (d in intArrayOf(1, -1)) PicWarm.toMemory(context, coil.request.ImageRequest.Builder(context).data(Tmdb.img(at(d).backdrop, "w1280")).size(1280, 720).build())
+            for (d in intArrayOf(1, -1, 2)) PicWarm.toDisk(context, Tmdb.img(LogoCache.get(at(d).key), "w500"))
+            for (d in 2..minOf(4, rotation.size - 1)) PicWarm.toDisk(context, Tmdb.img(at(d).backdrop, "w1280"))
+            PicWarm.toDisk(context, Tmdb.img(at(1).backdrop, "original"))
         }
     }
 
-    private suspend fun washFor(t: Title): Int? {
-        val path = t.backdrop ?: return null
-        val r = coil.Coil.imageLoader(context).execute(
-            coil.request.ImageRequest.Builder(context).data(Tmdb.img(path, "w300")).size(24, 14).allowHardware(false).build()
-        )
-        val bmp = (r.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null
-        return vividAverage(bmp).toArgb()
-    }
-
-    private fun setBackdrop(t: Title, animate: Boolean, overTrailer: Boolean = false) {
+    private fun setBackdrop(t: Title, animate: Boolean) {
+        var ready = false
+        var onReady: (() -> Unit)? = null
         val pre = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val iv = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val big = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
@@ -1312,30 +1310,37 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
         }
         // Last session's saved picture first (shown on frame one), then the w1280, then full size once that's up.
         fun usePreload(): Boolean = HeroPreload.backdropFor(t.key)?.let { pre.setImageBitmap(it.asAndroidBitmap()); markFirst(); true } ?: false
-        if (!usePreload() && !HeroPreload.loaded) scope.launch { while (!HeroPreload.loaded) delay(40); usePreload() }
+        if (usePreload()) ready = true
+        else if (!HeroPreload.loaded) scope.launch { while (!HeroPreload.loaded) delay(40); usePreload() }
         iv.load(Tmdb.img(t.backdrop, "w1280")) {
             size(1280, 720)
             crossfade(false)
             listener(onSuccess = { _, _ ->
                 markFirst()
+                ready = true; onReady?.invoke()
                 big.load(Tmdb.img(t.backdrop, "original")) { size(1720, 860); crossfade(200) }
             })
         }
+        // One still waiting for its picture has been passed by: it never gets shown.
+        waiting?.let { backdrops.removeView(it) }; waiting = null
         val old = (0 until backdrops.childCount).map { backdrops.getChildAt(it) }
-        if (overTrailer) {
-            // The trailer's last frame is underneath: the new picture fades in over it.
-            old.forEach { backdrops.removeView(it) }
-            backdrops.animate().cancel(); backdrops.alpha = 1f
-            backdrops.addView(layer, LayoutParams(-1, -1))
-            layer.alpha = 0f
-            layer.animate().alpha(1f).setDuration(300).withEndAction { trailer?.endHandOff() }.start()
-            return
-        }
         backdrops.addView(layer, LayoutParams(-1, -1))
-        if (animate && old.isNotEmpty()) {
-            layer.alpha = 0f
-            layer.animate().alpha(1f).setDuration(300).withEndAction { old.forEach { backdrops.removeView(it) } }.start()
-        } else old.forEach { backdrops.removeView(it) }
+        if (!animate || old.isEmpty()) { old.forEach { backdrops.removeView(it) }; return }
+        // The picture on screen stays until the next one is really there, then they cross over. (It used to go after a
+        // fixed moment, leaving the box empty if the next picture was still on its way.)
+        layer.alpha = 0f
+        waiting = layer
+        layer.postDelayed({ reveal(layer) }, 2_500)
+        if (ready) reveal(layer) else onReady = { reveal(layer) }
+    }
+
+    /** The next picture, in place but not loaded yet. */
+    private var waiting: View? = null
+    private fun reveal(layer: View) {
+        if (waiting !== layer) return
+        waiting = null
+        val old = (0 until backdrops.childCount).map { backdrops.getChildAt(it) }.filter { it !== layer }
+        layer.animate().alpha(1f).setDuration(300).withEndAction { old.forEach { backdrops.removeView(it) } }.start()
     }
 
     private fun markFirst() { if (!firstShown) { firstShown = true; onFirstPicture() } }
@@ -1448,7 +1453,7 @@ private class HeroView(ctx: Context, private val app: AppState, private val scop
     }
 
     fun release() {
-        rotateJob?.cancel()
+        rotateJob?.cancel(); aheadJob?.cancel()
         trailer?.release()
     }
 }
@@ -1497,6 +1502,11 @@ private class RowView(
     private var cw: List<ContinueItem>,
     target: Int,
 ) : FrameLayout(ctx) {
+    /** What this row was built from (see sigOf). */
+    var sig: String? = null
+    val keys: List<String> = if (kind == "cw") cw.map { it.title.key } else emptyList()
+    fun cwAt(i: Int): ContinueItem? = cw.getOrNull(i)
+
     /** Continue Watching changed but holds the same shows in the same order: update the tiles in place. */
     fun updateCw(newCw: List<ContinueItem>) {
         cw = newCw
@@ -1516,6 +1526,23 @@ private class RowView(
     private val infoText = TextView(ctx).apply { style(10.5f, TextSecondary.toArgb(), lines = 3); setLineSpacing(0f, 1.2f) }
     private var infoJob: Job? = null
     private var settleJob: Job? = null
+
+    private var aheadJob: Job? = null
+    /** Runs once you've paused: readies the tiles either side (declared before the row is first built, which uses it). */
+    private val buildAhead = Runnable {
+        cards.forEach { (i, c) -> if (abs(i - target) <= 2) c.setNear(true) }
+        // The tiles beyond those: saved to storage now, so moving on along the row never waits for the internet.
+        if (active) {
+            aheadJob?.cancel()
+            aheadJob = scope.launch {
+                for (i in (target + 3)..(target + 8)) {
+                    val t = titleAt(i) ?: break
+                    PicWarm.toDisk(context, Tmdb.img(t.backdrop, "w1280")); PicWarm.toDisk(context, Tmdb.img(t.poster, "w500"))
+                    PicWarm.toDisk(context, Tmdb.img(LogoCache.get(t.key), "w500"))
+                }
+            }
+        }
+    }
 
     fun titleAt(i: Int): Title? = if (kind == "cw") cw.getOrNull(i)?.title else movies.getOrNull(i)
 
@@ -1571,9 +1598,6 @@ private class RowView(
         postDelayed(buildAhead, 300)
     }
 
-    private val buildAhead = Runnable {
-        cards.forEach { (i, c) -> if (abs(i - target) <= 2) c.setNear(true) }
-    }
 
     private fun layoutCards() {
         val h = dpi(N_SHELF_H)
@@ -1621,9 +1645,7 @@ private class RowView(
         if (a == active) return
         active = a
         ring.setShown(a)
-        if (!a && target != 0) {
-            // Leaving the row: it'll be back on its first card when you return (never seen happening).
-        }
+        if (a) { removeCallbacks(buildAhead); postDelayed(buildAhead, 400) } else aheadJob?.cancel()
         updateArmed()
     }
 
@@ -1660,7 +1682,8 @@ private class RowView(
 
     fun release() {
         anim?.cancel()
-        settleJob?.cancel()
+        settleJob?.cancel(); infoJob?.cancel(); aheadJob?.cancel()
+        removeCallbacks(buildAhead)
         cards.values.forEach { it.release() }
     }
 }
@@ -1757,7 +1780,8 @@ private class CardView(ctx: Context, private val t: Title, private var cwItem: C
         clipToOutline = true
         setBackgroundColor(Surface2.toArgb())
         addView(poster, LayoutParams(-1, -1))
-        poster.load(Tmdb.img(t.poster, "w500")) { size(POSTER_SIZE); crossfade(false); transformations(TrimPosterFrame) }
+        // From memory they show at once; only one that has to be fetched fades in, rather than popping.
+        poster.load(Tmdb.img(t.poster, "w500")) { size(POSTER_SIZE); crossfade(140); transformations(TrimPosterFrame) }
         cwItem?.let { item ->
             if (item.season != null) {
                 flag = TextView(ctx).apply {
@@ -1777,7 +1801,7 @@ private class CardView(ctx: Context, private val t: Title, private var cwItem: C
         val w = object : FrameLayout(context) { override fun hasOverlappingRendering() = false }
         val bd = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         backdrop = bd
-        bd.load(Tmdb.img(t.backdrop ?: t.poster, "w1280")) { size(WIDE_SIZE); crossfade(false) }
+        bd.load(Tmdb.img(t.backdrop ?: t.poster, "w1280")) { size(WIDE_SIZE); crossfade(140) }
         w.addView(bd, LayoutParams(-1, -1))
         w.addView(View(context).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0, 0, 0xB3000000.toInt()))
@@ -1808,9 +1832,9 @@ private class CardView(ctx: Context, private val t: Title, private var cwItem: C
                     ?: run { delay(1_500); runCatching { Tmdb.details(t.tmdbId, t.type) }.getOrNull() }
                 if (details != null) art?.bind(t, details) else art?.showName(t)
                 // Look the trailer up in advance so it's ready to start when you land.
-                details?.trailerKeys?.firstOrNull()?.let { runCatching { Trailers.resolve(it) } }
+                if (Prefs.trailerAutoplay) details?.trailerKeys?.firstOrNull()?.let { runCatching { Trailers.resolve(it) } }
             }
-        } else {
+        } else if (Prefs.trailerAutoplay) {
             job = scope.launch { details?.trailerKeys?.firstOrNull()?.let { runCatching { Trailers.resolve(it) } } }
         }
     }

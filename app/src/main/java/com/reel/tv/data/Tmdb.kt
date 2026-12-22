@@ -29,7 +29,7 @@ object Tmdb {
         // tried again rather than leaving a card without its logo.
         var o: JSONObject? = null
         for (attempt in 0..2) {
-            val r = gate.withPermit { runCatching { Http.getJson(sb.toString(), headers) } }
+            val r = gate.withPermit { runCatching { Http.getJson(sb.toString(), headers, via = Http.catalogue) } }
             o = r.getOrNull()
             if (o != null) break
             if (attempt == 2) throw r.exceptionOrNull() ?: IllegalStateException("TMDB failed")

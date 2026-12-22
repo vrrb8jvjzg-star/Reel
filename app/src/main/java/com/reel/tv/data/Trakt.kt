@@ -159,10 +159,11 @@ object Trakt {
         return titlesFromTmdbIds(ids, type)
     }
 
+    /** Throws if Trakt doesn't answer properly, so a bad moment never looks like an empty watchlist. */
     suspend fun watchlist(): List<Title> = coroutineScope {
         val movies = async { call("GET", "/sync/watchlist/movies?sort=added,desc") }
         val shows = async { call("GET", "/sync/watchlist/shows?sort=added,desc") }
-        fun ids(r: Http.Reply, key: String) = if (r.code !in 200..299) emptyList()
+        fun ids(r: Http.Reply, key: String) = if (r.code !in 200..299) throw IllegalStateException("Trakt watchlist HTTP ${r.code}")
         else JSONArray(r.body).objects().mapNotNull { it.optJSONObject(key)?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { id -> id > 0 } }
         val m = async { titlesFromTmdbIds(ids(movies.await(), "movie"), MediaType.MOVIE) }
         val s = async { titlesFromTmdbIds(ids(shows.await(), "show"), MediaType.TV) }
@@ -304,13 +305,13 @@ object Trakt {
      * Episodes and films finished in other apps: Continue Watching moves the show on to its next aired episode (or
      * puts it in the waiting list if you're up to date), and a film finished elsewhere leaves the row.
      */
-    private suspend fun syncWatchedElsewhere() {
+    private suspend fun watchedElsewhere(): Pair<List<Watched>, List<ShowState>> {
         val hist = history()
-        if (hist.isEmpty()) return
+        if (hist.isEmpty()) return emptyList<Watched>() to emptyList()
         val films = hist.filter { it.title.type == MediaType.MOVIE }
         val shows = hist.filter { it.title.type == MediaType.TV && it.season != null }
             .groupBy { it.title.tmdbId }.mapValues { (_, l) -> l.maxBy { it.at } }.values
-            .filter { w -> Library.isNewerThanLocal(w.title, w.at) }
+            .filter { w -> Library.mayMoveOn(w.title, w.at) }
         val states = shows.mapNotNull { w ->
             runCatching {
                 val t = Tmdb.details(w.title.tmdbId, MediaType.TV)
@@ -320,16 +321,30 @@ object Trakt {
                 ShowState(t.title, w.at, w.season!! to w.episode!!, next, p.watched)
             }.getOrNull()
         }
-        Library.mergeWatchedElsewhere(films, states)
+        return films to states
     }
 
+    private var syncJob: kotlinx.coroutines.Job? = null
+
     fun syncNow() {
+        syncJob?.cancel()
         if (!Prefs.traktLinked) return
-        scope.launch {
-            runCatching { Library.replaceWatchlist(watchlist()) }
-            runCatching { Library.mergeTraktPlayback(playback()) }
-            runCatching { syncWatchedElsewhere() }
-            synced.value++
+        // Whose sync this is: if the profile changes while it's running, its answers must not land in the new one.
+        val who = Profiles.currentId
+        syncJob = scope.launch {
+            suspend fun apply(what: () -> Unit) = kotlinx.coroutines.withContext(Dispatchers.Main) { if (Profiles.currentId == who) runCatching(what) }
+            val list = runCatching { watchlist() }.getOrNull()
+            if (list != null) apply { Library.replaceWatchlist(list) }
+            // Everything is fetched first, then applied together: Continue Watching used to change twice, a few seconds
+            // apart (an old place appearing, then being moved on).
+            val paused = runCatching { playback() }.getOrNull()
+            val (films, states) = runCatching { watchedElsewhere() }.getOrDefault(emptyList<Watched>() to emptyList())
+            apply {
+                if (paused != null) Library.mergeTraktPlayback(paused)
+                // Checked again now the paused places are in: a newer one of those wins.
+                Library.mergeWatchedElsewhere(films, states.filter { Library.isNewerThanLocal(it.title, it.watchedAt) })
+                synced.value++
+            }
         }
     }
 }

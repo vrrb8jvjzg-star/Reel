@@ -1,3 +1,15 @@
-## Live TV
-- TV Guide Times Now Applies To Every Channel Straight Away (Settings › Live TV), Without Setting Each Channel By Hand
-- The Guide Is Reloaded Once After This Update To Clear Out The Old Shifted Times
+## Home, TV Shows And Movies
+- Rows Update Out Of Sight: A Row You're Looking At Only Changes Once It's Off Screen, And One List Changing No Longer Rebuilds The Rest
+- Fanart Is Fetched Further Ahead, And The Hero Keeps Its Picture Until The Next One Is Ready
+- Continue Watching Is Brought Up To Date While Your Film Or Show Is Still Playing
+- Lighter On The TV: Fewer Look-Ups At Start, And None For Trailers When They're Off
+
+## Player
+- Skipping Forward Starts Quicker And Shouldn't Stop Again Straight After
+- If A Link Gets Stuck, It Reconnects By Itself From The Same Place, Then Tries The Next Link
+- Next Episode Uses The Links Already Looked Up, So It Starts Faster
+- Turning Down Next Episode Now Returns You To The App When The Episode Ends
+
+## Profiles And Live TV
+- Switching Profile During A Trakt Sync Can No Longer Mix Up Watchlists
+- TV Guide Time Settings Apply Straight Away

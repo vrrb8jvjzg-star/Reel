@@ -153,21 +153,15 @@ fun BrowseScreen(app: AppState, kind: BrowseKind) {
     // Every category's first page (and its first posters' pictures) is fetched in the background as soon as the
     // tab opens, so moving to one you haven't visited shows its posters straight away instead of after 1-3s.
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
     LaunchedEffect(kind) {
         delay(500)
-        val loader = coil.Coil.imageLoader(ctx)
-        val w = with(density) { 128.dp.roundToPx() }; val h = with(density) { 192.dp.roundToPx() }
         baseCats.chunked(3).forEach { group ->
             kotlinx.coroutines.coroutineScope {
                 group.forEach { c ->
                     launch(kotlinx.coroutines.Dispatchers.IO) {
                         val key = "$screen:${c.name}"
                         val list = GridCache.map[key] ?: runCatching { c.load(1) }.getOrNull()?.also { GridCache.map[key] = it } ?: return@launch
-                        list.take(15).forEach { t ->
-                            loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(t.poster, "w342"))
-                                .transformations(TrimPosterFrame).size(w, h).build())
-                        }
+                        list.take(15).forEach { t -> PicWarm.toDisk(ctx, Tmdb.img(t.poster, "w342")) }
                     }
                 }
             }

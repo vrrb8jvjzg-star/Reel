@@ -201,7 +201,12 @@ object Library {
         return at > local + 60_000
     }
 
-    /** See Trakt.syncWatchedElsewhere. */
+    /** Whether a watch on Trakt could change this title here: it's newer, or what we have saved is already behind. */
+    fun mayMoveOn(t: Title, at: Long): Boolean = isNewerThanLocal(t, at) || continueFor(t)?.let { c ->
+        !c.upNext && c.season != null && c.episode != null && isBehind(c.title, c.season, c.episode, c.updated, useWatchedSet = c.durationMs == 0L)
+    } == true
+
+    /** See Trakt.watchedElsewhere. */
     fun mergeWatchedElsewhere(films: List<Trakt.Watched>, shows: List<Trakt.ShowState>) {
         var list = continueWatching.value
         films.forEach { f ->
