@@ -102,13 +102,13 @@ object Debrid {
         }
     }
 
-    /** Picks the right video file in a torrent: by filename hint, then SxxEyy, then the largest. */
+    /** Picks the right video file in a torrent: by filename hint, then the episode its name says, then (films only) the largest. */
     fun <T> pickFile(files: List<T>, name: (T) -> String, size: (T) -> Long, filename: String?, season: Int?, episode: Int?): T? {
         val videos = files.filter { videoExt.containsMatchIn(name(it)) }.ifEmpty { return null }
         filename?.let { fn -> videos.firstOrNull { name(it).endsWith(fn, ignoreCase = true) }?.let { return it } }
         if (season != null && episode != null) {
-            val re = Regex("""(?i)(s0*${season}[ ._-]*e0*${episode}(?!\d))|(\b0*${season}x0*${episode}(?!\d))""")
-            videos.filter { re.containsMatchIn(name(it).substringAfterLast('/')) }.maxByOrNull(size)?.let { return it }
+            // Can't be told which file it is: no answer, so the next link is used rather than a wrong episode played.
+            return EpisodeMatch.pick(videos, name, size, season, episode)
         }
         return videos.maxByOrNull(size)
     }

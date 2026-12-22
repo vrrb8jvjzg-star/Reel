@@ -1,15 +1,10 @@
-## Home, TV Shows And Movies
-- Rows Update Out Of Sight: A Row You're Looking At Only Changes Once It's Off Screen, And One List Changing No Longer Rebuilds The Rest
-- Fanart Is Fetched Further Ahead, And The Hero Keeps Its Picture Until The Next One Is Ready
-- Continue Watching Is Brought Up To Date While Your Film Or Show Is Still Playing
-- Lighter On The TV: Fewer Look-Ups At Start, And None For Trailers When They're Off
+## Playback
+- More Of What You're Watching Is Kept Loaded Ahead, So Short Drops In The Connection Shouldn't Cause A Pause
+- Nothing Else In The App Uses Your Connection For Pictures While A Film Or Episode Plays
+- New In Player Options: Pauses While Playing Shows How Many There Were And Whether It Was The Internet Or The TV
 
-## Player
-- Skipping Forward Starts Quicker And Shouldn't Stop Again Straight After
-- If A Link Gets Stuck, It Reconnects By Itself From The Same Place, Then Tries The Next Link
-- Next Episode Uses The Links Already Looked Up, So It Starts Faster
-- Turning Down Next Episode Now Returns You To The App When The Episode Ends
-
-## Profiles And Live TV
-- Switching Profile During A Trakt Sync Can No Longer Mix Up Watchlists
-- TV Guide Time Settings Apply Straight Away
+## Right Episode Every Time
+- Links Whose Name Says A Different Episode Are Left Out
+- In A Season Pack, If The Episode Can't Be Found The Next Link Is Used Instead Of Guessing
+- With An OpenSubtitles Key, Files Named Wrongly Are Checked By Their Contents And Skipped Where Known
+- New In Player Options: Wrong Episode Moves To Another Link And Never Uses That One Again

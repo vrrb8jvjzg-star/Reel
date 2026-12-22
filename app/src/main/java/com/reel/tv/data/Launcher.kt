@@ -51,6 +51,13 @@ object Launcher {
                 names.any { w -> w.count { it in have } * 3 >= w.size * 2 }
             }
         }
+        // An episode's links mustn't say they're a different episode. If every one of them does, the show is simply
+        // numbered differently there, so they're kept.
+        if (s != null && e != null) {
+            val right = raw.filterNot { EpisodeMatch.isOther(it.filename, it.title, s, e) }
+            if (right.isNotEmpty() || raw.size < 4) raw = right
+        }
+        raw = WrongLinks.filter(t, s, e, raw)
         com.reel.tv.Perf.step("search")
         // The cache check never holds things up for long: unknown links just stay unknown.
         val checked = kotlinx.coroutines.withTimeoutOrNull(1_500) { Debrid.markCached(raw) } ?: raw
@@ -86,6 +93,9 @@ object Launcher {
         bg.launch { runCatching { get(t, s, e) } }
     }
     private fun key(t: Title, s: Int?, e: Int?) = "${t.key}:$s:$e"
+
+    /** Drops what was found, so the next look-up starts again. */
+    fun forget(t: Title, s: Int?, e: Int?) { cache.remove(key(t, s, e)) }
 
     /** Sources found in the last 10 minutes (the info page looks them up in advance so Play is instant). */
     fun cached(t: Title, s: Int?, e: Int?): Found? =

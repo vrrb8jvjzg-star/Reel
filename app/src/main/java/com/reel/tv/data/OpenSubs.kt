@@ -53,6 +53,22 @@ object OpenSubs {
         return parseSrt(Http.get(link))
     }
 
+    /**
+     * Which episode a file really is, going by its contents and not its name: subtitles are filed under a fingerprint
+     * of the exact file. Only an answer when at least two agree and none says otherwise.
+     */
+    suspend fun trueEpisode(hash: String, imdb: String): Pair<Int, Int>? {
+        if (!enabled) return null
+        val r = Http.send("GET", "$API/subtitles?moviehash=$hash", null, headers())
+        if (r.code !in 200..299) return null
+        val show = imdb.removePrefix("tt").toLongOrNull() ?: return null
+        val said = JSONObject(r.body).optJSONArray("data")?.objects().orEmpty().mapNotNull { it.optJSONObject("attributes") }
+            .filter { it.optBoolean("moviehash_match") }.mapNotNull { it.optJSONObject("feature_details") }
+            .filter { it.optLong("parent_imdb_id") == show && it.optInt("episode_number") > 0 }
+            .map { it.optInt("season_number") to it.optInt("episode_number") }
+        return said.firstOrNull()?.takeIf { said.size >= 2 && said.distinct().size == 1 }
+    }
+
     private val timeRe = Regex("""(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)""")
 
     fun parseSrt(text: String): List<Cue> {

@@ -19,7 +19,7 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 @OptIn(UnstableApi::class)
 internal class FilmLoadControl private constructor(private val pool: DefaultAllocator, private val targetBytes: Int) : DefaultLoadControl(
     pool,
-    /* min */ 30_000, 30_000, /* max */ 120_000, 120_000,
+    /* min: topped up all the time, not left to run down */ 90_000, 90_000, /* max */ 120_000, 120_000,
     /* start */ 1_000, 1_000, /* after running dry */ 2_500, 2_500,
     targetBytes, false, false, /* behind */ 0, false,
 ) {
@@ -54,7 +54,7 @@ internal class FilmLoadControl private constructor(private val pool: DefaultAllo
     companion object {
         fun create(): FilmLoadControl {
             // As far ahead as this TV's memory comfortably allows (the biggest files fill 64 MB in about 7 seconds).
-            val bytes = (Runtime.getRuntime().maxMemory() / 5).coerceIn(64L * 1024 * 1024, 96L * 1024 * 1024).toInt()
+            val bytes = (Runtime.getRuntime().maxMemory() / 4).coerceIn(64L * 1024 * 1024, 128L * 1024 * 1024).toInt()
             return FilmLoadControl(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), bytes)
         }
     }

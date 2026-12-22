@@ -263,10 +263,18 @@ internal class NativeHomeView(
     fun setData(m: List<Title>, s: List<Title>, c: List<ContinueItem>, rot: List<Title>, more: List<Pair<String, List<Title>>> = emptyList()) =
         submit(Data(m, s, c, rot, more))
 
+    private var continueAt = 0L
+
     /** Continue Watching on its own, straight from the library, so it's brought up to date while a film covers Home. */
     fun setContinue(c: List<ContinueItem>) {
         val base = pendingData ?: shownData ?: return
         if (c == base.c) return
+        // Behind a playing film only the progress moves on, every few seconds: once a minute is plenty (and once more
+        // as the film closes).
+        val now = SystemClock.uptimeMillis()
+        if (TrailerPlayers.filmPlaying && now - continueAt < 60_000 && c.size == base.c.size &&
+            c.indices.all { c[it].title.key == base.c[it].title.key && c[it].season == base.c[it].season && c[it].episode == base.c[it].episode }) return
+        continueAt = now
         submit(Data(base.m, base.s, c, base.rot, base.more))
     }
 

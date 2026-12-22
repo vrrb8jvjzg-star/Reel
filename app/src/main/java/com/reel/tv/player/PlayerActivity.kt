@@ -339,6 +339,8 @@ class PlayerActivity : ComponentActivity() {
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             val b = state == Player.STATE_BUFFERING
+            if (b && lastState == Player.STATE_READY) pauseBegan() else if (!b) pauseOver()
+            lastState = state
             bufferingSince = if (!b) 0L else if (bufferingSince == 0L) SystemClock.elapsedRealtime() else bufferingSince
             if (overlay.value.buffering != b) overlay.value = overlay.value.copy(buffering = b)
             if (state == Player.STATE_READY) com.reel.tv.Perf.step("ready")
@@ -377,6 +379,7 @@ class PlayerActivity : ComponentActivity() {
                 // Mid-film network blip: try the same link once from where we were.
                 retriedSameSource = true
                 troubleAt = SystemClock.elapsedRealtime()
+                pausesNet++; storePauses()
                 flash("Connection Dropped, Reconnecting…")
                 jumpTo(lastPos)
                 player.prepare()
@@ -414,6 +417,7 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         sourceIndex = i
         startPos = startMs
+        quietAt = SystemClock.elapsedRealtime()
         playedOnThisSource = false
         retriedSameSource = false
         freshLinkTried = false
@@ -454,6 +458,67 @@ class PlayerActivity : ComponentActivity() {
         .setMediaMetadata(MediaMetadata.Builder().setTitle(req?.displayTitle).build())
         .build()
 
+    // ---- the wrong episode
+
+    /** Where this film or episode was opened: a wrong link's own position means nothing for the right one. */
+    private var openedAt = 0L
+
+    /** This link isn't what it says it is: never offered for this again, and the next one starts from the beginning. */
+    private fun wrongLink(said: String? = null) {
+        val r = req ?: return
+        val src = r.sources.getOrNull(sourceIndex) ?: return
+        com.reel.tv.data.WrongLinks.mark(r.title, r.season, r.episode, src)
+        Launcher.forget(r.title, r.season, r.episode)
+        val left = com.reel.tv.data.WrongLinks.filter(r.title, r.season, r.episode, r.sources)
+        hud.value = hud.value.copy(panel = null, zone = HudZone.HIDDEN)
+        if (left.isEmpty()) { showNoStream(); return }
+        req = r.copy(sources = left)
+        attempts = 0
+        fractionSeekDone = false
+        lastPos = openedAt
+        flash(said ?: "Trying Another Link")
+        switchTo(if (sourceIndex < left.size) sourceIndex else 0, openedAt)
+    }
+
+    // ---- why it paused
+
+    private var lastState = Player.STATE_IDLE
+    /** Last jump or change of link: a wait straight after one is expected, so it isn't counted. */
+    private var quietAt = 0L
+    private var pausesNet = 0
+    private var pausesTv = 0
+    private var longestPause = 0L
+    private var pauseAt = 0L
+
+    /** It stopped by itself. With video still in hand the TV couldn't keep up; with none, it hadn't arrived in time. */
+    private fun pauseBegan() {
+        val now = SystemClock.elapsedRealtime()
+        if (!playedOnThisSource || switching || !player.playWhenReady || hud.value.panel != null || now - quietAt < 5_000) return
+        pauseAt = now
+        if (player.totalBufferedDuration > 1_000) pausesTv++ else pausesNet++
+    }
+
+    private fun pauseOver() {
+        if (pauseAt == 0L) return
+        longestPause = maxOf(longestPause, SystemClock.elapsedRealtime() - pauseAt)
+        pauseAt = 0L
+        storePauses()
+    }
+
+    private fun pauseText() = "${pausesNet + pausesTv} · Internet $pausesNet, TV $pausesTv" +
+        if (longestPause > 0) String.format(java.util.Locale.UK, " · Longest %.1fs", longestPause / 1000.0) else ""
+
+    private fun storePauses() {
+        val r = req ?: return
+        Prefs.storeLookup("pauses", (if (r.isEpisode) "S${r.season}:E${r.episode}" else r.title.name) + " · " + pauseText())
+    }
+
+    private fun pauseItem() = PanelItem(
+        "Pauses While Playing",
+        sub = (if (pausesNet + pausesTv > 0) pauseText() else "None So Far" + (Prefs.lookup("pauses")?.let { " · Last: $it" } ?: "")) +
+            " · ${player.totalBufferedDuration / 1000}s Loaded Ahead",
+    )
+
     // ---- keeping it going
 
     /** When the current wait began (0 = not waiting). */
@@ -492,6 +557,7 @@ class PlayerActivity : ComponentActivity() {
             } catch (c: CancellationException) { throw c } catch (_: Exception) { null }
             if (released || switching || sourceIndex != i) return@launch
             if (url == null) { sourceFailed("no new link"); return@launch }
+            quietAt = SystemClock.elapsedRealtime()
             matchedFor = url // the same file: its subtitles are already matched
             player.setMediaItem(mediaItem(url), at)
             player.prepare()
@@ -505,6 +571,7 @@ class PlayerActivity : ComponentActivity() {
      * good part of the wait. Short steps stay close to what you asked for, and skips and resumes are exact.
      */
     private fun jumpTo(ms: Long, scrub: Boolean = false) {
+        quietAt = SystemClock.elapsedRealtime()
         val by = ms - player.currentPosition
         player.setSeekParameters(when {
             !scrub -> androidx.media3.exoplayer.SeekParameters.EXACT
@@ -602,6 +669,7 @@ class PlayerActivity : ComponentActivity() {
         pendingSubLabel = selected?.takeIf { it.contains("OpenSubtitles") }
         val item = MediaItem.Builder().setUri(uri).setSubtitleConfigurations(subtitleConfigs(r))
             .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build()).build()
+        quietAt = SystemClock.elapsedRealtime()
         player.setMediaItem(item, pos)
         player.prepare()
     }
@@ -623,6 +691,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             val hs = withContext(Dispatchers.IO) { SubHash.of(url) } ?: return@launch
             fileKey = "${hs.first}:${hs.second}"
+            checkEpisode(url, hs.first)
             val saved = Prefs.lookup("suboff:$fileKey")?.toLongOrNull() ?: 0L
             val matched = withContext(Dispatchers.IO) {
                 runCatching { com.reel.tv.data.Addons.subtitles(r.title.type, r.imdbId, r.season, r.episode, hs.first, hs.second) }.getOrDefault(emptyList())
@@ -640,6 +709,20 @@ class PlayerActivity : ComponentActivity() {
             val onOnline = subtitleOptions().any { it.label.contains("OpenSubtitles") && it.group?.isTrackSelected(it.trackIndex) == true }
             reloadSubs(if (onOnline) "OpenSubtitles 1" else null)
             if (saved != 0L) flash("Subtitle Timing: ${fmtOffset()} (Remembered)")
+        }
+    }
+
+    /** The file's contents are known to be a different episode, whatever its name says: on to the next link. */
+    private fun checkEpisode(url: String, hash: String) {
+        val r = req ?: return
+        val s = r.season ?: return
+        val e = r.episode ?: return
+        lifecycleScope.launch {
+            val real = withContext(Dispatchers.IO) { runCatching { com.reel.tv.data.OpenSubs.trueEpisode(hash, r.imdbId) }.getOrNull() } ?: return@launch
+            val now = req ?: return@launch
+            if (real == (s to e) || released || switching || now.season != s || now.episode != e || matchedFor != url) return@launch
+            if (player.currentPosition - startPos > 60_000) return@launch // watched this long: it must be right
+            wrongLink("That Link Was S${real.first}:E${real.second}, Trying Another")
         }
     }
 
@@ -783,6 +866,8 @@ class PlayerActivity : ComponentActivity() {
         val gen = ++generation
         autoSkipped.clear()
         fractionSeekDone = false
+        openedAt = Library.resumePosition(r.title, r.season, r.episode)
+        pausesNet = 0; pausesTv = 0; longestPause = 0L; pauseAt = 0L
         segments = emptyList()
         nextEp = null
         upNextDismissed = false
@@ -1532,6 +1617,8 @@ class PlayerActivity : ComponentActivity() {
             t("Downmix Surround Sound To Stereo", Prefs.downmixStereo, "Every Track Decoded And Folded To Two Channels") {
                 Prefs.downmixStereo = it; rebuildPlayer()
             },
+            PanelItem(if (req?.isEpisode == true) "Wrong Episode" else "Wrong Film", sub = "Try Another Link And Never Use This One Again", action = { wrongLink() }),
+            pauseItem(),
         )
     }
 
@@ -1752,6 +1839,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (isFinishing) com.reel.tv.ui.TrailerPlayers.filmPlaying = false // Home takes the final position
         if (req != null && !switching) {
             saveProgress()
             scrobble("stop")

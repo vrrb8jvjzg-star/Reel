@@ -25,8 +25,12 @@ internal object PicWarm {
     /** A picture saved to storage without being decoded: no work for the processor, nothing pushed out of memory. */
     private val skipDecode = Decoder.Factory { _, _, _ -> Decoder { DecodeResult(ColorDrawable(0), false) } }
 
+    /** While a film plays, the connection is all its own: anything fetched ahead waits. */
+    private suspend fun afterFilm() { while (TrailerPlayers.filmPlaying) kotlinx.coroutines.delay(2_000) }
+
     suspend fun toDisk(ctx: Context, url: String?) {
         if (url == null) return
+        afterFilm()
         gate.withPermit {
             runCatching {
                 coil.Coil.imageLoader(ctx).execute(
@@ -43,7 +47,7 @@ internal object PicWarm {
     fun wideRequest(ctx: Context, t: Title): ImageRequest = ImageRequest.Builder(ctx)
         .data(Tmdb.img(t.backdrop ?: t.poster, "w1280")).size(WIDE_SIZE).build()
 
-    suspend fun toMemory(ctx: Context, r: ImageRequest) { gate.withPermit { runCatching { coil.Coil.imageLoader(ctx).execute(r) } } }
+    suspend fun toMemory(ctx: Context, r: ImageRequest) { afterFilm(); gate.withPermit { runCatching { coil.Coil.imageLoader(ctx).execute(r) } } }
 
     /** Everything a row shows with [target] selected, decoded and ready; gives up waiting after [maxMs]. */
     suspend fun rowReady(ctx: Context, items: List<Title>, target: Int, maxMs: Long) {
