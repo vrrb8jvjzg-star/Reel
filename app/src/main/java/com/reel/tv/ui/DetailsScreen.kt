@@ -100,7 +100,7 @@ internal object ShowWarm {
                         next = p.next?.takeIf { Tmdb.aired(t.tmdbId, it.first, it.second) }?.let { EpTarget(it.first, it.second, it.third) }
                             // Trakt goes by the listed date too, so an episode released ahead of it is looked for here.
                             ?: p.watched.maxWithOrNull(compareBy({ it.first }, { it.second }))?.let { (s, e) -> Tmdb.nextEpisode(t.tmdbId, s, e) }
-                                ?.takeIf { (it.season to it.number) !in p.watched }?.let { EpTarget(it.season, it.number, it.name) }
+                                ?.takeIf { (it.season to it.number) !in p.watched && !Library.isWatched(t, it.season, it.number) }?.let { EpTarget(it.season, it.number, it.name) }
                     }
                 }
                 val cw = Library.continueFor(t)
