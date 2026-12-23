@@ -253,20 +253,23 @@ object Tmdb {
             )
         }
 
-    /** True once (season, episode) has actually aired. */
-    suspend fun aired(id: Int, season: Int, episode: Int): Boolean {
-        val today = java.time.LocalDate.now().toString()
-        val e = runCatching { season(id, season) }.getOrNull()?.firstOrNull { it.number == episode } ?: return false
-        return e.airDate != null && e.airDate <= today
+    /** Out: its date has come, or (with [early]) it was released ahead of it. See [EarlyRelease]. */
+    private suspend fun isOut(id: Int, eps: List<Episode>, e: Episode, early: Boolean): Boolean {
+        val date = e.airDate ?: return false
+        return date <= java.time.LocalDate.now().toString() || (early && EarlyRelease.isOut(id, eps, e))
     }
 
-    /** The episode after (season, episode), or null if this was the last aired one. */
-    suspend fun nextEpisode(id: Int, season: Int, episode: Int): Episode? {
-        val today = java.time.LocalDate.now().toString()
-        fun aired(e: Episode) = e.airDate != null && e.airDate <= today
-        runCatching { season(id, season) }.getOrNull()
-            ?.firstOrNull { it.number == episode + 1 }?.let { return if (aired(it)) it else null }
-        return runCatching { season(id, season + 1) }.getOrNull()
-            ?.firstOrNull { it.number == 1 }?.takeIf { aired(it) }
+    /** True once (season, episode) is actually out. */
+    suspend fun aired(id: Int, season: Int, episode: Int): Boolean {
+        val eps = runCatching { season(id, season) }.getOrNull() ?: return false
+        return isOut(id, eps, eps.firstOrNull { it.number == episode } ?: return false, true)
+    }
+
+    /** The episode after (season, episode), or null if this was the last one out. */
+    suspend fun nextEpisode(id: Int, season: Int, episode: Int, early: Boolean = true): Episode? {
+        val eps = runCatching { season(id, season) }.getOrNull()
+        eps?.firstOrNull { it.number == episode + 1 }?.let { return if (isOut(id, eps, it, early)) it else null }
+        val after = runCatching { season(id, season + 1) }.getOrNull() ?: return null
+        return after.firstOrNull { it.number == 1 }?.takeIf { isOut(id, after, it, early) }
     }
 }

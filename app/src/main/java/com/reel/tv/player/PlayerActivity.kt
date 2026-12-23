@@ -878,8 +878,13 @@ class PlayerActivity : ComponentActivity() {
         }
         if (r.season != null && r.episode != null) {
             lifecycleScope.launch {
-                val n = runCatching { Tmdb.nextEpisode(r.title.tmdbId, r.season, r.episode) }.getOrNull()
+                val n = runCatching { Tmdb.nextEpisode(r.title.tmdbId, r.season, r.episode, early = false) }.getOrNull()
                 if (gen == generation) nextEp = n
+                if (n != null) return@launch
+                // By its date there isn't one yet; it may be out all the same. Looked into once this one is playing well.
+                delay(20_000)
+                val e = runCatching { Tmdb.nextEpisode(r.title.tmdbId, r.season, r.episode) }.getOrNull()
+                if (gen == generation) nextEp = e
             }
         }
         subCreditsMs = null
@@ -1656,7 +1661,7 @@ class PlayerActivity : ComponentActivity() {
                     "${ep.number}. ${ep.name}",
                     sub = listOfNotNull(
                         ep.runtime?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
-                        ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, yyyy", Locale.UK)) }.getOrDefault(d) },
+                        if (com.reel.tv.data.EarlyRelease.known(r.title.tmdbId, ep.season, ep.number) && (ep.airDate ?: "") > java.time.LocalDate.now().toString()) "Out Now" else ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, yyyy", Locale.UK)) }.getOrDefault(d) },
                         if (current) "Now Playing" else null,
                     ).joinToString(" · ") + (if (ep.overview.isNotBlank()) "\n${ep.overview}" else ""),
                     image = Tmdb.img(ep.still, "w300"),

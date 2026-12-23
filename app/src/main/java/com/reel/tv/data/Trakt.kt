@@ -318,6 +318,9 @@ object Trakt {
                 val imdb = t.imdbId ?: return@runCatching null
                 val p = showProgress(imdb) ?: return@runCatching null
                 val next = p.next?.takeIf { (s, e, _) -> Tmdb.aired(w.title.tmdbId, s, e) }
+                    // Out ahead of its listed date, which is all Trakt goes by.
+                    ?: Tmdb.nextEpisode(w.title.tmdbId, w.season!!, w.episode!!)?.takeIf { (it.season to it.number) !in p.watched }
+                        ?.let { Triple(it.season, it.number, it.name) }
                 ShowState(t.title, w.at, w.season!! to w.episode!!, next, p.watched)
             }.getOrNull()
         }

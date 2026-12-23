@@ -98,6 +98,9 @@ internal object ShowWarm {
                     Trakt.showProgress(imdb)?.let { p ->
                         Library.setTraktWatched(t, p.watched)
                         next = p.next?.takeIf { Tmdb.aired(t.tmdbId, it.first, it.second) }?.let { EpTarget(it.first, it.second, it.third) }
+                            // Trakt goes by the listed date too, so an episode released ahead of it is looked for here.
+                            ?: p.watched.maxWithOrNull(compareBy({ it.first }, { it.second }))?.let { (s, e) -> Tmdb.nextEpisode(t.tmdbId, s, e) }
+                                ?.takeIf { (it.season to it.number) !in p.watched }?.let { EpTarget(it.season, it.number, it.name) }
                     }
                 }
                 val cw = Library.continueFor(t)
@@ -342,7 +345,7 @@ private fun EpisodesView(
                             ep, selected = selEp == ep.number || ep.number == preOpen, watched = bump.let { watched(ep) },
                             progress = Library.fraction(title, ep.season, ep.number),
                             still = Tmdb.img(ep.still, "w300") ?: Tmdb.img(title.backdrop, "w300"),
-                            date = ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(dateFmt) }.getOrDefault(d) },
+                            date = if (com.reel.tv.data.EarlyRelease.known(title.tmdbId, ep.season, ep.number) && (ep.airDate ?: "") > java.time.LocalDate.now().toString()) "Out Now" else ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(dateFmt) }.getOrDefault(d) },
                             fr = epFr[ep.number],
                             onFocus = {
                                 anyFocused = true
