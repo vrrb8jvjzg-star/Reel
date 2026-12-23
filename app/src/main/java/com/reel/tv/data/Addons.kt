@@ -3,6 +3,7 @@ package com.reel.tv.data
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import java.net.URI
 
 /**
@@ -14,8 +15,12 @@ object Addons {
 
     private fun id(imdb: String, s: Int?, e: Int?) = if (s != null && e != null) "$imdb:$s:$e" else imdb
 
+    /** Link finders carry on here after the search has been answered, so what the slow ones find isn't lost. */
+    private val finders = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** [onLate] is given the full list if some finders were still looking when this returned. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    suspend fun streams(type: MediaType, imdb: String, s: Int?, e: Int?): List<Source> = coroutineScope {
+    suspend fun streams(type: MediaType, imdb: String, s: Int?, e: Int?, onLate: (suspend (List<Source>) -> Unit)? = null): List<Source> = coroutineScope {
         // Each line is either a Stremio addon or a DebridStream-style scraper list (a .json file of addon endpoints).
         val builtIn = Scrapers.active.map { it.name to Scrapers.endpoint(it, type.stremio, id(imdb, s, e)) }
         val endpoints = builtIn + Prefs.addonList.flatMap { line ->
@@ -23,7 +28,7 @@ object Addons {
             else listOf(addonHost(line) to "$line/stream/${type.stremio}/${id(imdb, s, e)}.json")
         }
         val jobs = endpoints.map { (name, url) ->
-            async {
+            finders.async {
                 runCatching { fetch(url, name) }
                     .onSuccess { Scrapers.report(name, it.size, null) }
                     .onFailure { Scrapers.report(name, 0, it.message ?: "failed") }
@@ -34,20 +39,27 @@ object Addons {
         // soon as a link matching your top filter preferences is in (4K/HDR/audio as set). Otherwise keep waiting,
         // up to 7s in all, for one to turn up; after that use the best of what's arrived.
         fun done() = jobs.filter { it.isCompleted }.flatMap { runCatching { it.getCompleted() }.getOrDefault(emptyList()) }
-        // Timing: stop at 1.2s if a link at your best allowed quality is in; otherwise at 2s with whatever
-        // matches your filters (a show that's only 1080p doesn't wait for a 4K that will never come); only if
+        // Timing: stop at 1.2s if a link at your best allowed quality is in; otherwise at 3.5s with whatever
+        // matches your filters (2s cut off slower finders that had the 4K); only if
         // nothing at all has arrived does it keep waiting for the first link.
         fun anyVisible() = done().any { Ranker.visible(it) }
         if (kotlinx.coroutines.withTimeoutOrNull(1_200) { jobs.awaitAll() } == null && !done().any { Ranker.ideal(it) }) {
-            if (kotlinx.coroutines.withTimeoutOrNull(800) { jobs.awaitAll() } == null && !anyVisible()) {
+            if (kotlinx.coroutines.withTimeoutOrNull(2_300) {
+                    while (jobs.any { !it.isCompleted } && !done().any { Ranker.ideal(it) }) kotlinx.coroutines.delay(100)
+                } == null && !anyVisible()) {
                 kotlinx.coroutines.withTimeoutOrNull(8_000) {
                     while (!anyVisible() && jobs.any { !it.isCompleted }) kotlinx.coroutines.delay(100)
                 }
             }
         }
-        val got = done().filterNot { looksLikeTrailer(it, type) }
-        jobs.forEach { if (!it.isCompleted) it.cancel() }
-        got.distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
+        fun tidy(l: List<Source>) = l.filterNot { looksLikeTrailer(it, type) }.distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
+        val complete = jobs.all { it.isCompleted }
+        val got = tidy(done())
+        if (!complete) {
+            if (onLate == null) jobs.forEach { it.cancel() }
+            else finders.launch { val all = tidy(jobs.awaitAll().flatten()); if (all.size > got.size) runCatching { onLate(all) } }
+        }
+        got
     }
 
     /**

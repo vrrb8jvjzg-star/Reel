@@ -97,15 +97,15 @@ internal object ShowWarm {
                 if (Prefs.traktLinked) d.imdbId?.let { imdb ->
                     Trakt.showProgress(imdb)?.let { p ->
                         Library.setTraktWatched(t, p.watched)
-                        next = p.next?.takeIf { Tmdb.aired(t.tmdbId, it.first, it.second) }?.let { EpTarget(it.first, it.second, it.third) }
+                        next = p.next?.takeIf { Tmdb.aired(t.tmdbId, it.first, it.second, wait = false) }?.let { EpTarget(it.first, it.second, it.third) }
                             // Trakt goes by the listed date too, so an episode released ahead of it is looked for here.
-                            ?: p.watched.maxWithOrNull(compareBy({ it.first }, { it.second }))?.let { (s, e) -> Tmdb.nextEpisode(t.tmdbId, s, e) }
+                            ?: p.watched.maxWithOrNull(compareBy({ it.first }, { it.second }))?.let { (s, e) -> Tmdb.nextEpisode(t.tmdbId, s, e, wait = false) }
                                 ?.takeIf { (it.season to it.number) !in p.watched && !Library.isWatched(t, it.season, it.number) }?.let { EpTarget(it.season, it.number, it.name) }
                     }
                 }
                 val cw = Library.continueFor(t)
                 val aired = if (cw?.season != null && cw.episode != null)
-                    mapOf((cw.season to cw.episode) to Tmdb.aired(t.tmdbId, cw.season, cw.episode)) else emptyMap()
+                    mapOf((cw.season to cw.episode) to Tmdb.aired(t.tmdbId, cw.season, cw.episode, wait = false)) else emptyMap()
                 State(System.currentTimeMillis(), next, aired).also { cache[t.key] = it }
             }.also { job -> job.invokeOnCompletion { running.remove(t.key) } }
         }.await()

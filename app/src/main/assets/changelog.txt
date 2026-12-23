@@ -1,4 +1,5 @@
-## Episodes Released All At Once
-- Shows Released In One Go But Listed Weekly (Like Sweetpea) No Longer Hold Back Later Episodes
-- Next Episode, Continue Watching And Resume Move On To Any Episode That's Really Out
-- Those Episodes Say Out Now Instead Of A Future Date
+## Links
+- Fixed: 4K Links Could Go Missing After The Last Update, Leaving Only 1080p
+- Slower Link Finders Get More Time When No 4K Has Turned Up Yet
+- Anything Found Late Is Added To The List Instead Of Being Lost
+- Checking For Episodes Released Early No Longer Gets In The Way Of Finding Links

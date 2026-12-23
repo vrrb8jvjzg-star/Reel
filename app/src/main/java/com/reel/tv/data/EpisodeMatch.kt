@@ -6,6 +6,7 @@ object EpisodeMatch {
     private val se = Regex("""(?i)(?<![a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})(?!\d)((?:[ ._-]*e\d{1,3}(?!\d)|-\d{1,2}(?![0-9a-z]))*)""")
     // 1x05
     private val x = Regex("""(?i)(?<![a-z0-9])(\d{1,2})x(?!26[45])(\d{2,3})(?!\d)""")
+    private val between = Regex("""(?i)[ ._]*(?:-|–|~|to)[ ._]*""")
     private val num = Regex("""\d+""")
     private val seasonFolder = Regex("""(?i)(?<![a-z0-9])(?:season|series|s)[ ._-]*0*(\d{1,2})(?!\d)""")
     private val sample = Regex("""(?i)(?<![a-z])(sample|trailer|extras?|featurettes?|bonus|deleted|behind the scenes)(?![a-z])""")
@@ -13,6 +14,12 @@ object EpisodeMatch {
     /** Every (season, episode) a name mentions; a double episode or a range counts as all of them. */
     fun named(text: String): Set<Pair<Int, Int>> {
         val out = HashSet<Pair<Int, Int>>()
+        // "S02E01-S02E06": everything in between as well.
+        se.findAll(text).toList().zipWithNext().forEach { (a, b) ->
+            val s = a.groupValues[1].toInt(); val from = a.groupValues[2].toInt(); val to = b.groupValues[2].toInt()
+            if (s == b.groupValues[1].toInt() && to in from..(from + 60) && between.matches(text.substring(a.range.last + 1, b.range.first)))
+                (from..to).forEach { out += s to it }
+        }
         se.findAll(text).forEach { m ->
             val s = m.groupValues[1].toInt()
             val first = m.groupValues[2].toInt()

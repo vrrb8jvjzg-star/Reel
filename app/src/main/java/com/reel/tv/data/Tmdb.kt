@@ -254,22 +254,22 @@ object Tmdb {
         }
 
     /** Out: its date has come, or (with [early]) it was released ahead of it. See [EarlyRelease]. */
-    private suspend fun isOut(id: Int, eps: List<Episode>, e: Episode, early: Boolean): Boolean {
+    private suspend fun isOut(id: Int, eps: List<Episode>, e: Episode, early: Boolean, wait: Boolean = true): Boolean {
         val date = e.airDate ?: return false
-        return date <= java.time.LocalDate.now().toString() || (early && EarlyRelease.isOut(id, eps, e))
+        return date <= java.time.LocalDate.now().toString() || (early && if (wait) EarlyRelease.isOut(id, eps, e) else EarlyRelease.peek(id, eps, e))
     }
 
     /** True once (season, episode) is actually out. */
-    suspend fun aired(id: Int, season: Int, episode: Int): Boolean {
+    suspend fun aired(id: Int, season: Int, episode: Int, wait: Boolean = true): Boolean {
         val eps = runCatching { season(id, season) }.getOrNull() ?: return false
-        return isOut(id, eps, eps.firstOrNull { it.number == episode } ?: return false, true)
+        return isOut(id, eps, eps.firstOrNull { it.number == episode } ?: return false, true, wait)
     }
 
     /** The episode after (season, episode), or null if this was the last one out. */
-    suspend fun nextEpisode(id: Int, season: Int, episode: Int, early: Boolean = true): Episode? {
+    suspend fun nextEpisode(id: Int, season: Int, episode: Int, early: Boolean = true, wait: Boolean = true): Episode? {
         val eps = runCatching { season(id, season) }.getOrNull()
-        eps?.firstOrNull { it.number == episode + 1 }?.let { return if (isOut(id, eps, it, early)) it else null }
+        eps?.firstOrNull { it.number == episode + 1 }?.let { return if (isOut(id, eps, it, early, wait)) it else null }
         val after = runCatching { season(id, season + 1) }.getOrNull() ?: return null
-        return after.firstOrNull { it.number == 1 }?.takeIf { isOut(id, after, it, early) }
+        return after.firstOrNull { it.number == 1 }?.takeIf { isOut(id, after, it, early, wait) }
     }
 }

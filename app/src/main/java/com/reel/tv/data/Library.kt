@@ -309,21 +309,23 @@ object Library {
         val bad = continueWatching.value.filter { c ->
             c.upNext && c.season != null && c.episode != null &&
                 runCatching { !Tmdb.aired(c.title.tmdbId, c.season, c.episode) }.getOrDefault(false)
-        }.map { it.title.key }.toSet()
-        if (bad.isNotEmpty()) {
-            continueWatching.value.filter { it.title.key in bad }.forEach { c -> wait(c.title, c.season!!, c.episode!! - 1) }
-            continueWatching.value = continueWatching.value.filterNot { it.title.key in bad }
+        }.map { Triple(it.title.key, it.season, it.episode) }.toSet()
+        // Looking can take a while: only entries that are still as they were are dropped.
+        fun isBad(c: ContinueItem) = c.upNext && Triple(c.title.key, c.season, c.episode) in bad
+        if (continueWatching.value.any(::isBad)) {
+            continueWatching.value.filter(::isBad).forEach { c -> wait(c.title, c.season!!, c.episode!! - 1) }
+            continueWatching.value = continueWatching.value.filterNot(::isBad)
             persist()
         }
         checkWaiting()
     }
 
     /** Puts shows back into Continue Watching (at the front) once their next episode has come out. */
-    private suspend fun checkWaiting() {
+    suspend fun checkWaiting() {
         val ready = waiting.toList().mapNotNull { w ->
             val n = runCatching { Tmdb.nextEpisode(w.title.tmdbId, w.season!!, w.episode!!) }.getOrNull() ?: return@mapNotNull null
-            ContinueItem(w.title, n.season, n.number, n.name, 0, 0, System.currentTimeMillis(), upNext = true)
-        }
+            ContinueItem(w.title, n.season, n.number, n.name, 0, 0, System.currentTimeMillis(), upNext = true) to w
+        }.filter { (_, w) -> waiting.any { it === w || (it.title.key == w.title.key && it.season == w.season && it.episode == w.episode) } }.map { it.first }
         if (ready.isEmpty()) return
         val keys = ready.map { it.title.key }.toSet()
         waiting.removeAll { it.title.key in keys }

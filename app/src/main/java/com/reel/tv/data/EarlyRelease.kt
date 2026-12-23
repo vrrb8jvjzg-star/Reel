@@ -1,5 +1,6 @@
 package com.reel.tv.data
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -15,6 +16,15 @@ object EarlyRelease {
 
     /** Already known to be out, whatever its date says (no look-up). */
     fun known(id: Int, s: Int, e: Int): Boolean = Prefs.lookup(key(id, s, e)) == "out"
+
+    private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** What's known now, with no waiting; if it isn't known, it's looked into quietly and Continue Watching catches up. */
+    fun peek(id: Int, eps: List<Episode>, ep: Episode): Boolean {
+        if (known(id, ep.season, ep.number)) return true
+        if (!recentlyNo(id, ep)) bg.launch { runCatching { if (isOut(id, eps, ep)) Library.checkWaiting() } }
+        return false
+    }
 
     /** [eps] is the whole season; [ep] is dated in the future. */
     suspend fun isOut(id: Int, eps: List<Episode>, ep: Episode): Boolean {
@@ -41,7 +51,11 @@ object EarlyRelease {
 
     private suspend fun look(id: Int, ep: Episode): Boolean {
         val imdb = runCatching { (Tmdb.cachedDetails(id, MediaType.TV) ?: Tmdb.details(id, MediaType.TV)).imdbId }.getOrNull() ?: return false
-        val found = try { Addons.streams(MediaType.TV, imdb, ep.season, ep.number) }
+        // Never alongside a search you're waiting on (it slowed that one down and cost it the 4K links), and spaced
+        // out so the finders aren't asked for a lot at once.
+        kotlinx.coroutines.delay(4_000)
+        while (Launcher.busy) kotlinx.coroutines.delay(1_000)
+        val found = Launcher.cachedLinks(id, ep.season, ep.number) ?: try { Addons.streams(MediaType.TV, imdb, ep.season, ep.number) }
             catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (_: Exception) { return false }
         // Only copies that name this very episode and are big enough to be one.
         val named = found.filter {

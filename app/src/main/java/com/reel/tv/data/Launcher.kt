@@ -27,9 +27,34 @@ object Launcher {
         val imdb = d.imdbId ?: throw IllegalStateException("No IMDb id for ${t.name}, so addons can't find it")
         Ranker.runtimeMin = d.runtime ?: if (s != null) 50 else 120
         Ranker.isEpisode = s != null
-        val streams = async { if (!Prefs.hasLinkSources) emptyList() else Addons.streams(t.type, imdb, s, e) }
+        val answered = kotlinx.coroutines.CompletableDeferred<Found?>()
+        val streams = async {
+            // Finders that answer after we've moved on still count: the list kept for this title is completed with them.
+            Addons.streams(t.type, imdb, s, e) { all ->
+                val first = answered.await()
+                val full = Ranker.rank(Debrid.markCached(suitable(all, t, d, s, e)))
+                if (full.isNotEmpty() && full.size > (first?.sources?.size ?: 0))
+                    cache[key(t, s, e)] = System.currentTimeMillis() to Found(imdb, full, first?.subs ?: emptyList())
+            }
+        }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }
         var raw = streams.await()
+        raw = suitable(raw, t, d, s, e)
+        com.reel.tv.Perf.step("search")
+        // The cache check never holds things up for long: unknown links just stay unknown.
+        val checked = kotlinx.coroutines.withTimeoutOrNull(1_500) { Debrid.markCached(raw) } ?: raw
+        val ranked = Ranker.rank(checked)
+        if (ranked.isEmpty()) { answered.complete(null); throw NoStreamException() }
+        // Turn the top link into a playable address straight away, while the rest finishes.
+        Debrid.prewarm(ranked.firstOrNull(), s, e)
+        // Subtitles never hold up playback: whatever has arrived within half a second goes with it.
+        val subList = kotlinx.coroutines.withTimeoutOrNull(500) { subs.await() } ?: emptyList<Sub>().also { subs.cancel() }
+        Found(imdb, ranked, subList).also { cache[key(t, s, e)] = System.currentTimeMillis() to it; answered.complete(it) }
+    }
+
+    /** Only links that are really for this film or episode. */
+    private fun suitable(found: List<Source>, t: Title, d: TitleDetails, s: Int?, e: Int?): List<Source> {
+        var raw = found
         // Still only in cinemas: anything that isn't a proper web or disc release is a recording or a fake.
         if (t.type == MediaType.MOVIE && d.cinemaOnly) raw = raw.filter { s ->
             ("WEB" in s.tags || "BLURAY" in s.tags || "REMUX" in s.tags) && "CAM" !in s.tags
@@ -58,16 +83,7 @@ object Launcher {
             if (right.isNotEmpty() || raw.size < 4) raw = right
         }
         raw = WrongLinks.filter(t, s, e, raw)
-        com.reel.tv.Perf.step("search")
-        // The cache check never holds things up for long: unknown links just stay unknown.
-        val checked = kotlinx.coroutines.withTimeoutOrNull(1_500) { Debrid.markCached(raw) } ?: raw
-        val ranked = Ranker.rank(checked)
-        if (ranked.isEmpty()) throw NoStreamException()
-        // Turn the top link into a playable address straight away, while the rest finishes.
-        Debrid.prewarm(ranked.firstOrNull(), s, e)
-        // Subtitles never hold up playback: whatever has arrived within half a second goes with it.
-        val subList = kotlinx.coroutines.withTimeoutOrNull(500) { subs.await() } ?: emptyList<Sub>().also { subs.cancel() }
-        Found(imdb, ranked, subList).also { cache[key(t, s, e)] = System.currentTimeMillis() to it }
+        return raw
     }
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Found>>()
@@ -92,6 +108,12 @@ object Launcher {
         if (cached(t, s, e) != null) return
         bg.launch { runCatching { get(t, s, e) } }
     }
+    fun cachedLinks(tvId: Int, s: Int, e: Int): List<Source>? =
+        cache["tv:$tvId:$s:$e"]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000 }?.second?.sources
+
+    /** A search you're waiting on is running. */
+    val busy: Boolean get() = inflight.isNotEmpty()
+
     private fun key(t: Title, s: Int?, e: Int?) = "${t.key}:$s:$e"
 
     /** Drops what was found, so the next look-up starts again. */
