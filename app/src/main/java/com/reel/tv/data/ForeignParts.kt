@@ -15,6 +15,9 @@ object ForeignParts {
         "ukrainian|urdu|uzbek|valyrian|vietnamese|welsh|xhosa|yiddish|yoruba|zulu|foreign language|foreign tongue|native language|" +
         "other language|alien language"
     private val foreign = Regex("""(?i)[\[(][^\])]*\b(?:$LANGS)\b[^\])]*[\])]""")
+    /** "[French music playing]", "[German accent]": a language is named but nobody's speaking it. */
+    private val notSpeech = Regex("""(?i)\b(accent|music|song|singing|sings|radio|anthem|opera|playing)\b""")
+    private fun isForeign(text: String) = foreign.findAll(text).any { !notSpeech.containsMatchIn(it.value) }
     private val english = Regex("""(?i)[\[(][^\])]*\b(?:in|speaking|speaks|continues in|resumes)\s+english\b[^\])]*[\])]""")
     private val anyTag = Regex("""[\[(][^\])]*[\])]""")
     private val speaker = Regex("""(?m)^(-?\s*)[A-Z][A-Z0-9 .'&#-]*:\s*""")
@@ -37,7 +40,7 @@ object ForeignParts {
             val follows = on && startMs - until <= CARRY_ON
             on = when {
                 english.containsMatchIn(text) -> false
-                foreign.containsMatchIn(text) -> { found = true; true }
+                isForeign(text) -> { found = true; true }
                 else -> follows
             }
             if (!on) return null
@@ -48,6 +51,9 @@ object ForeignParts {
         /** The subtitle on screen went away at [ms]. */
         fun gone(ms: Long) { if (on) until = ms }
     }
+
+    /** Another language is mentioned, but only as "[speaking Swedish]": what's said isn't given. */
+    fun untranslated(cues: List<OpenSubs.Cue>): Boolean = cues.any { isForeign(it.text) } && from(cues).isEmpty()
 
     fun from(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
         val r = Reader()

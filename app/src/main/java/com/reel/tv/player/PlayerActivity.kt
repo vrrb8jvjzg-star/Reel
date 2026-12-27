@@ -848,6 +848,7 @@ class PlayerActivity : ComponentActivity() {
         if (extFor == key || r.imdbId.isBlank()) return
         extFor = key
         extCues = emptyList()
+        extChecked = 0; extUntranslated = false; extLooking = true
         extJob?.cancel()
         if (overlay.value.subtitle != null) overlay.value = overlay.value.copy(subtitle = null)
         // Releases marked as having subtitles burned into the picture (HC / hardsub) never get ours on top.
@@ -864,16 +865,22 @@ class PlayerActivity : ComponentActivity() {
                 if (special.isNotEmpty()) { extCues = special; extFrom = "OpenSubtitles"; return@launch }
                 // None made specially: full subtitles that say where another language is spoken do the job.
                 delay(3_000) // ones matched to this exact copy have come in by now
-                val urls = req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }.take(5)
+                val urls = req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }.take(10)
                 for (u in urls) {
                     if (foreignReader.found) return@launch // the file's own do it already, and fit it exactly
-                    val found = withContext(Dispatchers.IO) {
-                        runCatching { com.reel.tv.data.ForeignParts.from(com.reel.tv.data.OpenSubs.parseSrt(com.reel.tv.data.Http.get(u, timeoutMs = 10_000))) }.getOrNull()
-                    }.orEmpty()
+                    val all = onlineCues(u)
+                    if (all.isEmpty()) continue
+                    val found = withContext(Dispatchers.Default) {
+                        if (com.reel.tv.data.ForeignParts.untranslated(all)) extUntranslated = true
+                        com.reel.tv.data.ForeignParts.from(all)
+                    }
+                    extChecked++
                     if (found.isNotEmpty()) { extCues = found; extFrom = "Full Subtitles Online"; return@launch }
                 }
+                extLooking = false
             }
             while (isActive) {
+                if (saying) { delay(200); continue }
                 val show = subChoice == SubChoice.FORCED && forcedOption() == null
                 val pos = player.currentPosition
                 val line = when {
@@ -914,7 +921,70 @@ class PlayerActivity : ComponentActivity() {
         foreignReader.found -> "Picked Out Of This File's Subtitles"
         extCues.isNotEmpty() -> "From $extFrom"
         quietSubs -> "Watching This File's Subtitles For Them"
-        else -> "None Found For This One"
+        extUntranslated -> "The Subtitles Say It's Foreign But Don't Translate It"
+        extLooking -> "Still Looking"
+        extChecked > 0 -> "Checked $extChecked Online, None Mark Foreign Speech"
+        else -> "No English Subtitles Found For This One"
+    }
+
+    private var extChecked = 0
+    private var extUntranslated = false
+    private var extLooking = false
+
+    // ---- "What Did They Say?"
+
+    private val onlineRead = LinkedHashMap<String, List<com.reel.tv.data.OpenSubs.Cue>>()
+
+    private suspend fun onlineCues(url: String): List<com.reel.tv.data.OpenSubs.Cue> = onlineRead[url] ?: withContext(Dispatchers.IO) {
+        runCatching { com.reel.tv.data.OpenSubs.parseSrt(com.reel.tv.data.Http.get(url, timeoutMs = 10_000)) }.getOrDefault(emptyList())
+    }.also { if (it.isNotEmpty()) { onlineRead[url] = it; while (onlineRead.size > 10) onlineRead.remove(onlineRead.keys.first()) } }
+
+    /** Full subtitles are up for a moment. */
+    private var saying = false
+    private var sayJob: kotlinx.coroutines.Job? = null
+
+    /** Goes back 15 seconds and plays that bit again with full English subtitles, then they go away by themselves. */
+    private fun whatDidTheySay() {
+        val at = player.currentPosition
+        val from = (at - 15_000).coerceAtLeast(0)
+        val source = sourceIndex
+        val episode = req?.episode
+        hud.value = hud.value.copy(panel = null, zone = HudZone.HIDDEN)
+        sayJob?.cancel()
+        sayJob = lifecycleScope.launch {
+            try {
+                val full = subChoice == SubChoice.ENGLISH || subChoice == SubChoice.SDH
+                var cues = emptyList<com.reel.tv.data.OpenSubs.Cue>()
+                if (!full && !quietSubs) {
+                    for (u in req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }.take(4)) {
+                        cues = onlineCues(u)
+                        if (cues.isNotEmpty()) break
+                    }
+                    if (cues.isEmpty()) { flash("No English Subtitles Found For This One"); return@launch }
+                }
+                jumpTo(from)
+                player.play()
+                if (full) return@launch
+                saying = true
+                if (quietSubs) playerView.subtitleView?.visibility = View.VISIBLE
+                delay(300)
+                while (isActive && !released && sourceIndex == source && req?.episode == episode) {
+                    val pos = player.currentPosition
+                    if (pos > at + 5_000 || pos < from - 5_000) break
+                    if (!quietSubs) {
+                        val line = cues.filter { pos >= it.startMs + subOffsetMs && pos <= it.endMs + subOffsetMs }.joinToString("\n") { it.text }.ifBlank { null }
+                        if (overlay.value.subtitle != line) overlay.value = overlay.value.copy(subtitle = line)
+                    }
+                    delay(100)
+                }
+            } finally {
+                if (saying) {
+                    saying = false
+                    if (quietSubs) playerView.subtitleView?.visibility = View.GONE
+                    if (overlay.value.subtitle != null) overlay.value = overlay.value.copy(subtitle = null)
+                }
+            }
+        }
     }
 
     private fun applySub(o: SubOption) {
@@ -1498,6 +1568,7 @@ class PlayerActivity : ComponentActivity() {
         val sizes = listOf("Small", "Medium", "Large", "Extra Large")
         fun on(o: SubOption) = !quietSubs && subChoice != SubChoice.FORCED && o.group?.isTrackSelected(o.trackIndex) == true
         return buildList {
+            add(PanelItem("What Did They Say?", "Back 15 Seconds With English Subtitles, Then Off Again", action = { whatDidTheySay() }))
             add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
                 Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
             }))
