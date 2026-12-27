@@ -71,6 +71,9 @@ object OpenSubs {
 
     private val timeRe = Regex("""(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)""")
 
+    // Android insists on the closing brace being escaped too; without that every subtitle file failed to be read.
+    private val styling = Regex("""<[^>]+>|\{[^}]+\}""")
+
     fun parseSrt(text: String): List<Cue> {
         val out = ArrayList<Cue>()
         val blocks = text.replace("\r", "").split(Regex("\n\\s*\n"))
@@ -82,7 +85,7 @@ object OpenSubs {
             val g = m.groupValues.drop(1).map { it.toLong() }
             val start = ((g[0] * 60 + g[1]) * 60 + g[2]) * 1000 + g[3]
             val end = ((g[4] * 60 + g[5]) * 60 + g[6]) * 1000 + g[7]
-            val body = lines.drop(ti + 1).joinToString("\n").replace(Regex("<[^>]+>|\\{[^}]+}"), "").trim()
+            val body = lines.drop(ti + 1).joinToString("\n").replace(styling, "").trim()
             if (body.isNotEmpty()) out += Cue(start, end, body)
         }
         return out.sortedBy { it.startMs }

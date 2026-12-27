@@ -1,3 +1,3 @@
 ## Subtitles
-- Foreign Parts Only: Online Subtitles Are Now Waited For, Not Missed If They Arrive After The Episode Has Started
-- What Did They Say? In The Subtitles Panel Goes Back 15 Seconds With English Subtitles On, Then Turns Them Off Again
+- Fixed: Online Subtitles Couldn't Be Read For Foreign Parts, So They Never Appeared
+- What Did They Say? Now Works With Online Subtitles
