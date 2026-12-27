@@ -1,9 +1,3 @@
-## Faster Play
-- Resume Opens The Same Link You Were Watching Straight Away, With No Search
-- Links Are Checked With Premiumize As They Arrive Instead Of Afterwards
-- Play No Longer Waits For Subtitles To Be Looked Up
-- The First Three In Continue Watching Are Made Ready When The App Opens
-- Links Already Found Are Kept For 45 Minutes Instead Of 10
-
-## Fixed
-- Next Episode Could Start Part-Way Through After Resuming The One Before
+## Player
+- Skip Intro And Skip Recap Are Much Quicker: The Video After Them Is Fetched Before You Press It
+- Skips Land On A Full Picture Where There's One Close By, So The TV Doesn't Have To Work Up To It

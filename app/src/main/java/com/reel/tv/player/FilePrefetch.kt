@@ -41,6 +41,22 @@ object FilePrefetch {
         } finally { busy.remove(url) }
     }
 
+    /** One stretch from the middle of the file being played: the video just after an intro. */
+    class Spot(val url: String, val start: Long, val bytes: ByteArray, val size: Long)
+    @Volatile var spot: Spot? = null
+        private set
+
+    /** Blocking (call off the main thread). */
+    fun fetchSpot(url: String, start: Long, length: Int) {
+        spot = null // let go of the last one first
+        runCatching {
+            val (b, size) = range(url, start, start + length - 1) ?: return
+            if (size > 0 && b.isNotEmpty()) spot = Spot(url, start, b, size)
+        }
+    }
+
+    fun dropSpot() { spot = null }
+
     private fun range(url: String, from: Long, to: Long): Pair<ByteArray, Long>? {
         val req = okhttp3.Request.Builder().url(url).header("Range", "bytes=$from-$to").header("User-Agent", Http.UA).build()
         Http.client.newCall(req).execute().use { r ->
@@ -69,6 +85,13 @@ class PrefetchDataSource(private val upstream: DataSource) : DataSource {
         spec = dataSpec
         pos = dataSpec.position
         val e = FilePrefetch.get(dataSpec.uri.toString())
+        val sp = FilePrefetch.spot?.takeIf { it.url == dataSpec.uri.toString() && pos >= it.start && pos < it.start + it.bytes.size }
+        if (sp != null) {
+            viaUpstreamOnly = false
+            mem = sp.bytes; memBase = sp.start
+            end = if (dataSpec.length != C.LENGTH_UNSET.toLong()) pos + dataSpec.length else sp.size
+            return end - pos
+        }
         val inHead = e != null && pos < e.head.size
         val inTail = e != null && pos >= e.tailStart && pos < e.size && e.tail.isNotEmpty()
         if (e == null || (!inHead && !inTail)) {

@@ -309,7 +309,7 @@ class PlayerActivity : ComponentActivity() {
         return ExoPlayer.Builder(this, renderers)
             .setTrackSelector(selector)
             .setLoadControl(load)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource, SeekIndex.Factory()))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                 true,
@@ -418,6 +418,7 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         sourceIndex = i
         startPos = startMs
+        FilePrefetch.dropSpot(); skipReady = null
         quietAt = SystemClock.elapsedRealtime()
         playedOnThisSource = false
         retriedSameSource = false
@@ -985,6 +986,7 @@ class PlayerActivity : ComponentActivity() {
         if (dur == C.TIME_UNSET || dur <= 0) return
         if (playedOnThisSource) lastPos = pos
 
+        readySkip(pos, dur)
         val skippable = segments.firstOrNull {
             it.kind != SegmentKind.CREDITS && pos >= it.startMs && pos < (it.endMs ?: (it.startMs + 90_000)) - 1_000
         }
@@ -1083,10 +1085,40 @@ class PlayerActivity : ComponentActivity() {
         if (r.isEpisode && Prefs.autoplayNext && nextEp != null && !upNextDismissed) playNext() else finish()
     }
 
+    /** The end of the intro this link's video has been fetched for. */
+    private var skipReady: Pair<String, Long>? = null
+
+    /**
+     * As an intro or recap comes up, the few seconds of video after it are fetched, so skipping doesn't have to go
+     * back to the server and wait for them.
+     */
+    private fun readySkip(pos: Long, dur: Long) {
+        val seg = segments.firstOrNull { it.kind != SegmentKind.CREDITS && it.endMs != null && pos >= it.startMs - 15_000 && pos < it.endMs - 2_000 } ?: return
+        val end = seg.endMs ?: return
+        val url = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+        if (skipReady == url to end || !player.isPlaying || end >= dur) return
+        if (player.bufferedPosition > end + 3_000) return // already in hand
+        if (player.totalBufferedDuration < 5_000) return // what you're watching comes first
+        val at = SeekIndex.position(url, end) ?: return
+        skipReady = url to end
+        val size = req?.sources?.getOrNull(sourceIndex)?.sizeBytes ?: 0L
+        val bytes = (if (size > 0) size * 4_000 / dur else 8_000_000L).coerceIn(3_000_000L, 14_000_000L).toInt()
+        lifecycleScope.launch(Dispatchers.IO) { FilePrefetch.fetchSpot(url, at, bytes) }
+    }
+
+    /** Lands on a full picture right by [ms] when there is one: an exact spot has to be worked up to, frame by frame. */
+    private fun skipTo(ms: Long) {
+        val url = player.currentMediaItem?.localConfiguration?.uri?.toString()
+        val land = url?.let { SeekIndex.landing(it, ms) } ?: run { jumpTo(ms); return }
+        quietAt = SystemClock.elapsedRealtime()
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+        player.seekTo(land.timeUs / 1000)
+    }
+
     private fun doSkip(seg: Segment) {
         when (seg.kind) {
             SegmentKind.CREDITS -> { saveProgress(ended = true); scrobble("stop", maxOf(progressPercent(), 95.0), finished = true); finish() }
-            else -> jumpTo(seg.endMs ?: (player.currentPosition + 85_000))
+            else -> skipTo(seg.endMs ?: (player.currentPosition + 85_000))
         }
         overlay.value = overlay.value.copy(skip = null)
     }
@@ -1876,6 +1908,7 @@ class PlayerActivity : ComponentActivity() {
         runCatching { player.removeListener(listener) }
         runCatching { player.stop(); player.clearMediaItems() }
         runCatching { player.release() }
+        FilePrefetch.dropSpot()
         runCatching { playerView.player = null }
     }
 
