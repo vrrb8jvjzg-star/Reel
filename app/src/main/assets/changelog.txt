@@ -1,4 +1,3 @@
 ## Subtitles
-- New In The Subtitles Panel: What Did They Say? Goes Back 15 Seconds With English Subtitles On, Then Turns Them Off Again
-- Foreign Parts Only Now Says What It Found: How Many Were Checked, Or That The Lines Aren't Translated
-- More Online Subtitles Are Checked For Foreign Lines
+- Foreign Parts Only: Online Subtitles Are Now Waited For, Not Missed If They Arrive After The Episode Has Started
+- What Did They Say? In The Subtitles Panel Goes Back 15 Seconds With English Subtitles On, Then Turns Them Off Again

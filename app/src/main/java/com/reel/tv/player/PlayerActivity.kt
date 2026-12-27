@@ -731,7 +731,18 @@ class PlayerActivity : ComponentActivity() {
         matchedFor = url
         subsWaiting = false
         lifecycleScope.launch {
-            val hs = withContext(Dispatchers.IO) { SubHash.of(url) } ?: return@launch
+            val hs = withContext(Dispatchers.IO) { SubHash.of(url) }
+            if (hs == null) {
+                // This copy couldn't be fingerprinted: the ordinary list for the title will do.
+                if (r.subs.isEmpty()) {
+                    val plain = withContext(Dispatchers.IO) {
+                        runCatching { com.reel.tv.data.Addons.subtitles(r.title.type, r.imdbId, r.season, r.episode) }.getOrDefault(emptyList())
+                    }
+                    val c = req ?: return@launch
+                    if (plain.isNotEmpty() && c.season == r.season && c.episode == r.episode && c.subs.isEmpty()) { req = c.copy(subs = plain); subsWaiting = true }
+                }
+                return@launch
+            }
             fileKey = "${hs.first}:${hs.second}"
             checkEpisode(url, hs.first)
             val saved = Prefs.lookup("suboff:$fileKey")?.toLongOrNull() ?: 0L
@@ -863,12 +874,20 @@ class PlayerActivity : ComponentActivity() {
                     runCatching { com.reel.tv.data.OpenSubs.foreignParts(r.imdbId, r.season, r.episode) }.getOrNull()
                 }.orEmpty()
                 if (special.isNotEmpty()) { extCues = special; extFrom = "OpenSubtitles"; return@launch }
-                // None made specially: full subtitles that say where another language is spoken do the job.
-                delay(3_000) // ones matched to this exact copy have come in by now
-                val urls = req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }.take(10)
+                // None made specially: full subtitles that say where another language is spoken do the job. The list of
+                // them can arrive well after the episode has started, so it's watched for a while, not read once.
                 val sets = ArrayList<List<com.reel.tv.data.OpenSubs.Cue>>()
-                for (u in urls) {
+                val tried = HashSet<String>()
+                val began = SystemClock.elapsedRealtime()
+                while (SystemClock.elapsedRealtime() - began < 120_000 && tried.size < 10) {
+                    val u = req?.subs.orEmpty().firstOrNull { it.lang.lowercase() in setOf("en", "eng") && it.url !in tried }?.url
+                    if (u == null) {
+                        // Everything so far has been read; only wait on while there's been nothing at all to read.
+                        if (tried.isNotEmpty() && SystemClock.elapsedRealtime() - began > 20_000) break
+                        delay(1_000); continue
+                    }
                     if (foreignReader.found) return@launch // the file's own do it already, and fit it exactly
+                    tried += u
                     val all = onlineCues(u)
                     if (all.isEmpty()) continue
                     val found = withContext(Dispatchers.Default) {
