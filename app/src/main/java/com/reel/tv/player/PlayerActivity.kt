@@ -846,13 +846,14 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         val key = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
         if (extFor == key || r.imdbId.isBlank()) return
+        extFor = key
+        extCues = emptyList()
+        extJob?.cancel()
+        if (overlay.value.subtitle != null) overlay.value = overlay.value.copy(subtitle = null)
         // Releases marked as having subtitles burned into the picture (HC / hardsub) never get ours on top.
         val src = r.sources.getOrNull(sourceIndex)
         val name = listOfNotNull(src?.title, src?.filename, src?.name).joinToString(" ")
         if (Regex("""(?i)\bHC\b|hard.?sub|hard.?coded|burned.?in""").containsMatchIn(name)) return
-        extFor = key
-        extCues = emptyList()
-        extJob?.cancel()
         extJob = lifecycleScope.launch {
             delay(1500) // let playback settle first
             if (subChoice != SubChoice.FORCED || forcedOption() != null) return@launch

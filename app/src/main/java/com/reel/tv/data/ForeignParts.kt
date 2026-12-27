@@ -22,7 +22,7 @@ object ForeignParts {
     private const val CARRY_ON = 3_000L
 
     private fun words(text: String): String? = text.replace(anyTag, "").replace(speaker, "$1").lines()
-        .map { it.trim() }.filter { l -> l.any { it.isLetterOrDigit() } }.joinToString("\n").ifBlank { null }
+        .map { it.replace(Regex("\\s+"), " ").trim() }.filter { l -> l.any { it.isLetterOrDigit() } }.let { l -> if (l.size == 1) listOf(l[0].removePrefix("-").trim()) else l }.joinToString("\n").ifBlank { null }
 
     /** Fed each subtitle as it comes up; answers with what to show, if anything. */
     class Reader {
