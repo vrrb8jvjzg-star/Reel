@@ -1,9 +1,5 @@
-## Foreign Parts Subtitles
-- They Now Look Exactly Like Your Other Subtitles: Same Font, Size, Place And Background Setting
-- More Lines Are Caught: Every Online Set Is Read, And Longer Gaps Between Lines Are Allowed For
-- Moments Marked In Other Countries' Subtitles Are Used Too (Needs An OpenSubtitles Key)
-- Removed: What Did They Say?
-
 ## Subtitles
-- Opening Subtitles, Choosing An Online One Or Moving Its Timing No Longer Reloads The Video
-- Timing Changes Show Straight Away
+- Two-Line Subtitles Sit A Little Lower, Clear Of The Picture In Widescreen Films And Shows
+
+## Updates
+- The Update Pop-Up Keeps The Remote To Itself: Left, Right And OK For Update Now Or Later

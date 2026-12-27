@@ -248,6 +248,11 @@ private fun App() {
         }
         // Who's Watching takes the remote while it's up (Home builds underneath with its own focus).
         if (exitSel == null && app.pickerOpen) return@onPreviewKeyEvent app.profileUi.onKey(ev.nativeKeyEvent)
+        // So does the update pop-up.
+        if (exitSel == null && update != null) {
+            com.reel.tv.ui.UpdateKeys.onKey(ev.nativeKeyEvent) { scope.launch { Updater.downloadAndInstall(ctx) } }
+            return@onPreviewKeyEvent true
+        }
         val sel = exitSel ?: return@onPreviewKeyEvent false
         val e = ev.nativeKeyEvent
         val up = e.action == android.view.KeyEvent.ACTION_UP

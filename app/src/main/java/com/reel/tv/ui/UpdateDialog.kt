@@ -38,28 +38,56 @@ import com.reel.tv.data.Updater
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * The remote belongs to the pop-up while it's up: ◀ ▶ choose, OK confirms, Back is Later, and nothing reaches the page
+ * behind it. (It used to rely on having the focus, which Down could take back to the page.)
+ */
+object UpdateKeys {
+    var sel by mutableStateOf(0)
+    private var okDown = false
+
+    fun reset() { sel = 0; okDown = false }
+
+    fun choosing(status: String?) = status == null || status.contains("again") || status.startsWith("Download failed")
+
+    fun onKey(e: android.view.KeyEvent, update: () -> Unit) {
+        val down = e.action == android.view.KeyEvent.ACTION_DOWN
+        val up = e.action == android.view.KeyEvent.ACTION_UP
+        when (e.keyCode) {
+            android.view.KeyEvent.KEYCODE_BACK -> if (up) Updater.dismiss()
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> if (down) sel = 0
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) sel = 1
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                // Only a press that began here: letting go of the OK that chose a profile doesn't start an update.
+                if (down && e.repeatCount == 0) okDown = true
+                if (up && okDown) {
+                    okDown = false
+                    if (choosing(Updater.status.value)) { if (sel == 0) update() else Updater.dismiss() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Choice(text: String, on: Boolean) {
+    Text(
+        text, color = if (on) Color.Black else Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(if (on) Color.White else Color.White.copy(alpha = 0.14f))
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    )
+}
+
 /** "Update available" prompt shown on start-up when GitHub has a newer build. */
 @Composable
 fun UpdateDialog(u: Updater.Update) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val progress by Updater.progress.collectAsState()
     val status by Updater.status.collectAsState()
-    val fr = remember { FocusRequester() }
-    // Take the focus, and take it back if the page underneath grabs it while it settles (e.g. just after
-    // choosing a profile), so OK always lands on Update Now.
-    var hasFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(u.code) {
-        for (wait in listOf(150L, 250L, 400L, 600L)) {
-            delay(wait)
-            if (!hasFocus) runCatching { fr.requestFocus() }
-        }
-    }
-    BackHandler { Updater.dismiss() }
+    LaunchedEffect(u.code) { UpdateKeys.reset() }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.onFocusChanged { hasFocus = it.hasFocus }.width(440.dp).clip(RoundedCornerShape(18.dp)).background(Surface2)
+            Modifier.width(440.dp).clip(RoundedCornerShape(18.dp)).background(Surface2)
                 .border(1.5.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -76,10 +104,10 @@ fun UpdateDialog(u: Updater.Update) {
             status?.let { Text(it, color = TextSecondary, fontSize = 12.sp) }
             Spacer(Modifier.height(6.dp))
             // Once the download starts the buttons fall away; they come back only if it needs pressing again.
-            if (status == null || status?.contains("again") == true || status?.startsWith("Download failed") == true) {
+            if (UpdateKeys.choosing(status)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvButton("Update Now", focusRequester = fr) { scope.launch { Updater.downloadAndInstall(ctx) } }
-                    TvButton("Later") { Updater.dismiss() }
+                    Choice("Update Now", UpdateKeys.sel == 0)
+                    Choice("Later", UpdateKeys.sel == 1)
                 }
             }
             Text("Installs Over This Version. Your Settings Are Kept.", color = TextSecondary, fontSize = 11.sp)

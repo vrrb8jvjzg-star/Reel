@@ -394,6 +394,8 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+            val lines = cueGroup.cues.sumOf { c -> (c.text?.count { it == '\n' } ?: 0) + 1 }
+            if (lines > 0 && lines != fileLines) { fileLines = lines; playerView.subtitleView?.let { styleSubtitles(it) } }
             if (!quietSubs) return
             // The file's full subtitles are only being read, to pick out the foreign lines.
             val pos = player.currentPosition
@@ -1601,6 +1603,14 @@ class PlayerActivity : ComponentActivity() {
         listOfNotNull(playerView.subtitleView, ownSubs).forEach { styleSubtitles(it) }
     }
 
+    /**
+     * Two lines sit a little lower than one, so both are in the middle of a widescreen film's bottom bar and the top
+     * line stays off the picture.
+     */
+    private fun lower(sv: androidx.media3.ui.SubtitleView) = if ((if (sv === ownSubs) ownLines else fileLines) > 1) 0.022f else 0f
+    private var ownLines = 1
+    private var fileLines = 1
+
     private var ownSubs: androidx.media3.ui.SubtitleView? = null
     private var ownLine: String? = null
 
@@ -1611,6 +1621,8 @@ class PlayerActivity : ComponentActivity() {
         } else text
         if (text == ownLine) return
         ownLine = text
+        val lines = text?.count { it == '\n' }?.plus(1) ?: ownLines
+        if (lines != ownLines) { ownLines = lines; ownSubs?.let { styleSubtitles(it) } }
         ownSubs?.setCues(if (line == null) emptyList() else listOf(androidx.media3.common.text.Cue.Builder().setText(line).build()))
     }
 
@@ -1626,10 +1638,10 @@ class PlayerActivity : ComponentActivity() {
         if (bar >= 0.14f) {
             // Even wider bars (seen from the picture's shape): centred a little higher inside the bar.
             sv.setFractionalTextSize(minOf(normal, bar * 0.40f))
-            sv.setBottomPaddingFraction(bar * 0.2f)
+            sv.setBottomPaddingFraction((bar * 0.2f - lower(sv)).coerceAtLeast(0f))
         } else {
             sv.setFractionalTextSize(normal)
-            sv.setBottomPaddingFraction(0.022f)
+            sv.setBottomPaddingFraction(0.022f - lower(sv))
         }
         val face = runCatching { androidx.core.content.res.ResourcesCompat.getFont(this, com.reel.tv.R.font.subtitle_jost_medium) }.getOrNull()
         sv.setStyle(
