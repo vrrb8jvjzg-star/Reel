@@ -4,3 +4,6 @@
 - Play No Longer Waits For Subtitles To Be Looked Up
 - The First Three In Continue Watching Are Made Ready When The App Opens
 - Links Already Found Are Kept For 45 Minutes Instead Of 10
+
+## Fixed
+- Next Episode Could Start Part-Way Through After Resuming The One Before

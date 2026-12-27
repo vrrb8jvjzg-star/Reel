@@ -1127,14 +1127,17 @@ class PlayerActivity : ComponentActivity() {
                 // Already looked up in the last minutes of this episode, so this is normally instant.
                 val found = Launcher.get(r.title, n.season, n.number)
                 val ordered = sameRelease(found.sources)
+                // This episode's own place: the last one's (as a share of its length) used to be carried over to it.
+                val at = Library.resumePosition(r.title, n.season, n.number)
                 req = r.copy(
                     season = n.season, episode = n.number, episodeName = n.name,
-                    sources = ordered.take(60), startIndex = 0, subs = found.subs, resumeMs = 0,
+                    sources = ordered.take(60), startIndex = 0, subs = found.subs, resumeMs = at,
+                    resumeFraction = if (at > 0) 0f else Library.resumeFraction(r.title, n.season, n.number), fill = false,
                 )
                 attempts = 0
                 loadExtras()
                 switching = false
-                playSource(0, Library.resumePosition(r.title, n.season, n.number))
+                playSource(0, at)
             } catch (c: CancellationException) {
                 throw c
             } catch (e: Exception) {
