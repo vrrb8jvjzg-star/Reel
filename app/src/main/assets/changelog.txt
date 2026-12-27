@@ -1,3 +1,7 @@
 ## Player
 - Skip Intro And Skip Recap Are Much Quicker: The Video After Them Is Fetched Before You Press It
 - Skips Land On A Full Picture Where There's One Close By, So The TV Doesn't Have To Work Up To It
+
+## Foreign Parts Subtitles
+- When There Are None Made Specially, Foreign Lines Are Now Picked Out Of The Full English Subtitles, In The File Or Online
+- The Subtitles Panel Has Foreign Parts Only, And Says Where They're Coming From

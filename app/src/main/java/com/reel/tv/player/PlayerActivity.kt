@@ -392,6 +392,14 @@ class PlayerActivity : ComponentActivity() {
             sourceFailed(error.errorCodeName)
         }
 
+        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+            if (!quietSubs) return
+            // The file's full subtitles are only being read, to pick out the foreign lines.
+            val pos = player.currentPosition
+            val text = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
+            quietLine = if (text.isBlank()) { foreignReader.gone(pos); null } else foreignReader.line(text, pos, pos)
+        }
+
         override fun onRenderedFirstFrame() {
             com.reel.tv.Perf.step("picture")
         }
@@ -837,7 +845,7 @@ class PlayerActivity : ComponentActivity() {
     private fun maybeLoadForeignParts() {
         val r = req ?: return
         val key = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
-        if (extFor == key || !com.reel.tv.data.OpenSubs.enabled || r.imdbId.isBlank()) return
+        if (extFor == key || r.imdbId.isBlank()) return
         // Releases marked as having subtitles burned into the picture (HC / hardsub) never get ours on top.
         val src = r.sources.getOrNull(sourceIndex)
         val name = listOfNotNull(src?.title, src?.filename, src?.name).joinToString(" ")
@@ -848,21 +856,68 @@ class PlayerActivity : ComponentActivity() {
         extJob = lifecycleScope.launch {
             delay(1500) // let playback settle first
             if (subChoice != SubChoice.FORCED || forcedOption() != null) return@launch
-            val cues = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { com.reel.tv.data.OpenSubs.foreignParts(r.imdbId, r.season, r.episode) }.getOrNull()
-            } ?: return@launch
-            extCues = cues
+            launch {
+                val special = withContext(Dispatchers.IO) {
+                    runCatching { com.reel.tv.data.OpenSubs.foreignParts(r.imdbId, r.season, r.episode) }.getOrNull()
+                }.orEmpty()
+                if (special.isNotEmpty()) { extCues = special; extFrom = "OpenSubtitles"; return@launch }
+                // None made specially: full subtitles that say where another language is spoken do the job.
+                delay(3_000) // ones matched to this exact copy have come in by now
+                val urls = req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }.take(5)
+                for (u in urls) {
+                    if (foreignReader.found) return@launch // the file's own do it already, and fit it exactly
+                    val found = withContext(Dispatchers.IO) {
+                        runCatching { com.reel.tv.data.ForeignParts.from(com.reel.tv.data.OpenSubs.parseSrt(com.reel.tv.data.Http.get(u, timeoutMs = 10_000))) }.getOrNull()
+                    }.orEmpty()
+                    if (found.isNotEmpty()) { extCues = found; extFrom = "Full Subtitles Online"; return@launch }
+                }
+            }
             while (isActive) {
                 val show = subChoice == SubChoice.FORCED && forcedOption() == null
                 val pos = player.currentPosition
-                val line = if (show) extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs }?.text else null
+                val line = when {
+                    !show -> null
+                    foreignReader.found -> quietLine
+                    else -> extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs }?.text
+                }
                 if (overlay.value.subtitle != line) overlay.value = overlay.value.copy(subtitle = line)
                 delay(120)
             }
         }
     }
 
+    /** The file's full subtitles are switched on but not shown: they're being read for foreign lines only. */
+    private var quietSubs = false
+    private var quietLine: String? = null
+    private var foreignReader = com.reel.tv.data.ForeignParts.Reader()
+    private var extFrom = ""
+
+    private fun setQuiet(on: Boolean) {
+        quietSubs = on
+        quietLine = null
+        foreignReader = com.reel.tv.data.ForeignParts.Reader()
+        playerView.subtitleView?.visibility = if (on) View.GONE else View.VISIBLE
+    }
+
+    /** Back to subtitles for the foreign parts only (picked from the panel). */
+    private fun chooseForeignParts() {
+        subChoice = SubChoice.FORCED
+        subAppliedFor = null
+        extFor = null
+        reapplySubtitleChoice()
+        maybeLoadForeignParts()
+    }
+
+    private fun foreignFrom(): String = when {
+        forcedOption() != null -> "In This File"
+        foreignReader.found -> "Picked Out Of This File's Subtitles"
+        extCues.isNotEmpty() -> "From $extFrom"
+        quietSubs -> "Watching This File's Subtitles For Them"
+        else -> "None Found For This One"
+    }
+
     private fun applySub(o: SubOption) {
+        setQuiet(false)
         val b = player.trackSelectionParameters.buildUpon()
         if (o.group == null) {
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -882,7 +937,16 @@ class PlayerActivity : ComponentActivity() {
         if (key == subAppliedFor) return
         if (subChoice == SubChoice.FORCED) {
             // Automatic: subtitles only for the non-English parts, when the file has them.
-            forcedOption()?.let { applySub(it) }
+            forcedOption()?.let { applySub(it); return }
+            subAppliedFor = key
+            val full = subtitleOptions().filter { it.group != null && !it.forced && !it.label.contains("OpenSubtitles") }
+                .let { l -> l.firstOrNull { it.sdh } ?: l.firstOrNull() }
+            setQuiet(full != null)
+            val b = player.trackSelectionParameters.buildUpon()
+            if (full?.group != null) b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(full.group.mediaTrackGroup, full.trackIndex))
+            else b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            player.trackSelectionParameters = b.build()
             return
         }
         val opts = subtitleOptions().filter { it.group != null && !it.forced }
@@ -1431,7 +1495,7 @@ class PlayerActivity : ComponentActivity() {
     private fun subtitleItems(): List<PanelItem> {
         subOptions = subtitleOptions()
         val sizes = listOf("Small", "Medium", "Large", "Extra Large")
-        val selected = subOptions.indexOfFirst { o -> o.group != null && o.group.isTrackSelected(o.trackIndex) }
+        fun on(o: SubOption) = !quietSubs && subChoice != SubChoice.FORCED && o.group?.isTrackSelected(o.trackIndex) == true
         return buildList {
             add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
                 Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
@@ -1439,12 +1503,13 @@ class PlayerActivity : ComponentActivity() {
             add(PanelItem("Background Box", toggle = Prefs.subtitleBackground, action = {
                 Prefs.subtitleBackground = !Prefs.subtitleBackground; applySubtitleStyle(); refreshPanel()
             }))
-            val inFile = subOptions.filter { it.group != null && !it.label.contains("OpenSubtitles") }
+            val inFile = subOptions.filter { it.group != null && !it.forced && !it.label.contains("OpenSubtitles") }
             val online = subOptions.filter { it.label.contains("OpenSubtitles") }
             add(PanelItem("In This File", header = true))
-            add(PanelItem("None", checked = selected <= 0, action = { applySub(subOptions[0]); refreshPanel() }))
+            add(PanelItem("Foreign Parts Only", sub = foreignFrom(), checked = subChoice == SubChoice.FORCED, action = { chooseForeignParts(); refreshPanel() }))
+            add(PanelItem("None", checked = subChoice == SubChoice.OFF, action = { applySub(subOptions[0]); refreshPanel() }))
             inFile.forEach { o ->
-                add(PanelItem(if (o.sdh) "English - SDH" else "English", tag = null, sub = "SRT", checked = o.group?.isTrackSelected(o.trackIndex) == true,
+                add(PanelItem(if (o.sdh) "English - SDH" else "English", tag = null, sub = "SRT", checked = on(o),
                     action = { applySub(o); refreshPanel() }))
             }
             if (online.isNotEmpty()) {
@@ -1453,7 +1518,7 @@ class PlayerActivity : ComponentActivity() {
                 add(PanelItem("Show Subtitles Earlier", "−0.5 seconds", action = { nudgeSubs(-500) }))
                 add(PanelItem("Show Subtitles Later", "+0.5 seconds", action = { nudgeSubs(500) }))
                 online.forEach { o ->
-                    add(PanelItem(o.label.substringAfter("· "), sub = "SRT", checked = o.group?.isTrackSelected(o.trackIndex) == true,
+                    add(PanelItem(o.label.substringAfter("· "), sub = "SRT", checked = on(o),
                         action = { applySub(o); refreshPanel() }))
                 }
             }
