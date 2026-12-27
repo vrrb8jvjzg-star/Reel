@@ -866,6 +866,7 @@ class PlayerActivity : ComponentActivity() {
                 // None made specially: full subtitles that say where another language is spoken do the job.
                 delay(3_000) // ones matched to this exact copy have come in by now
                 val urls = req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }.take(10)
+                val sets = ArrayList<List<com.reel.tv.data.OpenSubs.Cue>>()
                 for (u in urls) {
                     if (foreignReader.found) return@launch // the file's own do it already, and fit it exactly
                     val all = onlineCues(u)
@@ -875,8 +876,11 @@ class PlayerActivity : ComponentActivity() {
                         com.reel.tv.data.ForeignParts.from(all)
                     }
                     extChecked++
+                    sets += all
                     if (found.isNotEmpty()) { extCues = found; extFrom = "Full Subtitles Online"; return@launch }
                 }
+                val joined = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.across(sets) }
+                if (joined.isNotEmpty()) { extCues = joined; extFrom = "Two Sets Of Online Subtitles" }
                 extLooking = false
             }
             while (isActive) {

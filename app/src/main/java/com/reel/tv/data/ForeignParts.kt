@@ -55,6 +55,19 @@ object ForeignParts {
     /** Another language is mentioned, but only as "[speaking Swedish]": what's said isn't given. */
     fun untranslated(cues: List<OpenSubs.Cue>): Boolean = cues.any { isForeign(it.text) } && from(cues).isEmpty()
 
+    /**
+     * One set says only "[speaking Swedish]", another gives the words with nothing to say they're foreign: the first
+     * says when, the second says what.
+     */
+    fun across(sets: List<List<OpenSubs.Cue>>): List<OpenSubs.Cue> {
+        val whens = sets.flatMap { set -> set.filter { isForeign(it.text) && words(it.text) == null } }.map { it.startMs - 300 to it.endMs + 300 }
+        if (whens.isEmpty()) return emptyList()
+        return sets.map { set ->
+            set.filter { c -> whens.any { (a, b) -> minOf(b, c.endMs) - maxOf(a, c.startMs) >= minOf(800, (c.endMs - c.startMs) / 2) } }
+                .mapNotNull { c -> words(c.text)?.let { c.copy(text = it) } }
+        }.maxBy { it.size }
+    }
+
     fun from(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
         val r = Reader()
         return cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs)?.let { c.copy(text = it) } }
