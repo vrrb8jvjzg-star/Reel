@@ -1019,8 +1019,8 @@ class PlayerActivity : ComponentActivity() {
 
         if (skippable != null && Prefs.autoSkipIntro && skippable.startMs !in autoSkipped) {
             autoSkipped += skippable.startMs
-            jumpTo(skippable.endMs ?: (pos + 85_000))
-            flash("Skipped ${if (skippable.kind == SegmentKind.RECAP) "recap" else "intro"}")
+            skipTo(skippable.endMs ?: (pos + 85_000))
+            flash("Skipped ${if (skippable.kind == SegmentKind.RECAP) "Recap" else "Intro"}")
             return
         }
 
