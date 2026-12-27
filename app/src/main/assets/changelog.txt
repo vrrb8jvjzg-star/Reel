@@ -1,3 +1,5 @@
-## Subtitles
-- Fixed: Online Subtitles Couldn't Be Read For Foreign Parts, So They Never Appeared
-- What Did They Say? Now Works With Online Subtitles
+## Foreign Parts Subtitles
+- They Now Look Exactly Like Your Other Subtitles: Same Font, Size, Place And Background Setting
+- More Lines Are Caught: Every Online Set Is Read, And Longer Gaps Between Lines Are Allowed For
+- Moments Marked In Other Countries' Subtitles Are Used Too (Needs An OpenSubtitles Key)
+- Removed: What Did They Say?

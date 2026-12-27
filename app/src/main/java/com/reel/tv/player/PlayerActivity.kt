@@ -140,8 +140,6 @@ class PlayerActivity : ComponentActivity() {
         val buffering: Boolean = false,
         /** "No Stream Available" with a single Exit button. */
         val noStream: Boolean = false,
-        /** A foreign-parts-only line from OpenSubtitles, drawn by us (no restart of the video needed). */
-        val subtitle: String? = null,
     )
 
     private lateinit var player: ExoPlayer
@@ -194,6 +192,9 @@ class PlayerActivity : ComponentActivity() {
         playerView.subtitleView?.let { sv ->
             (sv.parent as? ViewGroup)?.removeView(sv)
             playerView.addView(sv, 1, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            // Foreign lines we put up ourselves: the very same kind of subtitle, in the same place.
+            ownSubs = androidx.media3.ui.SubtitleView(this)
+            playerView.addView(ownSubs, 2, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         applySubtitleStyle()
         watchBars()
@@ -397,7 +398,9 @@ class PlayerActivity : ComponentActivity() {
             // The file's full subtitles are only being read, to pick out the foreign lines.
             val pos = player.currentPosition
             val text = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
-            quietLine = if (text.isBlank()) { foreignReader.gone(pos); null } else foreignReader.line(text, pos, pos)
+            quietLine = if (text.isBlank()) { foreignReader.gone(pos); null } else foreignReader.line(text, pos, pos, cueGroup.cues.any { c ->
+                (c.text as? android.text.Spanned)?.let { s -> s.getSpans(0, s.length, android.text.style.StyleSpan::class.java).any { it.style == android.graphics.Typeface.ITALIC } } == true
+            })
         }
 
         override fun onRenderedFirstFrame() {
@@ -861,7 +864,7 @@ class PlayerActivity : ComponentActivity() {
         extCues = emptyList()
         extChecked = 0; extUntranslated = false; extLooking = true
         extJob?.cancel()
-        if (overlay.value.subtitle != null) overlay.value = overlay.value.copy(subtitle = null)
+        showOwnLine(null)
         // Releases marked as having subtitles burned into the picture (HC / hardsub) never get ours on top.
         val src = r.sources.getOrNull(sourceIndex)
         val name = listOfNotNull(src?.title, src?.filename, src?.name).joinToString(" ")
@@ -896,14 +899,20 @@ class PlayerActivity : ComponentActivity() {
                     }
                     extChecked++
                     sets += all
-                    if (found.isNotEmpty()) { extCues = found; extFrom = "Full Subtitles Online"; return@launch }
+                    // Every set is read: one often marks a line that another leaves out.
+                    if (found.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, found); extFrom = "Full Subtitles Online" }
                 }
                 val joined = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.across(sets) }
-                if (joined.isNotEmpty()) { extCues = joined; extFrom = "Two Sets Of Online Subtitles" }
+                if (joined.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, joined); extFrom = "Full Subtitles Online" }
+                // Then the moments covered by foreign-parts subtitles in other languages, which are far more common.
+                if (sets.isNotEmpty()) {
+                    val times = withContext(Dispatchers.IO) { runCatching { com.reel.tv.data.OpenSubs.foreignTimes(r.imdbId, r.season, r.episode) }.getOrNull() }.orEmpty()
+                    val more = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.at(times, sets) }
+                    if (more.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, more); extFrom = "Full Subtitles Online" }
+                }
                 extLooking = false
             }
             while (isActive) {
-                if (saying) { delay(200); continue }
                 val show = subChoice == SubChoice.FORCED && forcedOption() == null
                 val pos = player.currentPosition
                 val line = when {
@@ -911,7 +920,7 @@ class PlayerActivity : ComponentActivity() {
                     foreignReader.found -> quietLine
                     else -> extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs }?.text
                 }
-                if (overlay.value.subtitle != line) overlay.value = overlay.value.copy(subtitle = line)
+                showOwnLine(line)
                 delay(120)
             }
         }
@@ -954,61 +963,12 @@ class PlayerActivity : ComponentActivity() {
     private var extUntranslated = false
     private var extLooking = false
 
-    // ---- "What Did They Say?"
 
     private val onlineRead = LinkedHashMap<String, List<com.reel.tv.data.OpenSubs.Cue>>()
 
     private suspend fun onlineCues(url: String): List<com.reel.tv.data.OpenSubs.Cue> = onlineRead[url] ?: withContext(Dispatchers.IO) {
         runCatching { com.reel.tv.data.OpenSubs.parseSrt(com.reel.tv.data.Http.get(url, timeoutMs = 10_000)) }.getOrDefault(emptyList())
     }.also { if (it.isNotEmpty()) { onlineRead[url] = it; while (onlineRead.size > 10) onlineRead.remove(onlineRead.keys.first()) } }
-
-    /** Full subtitles are up for a moment. */
-    private var saying = false
-    private var sayJob: kotlinx.coroutines.Job? = null
-
-    /** Goes back 15 seconds and plays that bit again with full English subtitles, then they go away by themselves. */
-    private fun whatDidTheySay() {
-        val at = player.currentPosition
-        val from = (at - 15_000).coerceAtLeast(0)
-        val source = sourceIndex
-        val episode = req?.episode
-        hud.value = hud.value.copy(panel = null, zone = HudZone.HIDDEN)
-        sayJob?.cancel()
-        sayJob = lifecycleScope.launch {
-            try {
-                val full = subChoice == SubChoice.ENGLISH || subChoice == SubChoice.SDH
-                var cues = emptyList<com.reel.tv.data.OpenSubs.Cue>()
-                if (!full && !quietSubs) {
-                    for (u in req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }.take(4)) {
-                        cues = onlineCues(u)
-                        if (cues.isNotEmpty()) break
-                    }
-                    if (cues.isEmpty()) { flash("No English Subtitles Found For This One"); return@launch }
-                }
-                jumpTo(from)
-                player.play()
-                if (full) return@launch
-                saying = true
-                if (quietSubs) playerView.subtitleView?.visibility = View.VISIBLE
-                delay(300)
-                while (isActive && !released && sourceIndex == source && req?.episode == episode) {
-                    val pos = player.currentPosition
-                    if (pos > at + 5_000 || pos < from - 5_000) break
-                    if (!quietSubs) {
-                        val line = cues.filter { pos >= it.startMs + subOffsetMs && pos <= it.endMs + subOffsetMs }.joinToString("\n") { it.text }.ifBlank { null }
-                        if (overlay.value.subtitle != line) overlay.value = overlay.value.copy(subtitle = line)
-                    }
-                    delay(100)
-                }
-            } finally {
-                if (saying) {
-                    saying = false
-                    if (quietSubs) playerView.subtitleView?.visibility = View.GONE
-                    if (overlay.value.subtitle != null) overlay.value = overlay.value.copy(subtitle = null)
-                }
-            }
-        }
-    }
 
     private fun applySub(o: SubOption) {
         setQuiet(false)
@@ -1591,7 +1551,6 @@ class PlayerActivity : ComponentActivity() {
         val sizes = listOf("Small", "Medium", "Large", "Extra Large")
         fun on(o: SubOption) = !quietSubs && subChoice != SubChoice.FORCED && o.group?.isTrackSelected(o.trackIndex) == true
         return buildList {
-            add(PanelItem("What Did They Say?", "Back 15 Seconds With English Subtitles, Then Off Again", action = { whatDidTheySay() }))
             add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
                 Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
             }))
@@ -1665,7 +1624,20 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun applySubtitleStyle() {
-        val sv = playerView.subtitleView ?: return
+        listOfNotNull(playerView.subtitleView, ownSubs).forEach { styleSubtitles(it) }
+    }
+
+    private var ownSubs: androidx.media3.ui.SubtitleView? = null
+    private var ownLine: String? = null
+
+    /** Puts a line of our own up (or takes it down), looking exactly like any other subtitle. */
+    private fun showOwnLine(line: String?) {
+        if (line == ownLine) return
+        ownLine = line
+        ownSubs?.setCues(if (line == null) emptyList() else listOf(androidx.media3.common.text.Cue.Builder().setText(line).build()))
+    }
+
+    private fun styleSubtitles(sv: androidx.media3.ui.SubtitleView) {
         // Streaming-service look: clean white medium-weight text (Jost, an open-licence font in the Futura style),
         // a soft shadow, a little smaller than Android's default and sitting low in the picture.
         val scale = listOf(0.7f, 0.85f, 1.05f, 1.3f)[Prefs.subtitleSize.coerceIn(0, 3)]
@@ -2181,15 +2153,6 @@ private fun PlayerOverlay(s: PlayerActivity.OverlayState) {
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 30.dp, vertical = 6.dp),
                 )
             }
-        }
-        s.subtitle?.let { line ->
-            Text(
-                line, color = Color.White, fontSize = 22.sp, lineHeight = 28.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 8f)),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 46.dp, start = 120.dp, end = 120.dp)
-                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
-            )
         }
         s.message?.let { m ->
             Text(

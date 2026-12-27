@@ -22,7 +22,10 @@ object ForeignParts {
     private val anyTag = Regex("""[\[(][^\])]*[\])]""")
     private val speaker = Regex("""(?m)^(-?\s*)[A-Z][A-Z0-9 .'&#-]*:\s*""")
     /** A line within this long of the last foreign one carries on the same conversation. */
-    private const val CARRY_ON = 3_000L
+    private const val CARRY_ON = 10_000L
+    /** ...and longer when they're in italics, which marks out a translation by itself. */
+    private const val CARRY_ON_ITALIC = 60_000L
+    private val newSpeaker = Regex("""(?m)^-?\s*[A-Z][A-Z0-9 .'&#-]+:""")
 
     private fun words(text: String): String? = text.replace(anyTag, "").replace(speaker, "$1").lines()
         .map { it.replace(Regex("\\s+"), " ").trim() }.filter { l -> l.any { it.isLetterOrDigit() } }.let { l -> if (l.size == 1) listOf(l[0].removePrefix("-").trim()) else l }.joinToString("\n").ifBlank { null }
@@ -31,18 +34,27 @@ object ForeignParts {
     class Reader {
         private var on = false
         private var until = 0L
+        private var slanted = false
         /** This set of subtitles does mark foreign speech. */
         var found = false
             private set
 
-        fun line(text: String, startMs: Long, endMs: Long): String? {
+        fun line(text: String, startMs: Long, endMs: Long, italic: Boolean = false): String? {
             if (startMs < until - 10_000) on = false // gone back
-            val follows = on && startMs - until <= CARRY_ON
+            val gap = startMs - until
+            val wasOn = on
+            val follows = on && when {
+                slanted -> italic && gap <= CARRY_ON_ITALIC
+                newSpeaker.containsMatchIn(text) -> gap <= 3_000
+                else -> gap <= CARRY_ON
+            }
             on = when {
                 english.containsMatchIn(text) -> false
-                isForeign(text) -> { found = true; true }
+                isForeign(text) -> { found = true; slanted = italic; true }
                 else -> follows
             }
+            // In an italic run an ordinary line in between is someone answering in English; the run goes on after it.
+            if (!on && slanted && gap <= CARRY_ON_ITALIC && gap >= 0 && !english.containsMatchIn(text) && wasOn) { on = true; return null }
             if (!on) return null
             until = endMs
             return words(text)
@@ -54,6 +66,23 @@ object ForeignParts {
 
     /** Another language is mentioned, but only as "[speaking Swedish]": what's said isn't given. */
     fun untranslated(cues: List<OpenSubs.Cue>): Boolean = cues.any { isForeign(it.text) } && from(cues).isEmpty()
+
+    /** Adds what [b] has and [a] doesn't. */
+    fun merge(a: List<OpenSubs.Cue>, b: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
+        fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        return (a + b.filter { n -> a.none { o ->
+            (n.startMs < o.endMs + 200 && o.startMs < n.endMs + 200) ||
+                (kotlin.math.abs(n.startMs - o.startMs) < 15_000 && plain(n.text) == plain(o.text))
+        } }).sortedBy { it.startMs }
+    }
+
+    /** The English for moments known from another country's foreign-parts subtitles: lines that fit one closely. */
+    fun at(times: List<OpenSubs.Cue>, sets: List<List<OpenSubs.Cue>>): List<OpenSubs.Cue> = sets.map { set ->
+        set.filter { c -> times.any { w ->
+            val shared = minOf(w.endMs, c.endMs) - maxOf(w.startMs, c.startMs)
+            shared * 10 >= (c.endMs - c.startMs) * 6 && shared * 10 >= (w.endMs - w.startMs) * 5
+        } }.mapNotNull { c -> words(c.text)?.let { c.copy(text = it) } }
+    }.maxByOrNull { it.size }.orEmpty()
 
     /**
      * One set says only "[speaking Swedish]", another gives the words with nothing to say they're foreign: the first
@@ -70,6 +99,6 @@ object ForeignParts {
 
     fun from(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
         val r = Reader()
-        return cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs)?.let { c.copy(text = it) } }
+        return cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
     }
 }

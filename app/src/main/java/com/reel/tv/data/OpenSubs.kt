@@ -12,7 +12,7 @@ object OpenSubs {
     private const val UA = "DebridReel v1.0"
     @Volatile private var token: String? = null
 
-    data class Cue(val startMs: Long, val endMs: Long, val text: String)
+    data class Cue(val startMs: Long, val endMs: Long, val text: String, val italic: Boolean = false)
 
     val enabled: Boolean get() = Prefs.osApiKey.isNotBlank()
 
@@ -31,6 +31,25 @@ object OpenSubs {
             val r = Http.send("POST", "$API/login", body, headers() + ("Content-Type" to "application/json"))
             if (r.code in 200..299) token = JSONObject(r.body).str("token")
         }
+    }
+
+    /**
+     * When another language is spoken, going by the foreign-parts subtitles made for viewers in other countries: they
+     * cover the same moments, and are made far more often than English ones.
+     */
+    suspend fun foreignTimes(imdb: String, season: Int?, episode: Int?): List<Cue> {
+        if (!enabled) return emptyList()
+        login()
+        val id = imdb.removePrefix("tt").trimStart('0')
+        val q = if (season != null && episode != null) "episode_number=$episode&parent_imdb_id=$id&season_number=$season" else "imdb_id=$id"
+        val search = Http.send("GET", "$API/subtitles?foreign_parts_only=only&order_by=download_count&$q", null, headers())
+        if (search.code !in 200..299) return emptyList()
+        val fileId = JSONObject(search.body).optJSONArray("data")?.objects().orEmpty().mapNotNull { it.optJSONObject("attributes") }
+            .filter { it.optBoolean("foreign_parts_only") && !it.optString("language").startsWith("en", true) }
+            .firstNotNullOfOrNull { it.optJSONArray("files")?.optJSONObject(0)?.optLong("file_id")?.takeIf { f -> f > 0 } } ?: return emptyList()
+        val dl = Http.send("POST", "$API/download", JSONObject().put("file_id", fileId).toString(), headers() + ("Content-Type" to "application/json"))
+        if (dl.code !in 200..299) return emptyList()
+        return parseSrt(Http.get(JSONObject(dl.body).str("link") ?: return emptyList()))
     }
 
     /** Finds and downloads the best foreign-parts-only English subtitle, already split into timed lines. */
@@ -85,8 +104,9 @@ object OpenSubs {
             val g = m.groupValues.drop(1).map { it.toLong() }
             val start = ((g[0] * 60 + g[1]) * 60 + g[2]) * 1000 + g[3]
             val end = ((g[4] * 60 + g[5]) * 60 + g[6]) * 1000 + g[7]
-            val body = lines.drop(ti + 1).joinToString("\n").replace(styling, "").trim()
-            if (body.isNotEmpty()) out += Cue(start, end, body)
+            val raw = lines.drop(ti + 1).joinToString("\n")
+            val body = raw.replace(styling, "").trim()
+            if (body.isNotEmpty()) out += Cue(start, end, body, raw.contains("<i>", ignoreCase = true) || raw.contains("\\i1"))
         }
         return out.sortedBy { it.startMs }
     }
