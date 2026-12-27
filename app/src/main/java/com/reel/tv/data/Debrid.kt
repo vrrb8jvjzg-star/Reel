@@ -77,6 +77,32 @@ object Debrid {
      */
     private val hashInUrl = Regex("(?i)(?<![a-f0-9])[a-f0-9]{40}(?![a-f0-9])")
 
+    private const val ASKED_FOR = 10 * 60_000L
+    /** Hashes already asked about (or being asked about right now) and when. */
+    private val asked = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, kotlinx.coroutines.Deferred<Set<String>?>>>()
+
+    /** Which of these are ready to play; anything asked in the last few minutes isn't asked again. */
+    private suspend fun readyOnes(hashes: List<String>): Set<String>? {
+        if (provider == DebridProvider.REALDEBRID) return null
+        val now = System.currentTimeMillis()
+        val who = provider.name + ":"
+        val new = hashes.filter { h -> asked[who + h]?.let { now - it.first < ASKED_FOR } != true }
+        if (new.isNotEmpty()) {
+            if (asked.size > 3_000) asked.clear()
+            val which = provider
+            val ask = warmScope.async {
+                runCatching { if (which == DebridProvider.TORBOX) TorBox.cachedHashes(new) else Premiumize.cachedHashes(new) }.getOrNull()
+                    .also { r -> if (r == null) new.forEach { asked.remove(who + it) } }
+            }
+            new.forEach { asked[who + it] = now to ask }
+        }
+        val answers = hashes.mapNotNull { asked[who + it]?.second }.distinct().map { it.await() }
+        return if (answers.all { it == null }) null else answers.filterNotNull().flatten().toSet()
+    }
+
+    /** Asks about a link finder's results the moment they arrive, so the answer is in by the time the search is over. */
+    fun precheck(list: List<Source>) { if (list.isNotEmpty()) warmScope.launch { runCatching { markCached(list) } } }
+
     suspend fun markCached(list: List<Source>): List<Source> {
         // Also re-checks links an addon called "not cached": Torrentio's own [PM download] label is often out of date,
         // so Premiumize itself is asked (its answer wins). The hash is in the link if the addon didn't give it.
@@ -84,13 +110,7 @@ object Debrid {
         val unknown = list.filter { it.cached != true && (it.url == null && it.infoHash != null || it.cached == false) }
             .mapNotNull { hashOf(it) }.distinct().take(300)
         if (unknown.isEmpty() || Prefs.debridKey.isBlank()) return list
-        val hits = runCatching {
-            when (provider) {
-                DebridProvider.PREMIUMIZE -> Premiumize.cachedHashes(unknown)
-                DebridProvider.TORBOX -> TorBox.cachedHashes(unknown)
-                DebridProvider.REALDEBRID -> null
-            }
-        }.getOrNull() ?: return list
+        val hits = readyOnes(unknown) ?: return list
         return list.map { src ->
             val h = hashOf(src)
             when {

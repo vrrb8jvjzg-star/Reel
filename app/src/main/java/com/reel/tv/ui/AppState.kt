@@ -223,9 +223,7 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         com.reel.tv.Perf.playStart()
         if (Prefs.autoplay && !chooseSource) {
             // Straight into the player (DebridStream-style); it finds the link behind its own spinner.
-            val found = Launcher.cached(t, s, e)
-            if (found != null) Launcher.play(ctx, t, found, 0, s, e, episodeName)
-            else Launcher.play(ctx, t, Launcher.Found("", emptyList(), emptyList()), 0, s, e, episodeName)
+            Launcher.playBest(ctx, t, s, e, episodeName)
             return
         }
         loading = ""

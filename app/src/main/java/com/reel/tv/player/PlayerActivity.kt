@@ -252,6 +252,7 @@ class PlayerActivity : ComponentActivity() {
             req = r
             loadExtras()
             playSource(r.startIndex.coerceIn(0, r.sources.lastIndex), r.resumeMs)
+            if (r.fill) fillLinks(r)
         }
         lifecycleScope.launch {
             while (isActive) { delay(500); tick(); watchForStall() }
@@ -458,6 +459,24 @@ class PlayerActivity : ComponentActivity() {
         .setMediaMetadata(MediaMetadata.Builder().setTitle(req?.displayTitle).build())
         .build()
 
+    // ---- the other links
+
+    private var fillJob: kotlinx.coroutines.Job? = null
+    private val fillNow = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    /** Opened with only the link you were on: the rest are looked up once it's playing, or at once if it won't. */
+    private fun fillLinks(r: PlayRequest) {
+        fillJob = lifecycleScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(8_000) { fillNow.await() }
+            val found = runCatching { kotlinx.coroutines.withTimeoutOrNull(10_000) { Launcher.get(r.title, r.season, r.episode) } }.getOrNull() ?: return@launch
+            val cur = req ?: return@launch
+            if (cur.season != r.season || cur.episode != r.episode || cur.title.key != r.title.key) return@launch
+            val first = cur.sources.firstOrNull() ?: return@launch
+            req = cur.copy(sources = Launcher.withFirst(first, found.sources).take(60), subs = (cur.subs + found.subs).distinctBy { it.url })
+            if (hud.value.panel == HudPanel.LINKS) refreshPanel()
+        }
+    }
+
     // ---- the wrong episode
 
     /** Where this film or episode was opened: a wrong link's own position means nothing for the right one. */
@@ -471,7 +490,14 @@ class PlayerActivity : ComponentActivity() {
         Launcher.forget(r.title, r.season, r.episode)
         val left = com.reel.tv.data.WrongLinks.filter(r.title, r.season, r.episode, r.sources)
         hud.value = hud.value.copy(panel = null, zone = HudZone.HIDDEN)
-        if (left.isEmpty()) { showNoStream(); return }
+        if (left.isEmpty()) {
+            fillJob?.takeIf { it.isActive }?.let { job ->
+                fillNow.complete(Unit)
+                lifecycleScope.launch { job.join(); if (!released && !switching) wrongLink(said) }
+                return
+            }
+            showNoStream(); return
+        }
         req = r.copy(sources = left)
         attempts = 0
         fractionSeekDone = false
@@ -583,6 +609,13 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun sourceFailed(reason: String) {
+        fillJob?.takeIf { it.isActive }?.let { job ->
+            // The other links aren't in yet: get them now, then move on.
+            val i = sourceIndex
+            fillNow.complete(Unit)
+            lifecycleScope.launch { job.join(); if (!released && !switching && sourceIndex == i) sourceFailed(reason) }
+            return
+        }
         val r = req ?: return
         attempts++
         val next = sourceIndex + 1
@@ -1039,6 +1072,7 @@ class PlayerActivity : ComponentActivity() {
         val n = nextEp
         Library.saveProgress(r.title, r.season, r.episode, r.episodeName, pos, dur, n?.let { Triple(it.season, it.number, it.name) })
         lastSave = SystemClock.elapsedRealtime()
+        if (playedOnThisSource && !ended) r.sources.getOrNull(sourceIndex)?.let { com.reel.tv.data.LastLink.save(r.title, r.season, r.episode, r.imdbId, it) }
     }
 
     private fun onEnded() {

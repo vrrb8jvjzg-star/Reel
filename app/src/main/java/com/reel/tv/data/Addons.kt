@@ -27,11 +27,12 @@ object Addons {
             if (isScraperList(line)) runCatching { scraperEndpoints(line, imdb, s, e) }.getOrDefault(emptyList())
             else listOf(addonHost(line) to "$line/stream/${type.stremio}/${id(imdb, s, e)}.json")
         }
+        val failed = java.util.concurrent.atomic.AtomicBoolean(false)
         val jobs = endpoints.map { (name, url) ->
             finders.async {
                 runCatching { fetch(url, name) }
-                    .onSuccess { Scrapers.report(name, it.size, null) }
-                    .onFailure { Scrapers.report(name, 0, it.message ?: "failed") }
+                    .onSuccess { Scrapers.report(name, it.size, null); Debrid.precheck(it) }
+                    .onFailure { failed.set(true); Scrapers.report(name, 0, it.message ?: "failed") }
                     .getOrDefault(emptyList())
             }
         }
@@ -42,9 +43,16 @@ object Addons {
         // Timing: stop at 1.2s if a link at your best allowed quality is in; otherwise at 3.5s with whatever
         // matches your filters (2s cut off slower finders that had the 4K); only if
         // nothing at all has arrived does it keep waiting for the first link.
+        // Every finder answered lately and none had one: there's nothing to hold on for.
+        val bestKey = "nobest:$imdb:$s:$e"
+        val noBest = (Prefs.lookup(bestKey)?.toLongOrNull() ?: 0L) > System.currentTimeMillis()
+        fun remember(all: List<Source>) {
+            if (failed.get() || all.none { Ranker.visible(it) }) return
+            if (all.none { Ranker.ideal(it) }) Prefs.storeLookup(bestKey, (System.currentTimeMillis() + 12 * 3600_000L).toString())
+        }
         fun anyVisible() = done().any { Ranker.visible(it) }
         if (kotlinx.coroutines.withTimeoutOrNull(1_200) { jobs.awaitAll() } == null && !done().any { Ranker.ideal(it) }) {
-            if (kotlinx.coroutines.withTimeoutOrNull(2_300) {
+            if (kotlinx.coroutines.withTimeoutOrNull(if (noBest) 800 else 2_300) {
                     while (jobs.any { !it.isCompleted } && !done().any { Ranker.ideal(it) }) kotlinx.coroutines.delay(100)
                 } == null && !anyVisible()) {
                 kotlinx.coroutines.withTimeoutOrNull(8_000) {
@@ -55,9 +63,10 @@ object Addons {
         fun tidy(l: List<Source>) = l.filterNot { looksLikeTrailer(it, type) }.distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
         val complete = jobs.all { it.isCompleted }
         val got = tidy(done())
+        if (complete) remember(got)
         if (!complete) {
             if (onLate == null) jobs.forEach { it.cancel() }
-            else finders.launch { val all = tidy(jobs.awaitAll().flatten()); if (all.size > got.size) runCatching { onLate(all) } }
+            else finders.launch { val all = tidy(jobs.awaitAll().flatten()); remember(all); if (all.size > got.size) runCatching { onLate(all) } }
         }
         got
     }

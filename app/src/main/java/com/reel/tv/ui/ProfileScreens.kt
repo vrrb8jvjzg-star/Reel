@@ -162,8 +162,10 @@ class ProfileUi(private val app: AppState) {
         // readied in the background once Home has settled, so Play on it starts almost at once.
         AppScope.launch {
             delay(3_000)
-            com.reel.tv.data.Library.continueWatching.value.firstOrNull()?.let { c ->
+            com.reel.tv.data.Library.continueWatching.value.take(3).forEach { c ->
+                while (com.reel.tv.ui.TrailerPlayers.filmPlaying) delay(2_000)
                 com.reel.tv.data.Launcher.prefetch(c.title, c.season, c.episode)
+                delay(5_000) // one after another, so Home stays smooth
             }
         }
         // Home was built underneath: start on the Home tab in the top bar (▼ goes to the hero).

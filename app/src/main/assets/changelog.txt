@@ -1,5 +1,6 @@
-## Links
-- Fixed: 4K Links Could Go Missing After The Last Update, Leaving Only 1080p
-- Slower Link Finders Get More Time When No 4K Has Turned Up Yet
-- Anything Found Late Is Added To The List Instead Of Being Lost
-- Checking For Episodes Released Early No Longer Gets In The Way Of Finding Links
+## Faster Play
+- Resume Opens The Same Link You Were Watching Straight Away, With No Search
+- Links Are Checked With Premiumize As They Arrive Instead Of Afterwards
+- Play No Longer Waits For Subtitles To Be Looked Up
+- The First Three In Continue Watching Are Made Ready When The App Opens
+- Links Already Found Are Kept For 45 Minutes Instead Of 10

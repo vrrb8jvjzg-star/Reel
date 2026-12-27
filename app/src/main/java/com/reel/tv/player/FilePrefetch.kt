@@ -22,7 +22,7 @@ object FilePrefetch {
     private const val HEAD = 1L * 1024 * 1024
     private const val TAIL = 3L * 1024 * 1024
     private val entries = object : LinkedHashMap<String, Entry>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 2
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 4
     }
     private val busy = java.util.Collections.synchronizedSet(HashSet<String>())
 

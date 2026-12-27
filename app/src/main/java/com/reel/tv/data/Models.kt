@@ -142,6 +142,8 @@ data class PlayRequest(
     val resumeMs: Long,
     /** Used when [resumeMs] is 0 but Trakt knows how far through you were (0..1). */
     val resumeFraction: Float = 0f,
+    /** Opened with just the link you were on: the other links are looked up once it's playing. */
+    val fill: Boolean = false,
 ) {
     val isEpisode get() = season != null && episode != null
 
@@ -157,6 +159,7 @@ data class PlayRequest(
         .put("subs", JSONArray(subs.map { it.toJson() }))
         .put("resume", resumeMs)
         .put("resumeFraction", resumeFraction.toDouble())
+        .put("fill", fill)
         .toString()
 
     companion object {
@@ -173,6 +176,7 @@ data class PlayRequest(
                 subs = o.optJSONArray("subs")?.objects()?.map { Sub.fromJson(it) } ?: emptyList(),
                 resumeMs = o.optLong("resume"),
                 resumeFraction = o.optDouble("resumeFraction", 0.0).toFloat(),
+                fill = o.optBoolean("fill"),
             )
         }
     }

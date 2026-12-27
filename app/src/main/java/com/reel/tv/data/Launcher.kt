@@ -46,9 +46,10 @@ object Launcher {
         val ranked = Ranker.rank(checked)
         if (ranked.isEmpty()) { answered.complete(null); throw NoStreamException() }
         // Turn the top link into a playable address straight away, while the rest finishes.
-        Debrid.prewarm(ranked.firstOrNull(), s, e)
-        // Subtitles never hold up playback: whatever has arrived within half a second goes with it.
-        val subList = kotlinx.coroutines.withTimeoutOrNull(500) { subs.await() } ?: emptyList<Sub>().also { subs.cancel() }
+        Debrid.prewarm(LastLink.get(t, s, e)?.source ?: ranked.firstOrNull(), s, e)
+        // Subtitles never hold up playback: they've had the whole search to arrive, and the player looks for ones that
+        // match the exact file anyway.
+        val subList = kotlinx.coroutines.withTimeoutOrNull(50) { subs.await() } ?: emptyList<Sub>().also { subs.cancel() }
         Found(imdb, ranked, subList).also { cache[key(t, s, e)] = System.currentTimeMillis() to it; answered.complete(it) }
     }
 
@@ -91,7 +92,7 @@ object Launcher {
     private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
     /**
-     * Links for a title/episode: from the last 10 minutes if looked up already, or by joining a lookup that's
+     * Links for a title/episode: from the last 45 minutes if looked up already, or by joining a lookup that's
      * already running (e.g. the info page or a Continue Watching tile started it), so Play never searches twice.
      */
     suspend fun get(t: Title, s: Int?, e: Int?): Found {
@@ -105,11 +106,13 @@ object Launcher {
 
     /** Starts looking up links in the background (and readies the best one) before Play is pressed. */
     fun prefetch(t: Title, s: Int?, e: Int?) {
-        if (cached(t, s, e) != null) return
+        // Part-way through: the link you were on is made ready without waiting for the search.
+        LastLink.get(t, s, e)?.let { Debrid.prewarm(it.source, s, e) }
+        cached(t, s, e)?.let { f -> if (LastLink.get(t, s, e) == null) Debrid.prewarm(f.sources.firstOrNull(), s, e); return }
         bg.launch { runCatching { get(t, s, e) } }
     }
     fun cachedLinks(tvId: Int, s: Int, e: Int): List<Source>? =
-        cache["tv:$tvId:$s:$e"]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000 }?.second?.sources
+        cache["tv:$tvId:$s:$e"]?.takeIf { System.currentTimeMillis() - it.first < KEEP_FOR }?.second?.sources
 
     /** A search you're waiting on is running. */
     val busy: Boolean get() = inflight.isNotEmpty()
@@ -119,11 +122,31 @@ object Launcher {
     /** Drops what was found, so the next look-up starts again. */
     fun forget(t: Title, s: Int?, e: Int?) { cache.remove(key(t, s, e)) }
 
-    /** Sources found in the last 10 minutes (the info page looks them up in advance so Play is instant). */
-    fun cached(t: Title, s: Int?, e: Int?): Found? =
-        cache[key(t, s, e)]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000 }?.second
+    /** Links stay good for a long time; new ones for something just out are picked up within the hour. */
+    private const val KEEP_FOR = 45 * 60_000L
 
-    fun play(ctx: Context, t: Title, found: Found, index: Int, s: Int?, e: Int?, episodeName: String?) {
+    /** Sources found lately (the info page looks them up in advance so Play is instant). */
+    fun cached(t: Title, s: Int?, e: Int?): Found? =
+        cache[key(t, s, e)]?.takeIf { System.currentTimeMillis() - it.first < KEEP_FOR }?.second
+
+    /** Play or Resume: opens at once with whatever is already known, and the player finds the rest. */
+    fun playBest(ctx: Context, t: Title, s: Int?, e: Int?, episodeName: String?) {
+        val found = cached(t, s, e)
+        val last = LastLink.get(t, s, e)
+        when {
+            // The copy you were watching, unless something of a higher resolution has turned up since.
+            found != null && last != null && (found.sources.firstOrNull()?.resolution ?: 0) <= last.source.resolution ->
+                play(ctx, t, found.copy(sources = withFirst(last.source, found.sources)), 0, s, e, episodeName)
+            found != null -> play(ctx, t, found, 0, s, e, episodeName)
+            last != null && Ranker.ideal(last.source) -> play(ctx, t, Found(last.imdb, listOf(last.source), emptyList()), 0, s, e, episodeName, fill = true)
+            else -> play(ctx, t, Found("", emptyList(), emptyList()), 0, s, e, episodeName)
+        }
+    }
+
+    fun withFirst(first: Source, all: List<Source>): List<Source> =
+        listOf(first) + all.filterNot { it.infoHash.equals(first.infoHash, true) && it.filename == first.filename }
+
+    fun play(ctx: Context, t: Title, found: Found, index: Int, s: Int?, e: Int?, episodeName: String?, fill: Boolean = false) {
         val req = PlayRequest(
             title = t,
             imdbId = found.imdb,
@@ -135,6 +158,7 @@ object Launcher {
             subs = found.subs,
             resumeMs = Library.resumePosition(t, s, e),
             resumeFraction = Library.resumeFraction(t, s, e),
+            fill = fill,
         )
         ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toJson()))
     }
