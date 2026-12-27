@@ -410,9 +410,7 @@ class PlayerActivity : ComponentActivity() {
         override fun onTracksChanged(tracks: Tracks) {
             com.reel.tv.Perf.step("tracks")
             player.videoFormat?.frameRate?.let { matchFrameRate(it) }
-            pendingSubLabel?.let { l ->
-                subtitleOptions().firstOrNull { it.label == l }?.let { pendingSubLabel = null; applySub(it); refreshPanel() }
-            } ?: reapplySubtitleChoice()
+            reapplySubtitleChoice()
             if (hud.value.panel == HudPanel.SUBTITLES) refreshPanel()
         }
     }
@@ -467,7 +465,6 @@ class PlayerActivity : ComponentActivity() {
 
     private fun mediaItem(url: String): MediaItem = MediaItem.Builder()
         .setUri(url)
-        .setSubtitleConfigurations(req?.let { subtitleConfigs(it) } ?: emptyList())
         .setMediaMetadata(MediaMetadata.Builder().setTitle(req?.displayTitle).build())
         .build()
 
@@ -651,34 +648,22 @@ class PlayerActivity : ComponentActivity() {
         playerView.post { if (!released) { sv?.visibility = View.VISIBLE; playSource(i, at) } }
     }
 
-    /** OpenSubtitles results: English SRT only. */
-    private fun subtitleConfigs(r: PlayRequest): List<MediaItem.SubtitleConfiguration> =
-        r.subs
-            .filter { it.lang.lowercase() in setOf("en", "eng") }
-            .filterNot { it.url.lowercase().let { u -> u.endsWith(".vtt") || u.endsWith(".ass") || u.endsWith(".ssa") } }
-            .take(4)
-            .mapIndexed { i, s ->
-                MediaItem.SubtitleConfiguration.Builder(shiftedSubs[s.url]?.let { Uri.fromFile(it) } ?: Uri.parse(s.url))
-                    .setMimeType(MimeTypes.APPLICATION_SUBRIP)
-                    .setLanguage("en")
-                    .setLabel("OpenSubtitles ${i + 1}")
-                    .build()
-            }
+    /**
+     * OpenSubtitles results: English SRT only. They're read and shown by us, never handed to the player: that meant
+     * loading the whole video again whenever the list changed or their timing was moved.
+     */
+    private fun onlineSubs(): List<com.reel.tv.data.Sub> = req?.subs.orEmpty()
+        .filter { it.lang.lowercase() in setOf("en", "eng") }
+        .filterNot { it.url.lowercase().let { u -> u.endsWith(".vtt") || u.endsWith(".ass") || u.endsWith(".ssa") } }
+        .take(4)
 
     // ---------------------------------------------------------------- subtitle timing (OpenSubtitles files)
 
     /** How far the OpenSubtitles lines are moved: + later, − earlier. */
     private var subOffsetMs = 0L
-    private val shiftedSubs = HashMap<String, java.io.File>()
-    private val rawSubs = HashMap<String, String>()
-    private var pendingSubLabel: String? = null
     private var timingJob: Job? = null
 
-    /**
-     * A downloaded subtitle that's out of step (made for a different copy of the film) is fixed by moving every
-     * line: the file is rewritten with the new times and the subtitles reloaded (a moment's pause), the same
-     * subtitle staying selected.
-     */
+    /** A downloaded subtitle that's out of step (made for a different copy of the film): every line moves at once. */
     private fun nudgeSubs(deltaMs: Long) {
         subOffsetMs += deltaMs
         refreshPanel()
@@ -686,37 +671,34 @@ class PlayerActivity : ComponentActivity() {
         timingJob = lifecycleScope.launch {
             delay(1_200)
             fileKey?.let { Prefs.storeLookup("suboff:$it", subOffsetMs.toString()) }
-            reloadSubs()
             flash("Subtitle Timing: ${fmtOffset()}")
         }
     }
 
-    /** Writes the downloaded subtitles with the current timing and reloads them, keeping the chosen one on. */
-    private suspend fun reloadSubs(keepLabel: String? = null) {
-        val r = req ?: return
-        val urls = r.subs.filter { it.lang.lowercase() in setOf("en", "eng") }.map { it.url }
-        withContext(Dispatchers.IO) {
-            val dir = java.io.File(cacheDir, "subs").apply { mkdirs() }
-            shiftedSubs.clear()
-            if (subOffsetMs != 0L) urls.forEachIndexed { i, u ->
-                val text = rawSubs[u] ?: runCatching {
-                    val rq = okhttp3.Request.Builder().url(u).header("User-Agent", com.reel.tv.data.Http.UA).build()
-                    com.reel.tv.data.Http.client.newCall(rq).execute().use { it.body?.string() }
-                }.getOrNull()?.also { rawSubs[u] = it } ?: return@forEachIndexed
-                val f = java.io.File(dir, "sub$i.srt")
-                f.writeText(shiftSrt(text, subOffsetMs))
-                shiftedSubs[u] = f
+    // ---- an OpenSubtitles file, shown by us
+
+    private var onlineUrl: String? = null
+    private var onlineJob: Job? = null
+
+    private fun stopOnline() {
+        onlineJob?.cancel()
+        if (onlineUrl != null) showOwnLine(null)
+        onlineUrl = null
+    }
+
+    private fun startOnline(url: String) {
+        stopOnline()
+        onlineUrl = url
+        onlineJob = lifecycleScope.launch {
+            val cues = onlineCues(url)
+            if (cues.isEmpty()) { flash("Those Subtitles Couldn't Be Loaded"); return@launch }
+            while (isActive) {
+                val pos = player.currentPosition - subOffsetMs
+                val now = cues.filter { pos >= it.startMs && pos < it.endMs }
+                showOwnLine(now.joinToString("\n") { it.text }.ifBlank { null }, now.isNotEmpty() && now.all { it.italic })
+                delay(80)
             }
         }
-        val selected = keepLabel ?: subtitleOptions().firstOrNull { it.group?.isTrackSelected(it.trackIndex) == true }?.label
-        val uri = player.currentMediaItem?.localConfiguration?.uri ?: return
-        val pos = player.currentPosition
-        pendingSubLabel = selected?.takeIf { it.contains("OpenSubtitles") }
-        val item = MediaItem.Builder().setUri(uri).setSubtitleConfigurations(subtitleConfigs(r))
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(r.displayTitle).build()).build()
-        quietAt = SystemClock.elapsedRealtime()
-        player.setMediaItem(item, pos)
-        player.prepare()
     }
 
     /** This copy's fingerprint (also the key its timing fix is remembered under). */
@@ -732,7 +714,6 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         if (matchedFor == url || r.imdbId.isBlank()) return
         matchedFor = url
-        subsWaiting = false
         lifecycleScope.launch {
             val hs = withContext(Dispatchers.IO) { SubHash.of(url) }
             if (hs == null) {
@@ -742,7 +723,7 @@ class PlayerActivity : ComponentActivity() {
                         runCatching { com.reel.tv.data.Addons.subtitles(r.title.type, r.imdbId, r.season, r.episode) }.getOrDefault(emptyList())
                     }
                     val c = req ?: return@launch
-                    if (plain.isNotEmpty() && c.season == r.season && c.episode == r.episode && c.subs.isEmpty()) { req = c.copy(subs = plain); subsWaiting = true }
+                    if (plain.isNotEmpty() && c.season == r.season && c.episode == r.episode && c.subs.isEmpty()) { req = c.copy(subs = plain); subsArrived() }
                 }
                 return@launch
             }
@@ -754,19 +735,24 @@ class PlayerActivity : ComponentActivity() {
             }.filter { it.lang.lowercase() in setOf("en", "eng") }
             val cur = req ?: return@launch
             val merged = (matched + cur.subs).distinctBy { it.url }
-            val changed = merged.firstOrNull()?.url != cur.subs.firstOrNull { it.lang.lowercase() in setOf("en", "eng") }?.url
-            if (!changed && saved == 0L) return@launch
-            if (changed) req = cur.copy(subs = merged)
             subOffsetMs = saved
-            // Subtitles aren't on: nothing to reload now (it made the start of the film stop and go again). They're
-            // brought in when you open Subtitles.
-            if (subChoice != SubChoice.ENGLISH && subChoice != SubChoice.SDH) { subsWaiting = true; return@launch }
-            if (player.currentPosition > 3 * 60_000) return@launch // too far in to reload unasked
-            val onOnline = subtitleOptions().any { it.label.contains("OpenSubtitles") && it.group?.isTrackSelected(it.trackIndex) == true }
-            reloadSubs(if (onOnline) "OpenSubtitles 1" else null)
-            if (saved != 0L) flash("Subtitle Timing: ${fmtOffset()} (Remembered)")
+            if (merged != cur.subs) req = cur.copy(subs = merged)
+            subsArrived()
+            if (saved != 0L && onlineUrl != null) flash("Subtitle Timing: ${fmtOffset()} (Remembered)")
         }
     }
+
+    /** The list of online subtitles has come in, or got better. */
+    private fun subsArrived() {
+        val top = onlineSubs().firstOrNull()?.url
+        if (subChoice == SubChoice.ENGLISH || subChoice == SubChoice.SDH) {
+            if (onlineUrl == null) reapplySubtitleChoice() // carried on from the last episode, waiting for these
+            else if (!onlinePicked && top != null && top != onlineUrl && player.currentPosition < 3 * 60_000) startOnline(top)
+        }
+        if (hud.value.panel == HudPanel.SUBTITLES) refreshPanel()
+    }
+    /** You chose this very one, so a better match doesn't replace it. */
+    private var onlinePicked = false
 
     /** The file's contents are known to be a different episode, whatever its name says: on to the next link. */
     private fun checkEpisode(url: String, hash: String) {
@@ -782,25 +768,13 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** Better-matched subtitles have been found but not loaded yet. */
-    private var subsWaiting = false
-
     private fun fmtOffset() = if (subOffsetMs == 0L) "As Downloaded" else
         (if (subOffsetMs > 0) "+" else "−") + String.format(java.util.Locale.UK, "%.1fs", kotlin.math.abs(subOffsetMs) / 1000.0) +
             if (subOffsetMs > 0) " Later" else " Earlier"
 
-    private fun shiftSrt(text: String, off: Long): String {
-        val t = Regex("""(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})""")
-        return t.replace(text.replace("\r", "")) { m ->
-            val g = m.groupValues
-            val ms = (((g[1].toLong() * 60 + g[2].toLong()) * 60 + g[3].toLong()) * 1000 + g[4].toLong() + off).coerceAtLeast(0)
-            String.format(java.util.Locale.UK, "%02d:%02d:%02d,%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
-        }
-    }
-
     // ---------------------------------------------------------------- subtitle picker (English SRT + SDH only)
 
-    private data class SubOption(val label: String, val group: Tracks.Group?, val trackIndex: Int, val sdh: Boolean, val forced: Boolean = false)
+    private data class SubOption(val label: String, val group: Tracks.Group?, val trackIndex: Int, val sdh: Boolean, val forced: Boolean = false, val url: String? = null)
     /** FORCED (the default): only the "foreign parts" subtitles a file carries, shown when non-English is spoken. */
     private enum class SubChoice { OFF, FORCED, ENGLISH, SDH }
 
@@ -811,7 +785,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun subtitleOptions(): List<SubOption> {
         val inFile = mutableListOf<SubOption>()
-        val online = mutableListOf<SubOption>()
+        val online = onlineSubs().mapIndexed { i, s -> SubOption("English · OpenSubtitles ${i + 1}", null, -1, false, url = s.url) }
         player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
             for (i in 0 until g.length) {
                 if (!g.isTrackSupported(i)) continue
@@ -825,8 +799,7 @@ class PlayerActivity : ComponentActivity() {
                 if ((f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || label.contains("forced", ignoreCase = true)) continue
                 val sdh = (f.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND) != 0 || sdhLabel.containsMatchIn(label)
                 val name = if (sdh) "English SDH" else "English"
-                if (label.startsWith("OpenSubtitles")) online += SubOption("$name · $label", g, i, sdh)
-                else inFile += SubOption("$name · In The File", g, i, sdh)
+                inFile += SubOption("$name · In The File", g, i, sdh)
             }
         }
         return listOf(SubOption("Off", null, -1, false)) +
@@ -913,14 +886,11 @@ class PlayerActivity : ComponentActivity() {
                 extLooking = false
             }
             while (isActive) {
+                if (onlineUrl != null) { delay(300); continue }
                 val show = subChoice == SubChoice.FORCED && forcedOption() == null
-                val pos = player.currentPosition
-                val line = when {
-                    !show -> null
-                    foreignReader.found -> quietLine
-                    else -> extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs }?.text
-                }
-                showOwnLine(line)
+                val pos = player.currentPosition - subOffsetMs
+                val cue = if (show && !foreignReader.found) extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs } else null
+                showOwnLine(if (show && foreignReader.found) quietLine else cue?.text, cue?.italic == true)
                 delay(120)
             }
         }
@@ -941,6 +911,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Back to subtitles for the foreign parts only (picked from the panel). */
     private fun chooseForeignParts() {
+        stopOnline()
         subChoice = SubChoice.FORCED
         subAppliedFor = null
         extFor = null
@@ -972,6 +943,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun applySub(o: SubOption) {
         setQuiet(false)
+        stopOnline()
         val b = player.trackSelectionParameters.buildUpon()
         if (o.group == null) {
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -980,7 +952,8 @@ class PlayerActivity : ComponentActivity() {
                 .setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, o.trackIndex))
         }
         player.trackSelectionParameters = b.build()
-        subChoice = when { o.group == null -> SubChoice.OFF; o.forced -> SubChoice.FORCED; o.sdh -> SubChoice.SDH; else -> SubChoice.ENGLISH }
+        o.url?.let { startOnline(it) }
+        subChoice = when { o.url != null -> SubChoice.ENGLISH; o.group == null -> SubChoice.OFF; o.forced -> SubChoice.FORCED; o.sdh -> SubChoice.SDH; else -> SubChoice.ENGLISH }
         subAppliedFor = player.currentMediaItem?.localConfiguration?.uri?.toString()
     }
 
@@ -989,6 +962,7 @@ class PlayerActivity : ComponentActivity() {
         if (subChoice == SubChoice.OFF) return
         val key = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
         if (key == subAppliedFor) return
+        stopOnline()
         if (subChoice == SubChoice.FORCED) {
             // Automatic: subtitles only for the non-English parts, when the file has them.
             forcedOption()?.let { applySub(it); return }
@@ -1003,7 +977,8 @@ class PlayerActivity : ComponentActivity() {
             player.trackSelectionParameters = b.build()
             return
         }
-        val opts = subtitleOptions().filter { it.group != null && !it.forced }
+        onlinePicked = false
+        val opts = subtitleOptions().filter { (it.group != null || it.url != null) && !it.forced }
         if (opts.isEmpty()) return
         val pick = opts.firstOrNull { it.sdh == (subChoice == SubChoice.SDH) } ?: opts.first()
         val keep = subChoice
@@ -1515,7 +1490,6 @@ class PlayerActivity : ComponentActivity() {
     // ---- side panels
 
     private fun openPanel(p: HudPanel, keepIndex: Boolean = false) {
-        if (p == HudPanel.SUBTITLES && subsWaiting) { subsWaiting = false; lifecycleScope.launch { reloadSubs() } }
         val items = when (p) {
             HudPanel.SUBTITLES -> subtitleItems()
             HudPanel.AUDIO -> audioItems()
@@ -1549,7 +1523,7 @@ class PlayerActivity : ComponentActivity() {
     private fun subtitleItems(): List<PanelItem> {
         subOptions = subtitleOptions()
         val sizes = listOf("Small", "Medium", "Large", "Extra Large")
-        fun on(o: SubOption) = !quietSubs && subChoice != SubChoice.FORCED && o.group?.isTrackSelected(o.trackIndex) == true
+        fun on(o: SubOption) = if (o.url != null) o.url == onlineUrl else !quietSubs && subChoice != SubChoice.FORCED && o.group?.isTrackSelected(o.trackIndex) == true
         return buildList {
             add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
                 Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
@@ -1573,7 +1547,7 @@ class PlayerActivity : ComponentActivity() {
                 add(PanelItem("Show Subtitles Later", "+0.5 seconds", action = { nudgeSubs(500) }))
                 online.forEach { o ->
                     add(PanelItem(o.label.substringAfter("· "), sub = "SRT", checked = on(o),
-                        action = { applySub(o); refreshPanel() }))
+                        action = { onlinePicked = true; applySub(o); refreshPanel() }))
                 }
             }
         }
@@ -1631,9 +1605,12 @@ class PlayerActivity : ComponentActivity() {
     private var ownLine: String? = null
 
     /** Puts a line of our own up (or takes it down), looking exactly like any other subtitle. */
-    private fun showOwnLine(line: String?) {
-        if (line == ownLine) return
-        ownLine = line
+    private fun showOwnLine(text: String?, italic: Boolean = false) {
+        val line: CharSequence? = if (text != null && italic) android.text.SpannableString(text).apply {
+            setSpan(android.text.style.StyleSpan(android.graphics.Typeface.ITALIC), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } else text
+        if (text == ownLine) return
+        ownLine = text
         ownSubs?.setCues(if (line == null) emptyList() else listOf(androidx.media3.common.text.Cue.Builder().setText(line).build()))
     }
 
