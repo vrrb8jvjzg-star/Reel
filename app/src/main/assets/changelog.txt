@@ -4,3 +4,4 @@
 ## Subtitles
 - Foreign Parts: Every Source Is Now Checked, So A File With Missing Lines Is Filled In From The Others
 - Foreign Conversations Can Run A Little Longer Before The Lines Stop
+- Foreign Conversations Are Spotted Even When The Subtitles Forget To Label Them, Going By The Foreign Words Around Them

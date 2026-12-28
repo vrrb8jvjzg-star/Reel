@@ -30,6 +30,8 @@ object ForeignParts {
     private const val MOST = 5
     /** In italics, which set a translation apart by themselves, the marked line reaches further. */
     private const val REACH_ITALIC = 45_000L
+    private const val REACH_SAID = 30_000L
+    private const val GAP_SAID = 8_000L
     /** "[speaking Swedish]" on its own: the words aren't given (or are already in the picture), so nothing follows it. */
     private val onlySays = Regex("""(?i)\b(speaking|speaks|speak|spoken|talking|talks|conversing|chatting|shouting|shouts|yelling|whispering|murmuring|praying|chanting)\b""")
     private val newSpeaker = Regex("""(?m)^-?\s*[A-Z][A-Z0-9 .'&#-]+:""")
@@ -37,29 +39,39 @@ object ForeignParts {
     private fun words(text: String): String? = text.replace(anyTag, "").replace(speaker, "$1").lines()
         .map { it.replace(Regex("\\s+"), " ").trim() }.filter { l -> l.any { it.isLetterOrDigit() } }.let { l -> if (l.size == 1) listOf(l[0].removePrefix("-").trim()) else l }.joinToString("\n").ifBlank { null }
 
+    /** A marked subtitle's words; none if they're someone else's ("-Nice to see you. / -[speaks in Spanish]"). */
+    private fun marked(text: String): String? {
+        val theirs = text.lines().filter { isForeign(it) }
+        if (theirs.isNotEmpty() && theirs.all { onlySays.containsMatchIn(it) && words(it) == null } && text.lines().size > 1 && text.trimStart().startsWith("-")) return null
+        return words(text)
+    }
+
     /** Fed each subtitle as it comes up; answers with what to show, if anything. */
     class Reader {
         private var on = false
         private var until = 0L      // when the last line shown ended
-        private var marked = 0L     // when the last marked line ended
+        private var markedAt = 0L     // when the last marked line ended
         private var extra = 0       // unmarked lines shown since
         private var slanted = false
+        private var saysEnglish = false // these subtitles say when it goes back to English
         /** This set of subtitles does mark foreign speech. */
         var found = false
             private set
 
         fun line(text: String, startMs: Long, endMs: Long, italic: Boolean = false): String? {
             if (startMs < until - 10_000) on = false // gone back
-            if (english.containsMatchIn(text)) { on = false; return null }
+            if (english.containsMatchIn(text)) { on = false; saysEnglish = true; return null }
             if (isForeign(text)) {
-                val said = words(text)
+                val said = marked(text)
                 on = said != null || !onlySays.containsMatchIn(text)
                 if (said != null) found = true
-                slanted = italic; extra = 0; marked = endMs; until = endMs
+                slanted = italic; extra = 0; markedAt = endMs; until = endMs
                 return said
             }
             if (!on) return null
-            if (startMs - marked > (if (slanted) REACH_ITALIC else REACH)) { on = false; return null }
+            // Subtitles that say when it's English again can be trusted for longer to say nothing until it is.
+            if (saysEnglish && startMs - markedAt <= REACH_SAID && startMs - until <= GAP_SAID) { until = endMs; return words(text) }
+            if (startMs - markedAt > (if (slanted) REACH_ITALIC else REACH)) { on = false; return null }
             // Among italics, an ordinary line is someone answering in English: not shown, but the italics may go on.
             if (slanted) { if (!italic) return null }
             else if (extra >= MOST || startMs - until > GAP || newSpeaker.containsMatchIn(text) || text.trimStart().startsWith("-")) { on = false; return null }
@@ -69,7 +81,7 @@ object ForeignParts {
         }
 
         /** The subtitle on screen went away at [ms]. */
-        fun gone(ms: Long) { if (on) { if (extra == 0 && marked == until) marked = ms; until = ms } }
+        fun gone(ms: Long) { if (on) { if (extra == 0 && markedAt == until) markedAt = ms; until = ms } }
     }
 
     /** Another language is mentioned, but only as "[speaking Swedish]": what's said isn't given. */
@@ -107,6 +119,63 @@ object ForeignParts {
 
     fun from(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
         val r = Reader()
-        return cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
+        val got = cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
+        // All from the same set, so each line is simply itself: no guessing at which are the same.
+        return (got + untilEnglish(cues) + between(cues)).distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
+    }
+
+    /** "[in Greek] …" and, soon after, "[in English] …": everything from one to the other is in Greek. */
+    private fun untilEnglish(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
+        val out = ArrayList<OpenSubs.Cue>()
+        var from = -1
+        for (i in cues.indices) {
+            val t = cues[i].text
+            if (english.containsMatchIn(t)) {
+                if (from >= 0 && cues[i].startMs - cues[from].startMs <= 45_000)
+                    for (k in from until i) words(cues[k].text)?.let { out += cues[k].copy(text = it) }
+                from = -1
+            } else if (isForeign(t)) { if (from < 0 || marked(t) == null) from = if (marked(t) != null) i else -1 }
+        }
+        return out
+    }
+
+    /**
+     * Nothing says it's foreign, but the conversation opens and closes with words left as they were, in italics
+     * ("Bonsoir." … "Je vous en prie."): what's between them was said in that language too.
+     */
+    private fun between(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
+        val out = ArrayList<OpenSubs.Cue>()
+        var from = -1
+        for (i in cues.indices) {
+            val c = cues[i]
+            if (english.containsMatchIn(c.text)) { from = -1; continue }
+            if (!c.italic || !leftAsSaid(c.text)) continue
+            if (from >= 0 && c.startMs - cues[from].endMs <= 25_000 &&
+                (from until i).all { k -> cues[k + 1].startMs - cues[k].endMs <= 6_000 })
+                for (k in from + 1 until i) if (!leftAsSaid(cues[k].text)) words(cues[k].text)?.let { out += cues[k].copy(text = it) }
+            from = i
+        }
+        return out
+    }
+
+    private val wordRe = Regex("""[\p{L}']+""")
+    private val plainEnglish = ("the a an and or but is are was were be been i i'm you you're he she it it's we they my your his her our their this that " +
+        "what who where when why how not don't can't do did have has had will would can could to of in on for with at from okay ok oh yes yeah " +
+        "hello hi hey thank thanks please sorry good so just get got go know like all right out up here there now well").split(" ").toSet()
+    private val otherWords = ("bonjour bonsoir bonne nuit merci beaucoup je tu vous nous il elle est suis êtes oui non pas mais avec pour dans très bien " +
+        "s'il plaît prie monsieur madame mademoiselle mon dieu ma chérie chéri salut revoir voilà c'est d'accord pardon excusez après allez quoi alors " +
+        "enchanté enchantée santé et le la les un une des du qu'est où ça va " +
+        "hola gracias señor señora señorita buenos buenas días noches tardes por favor sí el los las una muy qué cómo está adiós amigo de nada mi perdón " +
+        "ciao grazie prego buongiorno buonasera buonanotte signore signora signorina sì bene scusi scusa mio mia amore per favore arrivederci salute " +
+        "hallo danke bitte guten tag morgen abend gute nacht herr frau fräulein ich sie wir ist nicht ja nein und der die das auf wiedersehen prost " +
+        "obrigado obrigada bom dia boa noite senhor senhora não sim você tudo bem " +
+        "hej tack god kväll varsågod efcharisto kalimera yamas opa spasibo da nyet privet arigato konnichiwa hai").split(" ").toSet()
+
+    /** Words of another language written down as they were said, with no English among them. */
+    private fun leftAsSaid(text: String): Boolean {
+        val w = wordRe.findAll(words(text)?.lowercase()?.replace('’', '\'') ?: return false).map { it.value.trim('\'') }.filter { it.isNotEmpty() }.toList()
+        if (w.isEmpty() || w.size > 10) return false
+        if (w.any { it in plainEnglish && it !in otherWords }) return false
+        return w.count { it in otherWords } * 2 >= w.size
     }
 }
