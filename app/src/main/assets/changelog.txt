@@ -1,5 +1,4 @@
-## Faster Play
-- Links Are Kept When The App Closes, So Continue Watching And Anything Looked Up Lately Opens Straight Away On A Fresh Start
-- New Titles Start Much Sooner: The Search Stops Sooner When There Is Nothing Better To Wait For, And The Start And End Of The File Are Fetched Together
-- While Something Is Opening, The TV Guide And Artwork Wait Their Turn
-- A Link That Doesn't Answer Is Skipped After A Few Seconds Instead Of Ten
+## Subtitles
+- Fixed: Foreign Parts Subtitles Could Carry On Through English Speech For A Minute Or More
+- Subtitles Now Sit On The Picture Just Above The Black Bar, In The Same Place For Every Film And Show, Never Half In And Half Out
+- New In The Subtitles Panel: Position, To Put Them Back In The Black Bar

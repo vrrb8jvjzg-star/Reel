@@ -21,10 +21,17 @@ object ForeignParts {
     private val english = Regex("""(?i)[\[(][^\])]*\b(?:in|speaking|speaks|continues in|resumes)\s+english\b[^\])]*[\])]""")
     private val anyTag = Regex("""[\[(][^\])]*[\])]""")
     private val speaker = Regex("""(?m)^(-?\s*)[A-Z][A-Z0-9 .'&#-]*:\s*""")
-    /** A line within this long of the last foreign one carries on the same conversation. */
-    private const val CARRY_ON = 10_000L
-    /** ...and longer when they're in italics, which marks out a translation by itself. */
-    private const val CARRY_ON_ITALIC = 60_000L
+    /**
+     * An unmarked line can be the rest of what a marked one began, but only just after it. Always counted from the
+     * marked line itself: counted from the last line shown, ordinary English kept itself going for minutes.
+     */
+    private const val GAP = 4_000L
+    private const val REACH = 12_000L
+    private const val MOST = 3
+    /** In italics, which set a translation apart by themselves, the marked line reaches further. */
+    private const val REACH_ITALIC = 45_000L
+    /** "[speaking Swedish]" on its own: the words aren't given (or are already in the picture), so nothing follows it. */
+    private val onlySays = Regex("""(?i)\b(speaking|speaks|speak|spoken|talking|talks|conversing|chatting|shouting|shouts|yelling|whispering|murmuring|praying|chanting)\b""")
     private val newSpeaker = Regex("""(?m)^-?\s*[A-Z][A-Z0-9 .'&#-]+:""")
 
     private fun words(text: String): String? = text.replace(anyTag, "").replace(speaker, "$1").lines()
@@ -33,7 +40,9 @@ object ForeignParts {
     /** Fed each subtitle as it comes up; answers with what to show, if anything. */
     class Reader {
         private var on = false
-        private var until = 0L
+        private var until = 0L      // when the last line shown ended
+        private var marked = 0L     // when the last marked line ended
+        private var extra = 0       // unmarked lines shown since
         private var slanted = false
         /** This set of subtitles does mark foreign speech. */
         var found = false
@@ -41,27 +50,26 @@ object ForeignParts {
 
         fun line(text: String, startMs: Long, endMs: Long, italic: Boolean = false): String? {
             if (startMs < until - 10_000) on = false // gone back
-            val gap = startMs - until
-            val wasOn = on
-            val follows = on && when {
-                slanted -> italic && gap <= CARRY_ON_ITALIC
-                newSpeaker.containsMatchIn(text) -> gap <= 3_000
-                else -> gap <= CARRY_ON
+            if (english.containsMatchIn(text)) { on = false; return null }
+            if (isForeign(text)) {
+                val said = words(text)
+                on = said != null || !onlySays.containsMatchIn(text)
+                if (said != null) found = true
+                slanted = italic; extra = 0; marked = endMs; until = endMs
+                return said
             }
-            on = when {
-                english.containsMatchIn(text) -> false
-                isForeign(text) -> { found = true; slanted = italic; true }
-                else -> follows
-            }
-            // In an italic run an ordinary line in between is someone answering in English; the run goes on after it.
-            if (!on && slanted && gap <= CARRY_ON_ITALIC && gap >= 0 && !english.containsMatchIn(text) && wasOn) { on = true; return null }
             if (!on) return null
+            if (startMs - marked > (if (slanted) REACH_ITALIC else REACH)) { on = false; return null }
+            // Among italics, an ordinary line is someone answering in English: not shown, but the italics may go on.
+            if (slanted) { if (!italic) return null }
+            else if (extra >= MOST || startMs - until > GAP || newSpeaker.containsMatchIn(text) || text.trimStart().startsWith("-")) { on = false; return null }
+            extra++
             until = endMs
             return words(text)
         }
 
         /** The subtitle on screen went away at [ms]. */
-        fun gone(ms: Long) { if (on) until = ms }
+        fun gone(ms: Long) { if (on) { if (extra == 0 && marked == until) marked = ms; until = ms } }
     }
 
     /** Another language is mentioned, but only as "[speaking Swedish]": what's said isn't given. */

@@ -223,6 +223,10 @@ object Prefs {
         set(v) = putBool("p_downmix", v)
 
     /** 0 = small, 1 = medium, 2 = large, 3 = extra large */
+    /** Subtitles in the black bar where it's deep enough, rather than on the picture. */
+    var subtitlesInBar: Boolean
+        get() = bool("sub_in_bar", false)
+        set(v) = putBool("sub_in_bar", v)
     var subtitleSize: Int
         get() = int("sub_size", 1)
         set(v) = putInt("sub_size", v)

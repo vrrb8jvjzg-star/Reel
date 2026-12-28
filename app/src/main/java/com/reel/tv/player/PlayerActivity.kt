@@ -1538,6 +1538,9 @@ class PlayerActivity : ComponentActivity() {
             add(PanelItem("Subtitle Options", "Size: ${sizes[Prefs.subtitleSize.coerceIn(0, 3)]} · press to change", action = {
                 Prefs.subtitleSize = (Prefs.subtitleSize + 1) % 4; applySubtitleStyle(); refreshPanel()
             }))
+            add(PanelItem("Position", if (Prefs.subtitlesInBar) "In The Black Bar · press to change" else "On The Picture · press to change", action = {
+                Prefs.subtitlesInBar = !Prefs.subtitlesInBar; applySubtitleStyle(); refreshPanel()
+            }))
             add(PanelItem("Background Box", toggle = Prefs.subtitleBackground, action = {
                 Prefs.subtitleBackground = !Prefs.subtitleBackground; applySubtitleStyle(); refreshPanel()
             }))
@@ -1638,18 +1641,18 @@ class PlayerActivity : ComponentActivity() {
         // Streaming-service look: clean white medium-weight text (Jost, an open-licence font in the Futura style),
         // a soft shadow, a little smaller than Android's default and sitting low in the picture.
         val scale = listOf(0.7f, 0.85f, 1.05f, 1.3f)[Prefs.subtitleSize.coerceIn(0, 3)]
-        // One placement that suits nearly everything: two lines at Medium fit inside the bottom 12% of the screen,
-        // which is the black bar of a widescreen (2.39:1) film or show, even when the bars are part of the file and
-        // can't be detected. On a full 16:9 picture they simply sit low, as on the streaming services.
         val normal = 0.038f * scale / 0.85f
         val bar = barFraction
-        if (bar >= 0.14f) {
-            // Even wider bars (seen from the picture's shape): centred a little higher inside the bar.
-            sv.setFractionalTextSize(minOf(normal, bar * 0.40f))
-            sv.setBottomPaddingFraction((bar * 0.2f - lower(sv)).coerceAtLeast(0f))
+        if (Prefs.subtitlesInBar && (bar == 0f || bar >= 0.11f)) {
+            // In the bottom bar of a widescreen film. Bars that are part of the file can't be seen from here, so this is
+            // where a 2.39:1 film's bar would be.
+            sv.setFractionalTextSize(if (bar >= 0.14f) minOf(normal, bar * 0.40f) else normal)
+            sv.setBottomPaddingFraction(((if (bar >= 0.14f) bar * 0.2f else 0.022f) - lower(sv)).coerceAtLeast(0f))
         } else {
+            // On the picture, just above the bar: the same place whatever the film's shape, never half in and half out.
+            // With bars that are part of the file (which can't be seen from here), above the deepest usual one.
             sv.setFractionalTextSize(normal)
-            sv.setBottomPaddingFraction(0.022f - lower(sv))
+            sv.setBottomPaddingFraction(((if (bar > 0f) bar else 0.128f) - 0.015f).coerceAtLeast(0.04f))
         }
         val face = runCatching { androidx.core.content.res.ResourcesCompat.getFont(this, com.reel.tv.R.font.subtitle_jost_medium) }.getOrNull()
         sv.setStyle(
