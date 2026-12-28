@@ -19,7 +19,6 @@ object Addons {
     private val finders = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     /** [onLate] is given the full list if some finders were still looking when this returned. */
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     suspend fun streams(type: MediaType, imdb: String, s: Int?, e: Int?, onLate: (suspend (List<Source>) -> Unit)? = null): List<Source> = coroutineScope {
         // Each line is either a Stremio addon or a DebridStream-style scraper list (a .json file of addon endpoints).
         val builtIn = Scrapers.active.map { it.name to Scrapers.endpoint(it, type.stremio, id(imdb, s, e)) }
@@ -32,7 +31,9 @@ object Addons {
         val best = java.util.concurrent.atomic.AtomicBoolean(false)
         val some = java.util.concurrent.atomic.AtomicBoolean(false)
         val plenty = java.util.concurrent.atomic.AtomicInteger(0)
+        val answers = java.util.concurrent.CopyOnWriteArrayList<List<Source>>()
         fun judge(l: List<Source>) {
+            answers += l // in hand before anything below can end the search
             val fits = l.count { Ranker.visible(it) }
             if (fits > 0) some.set(true)
             if (l.any { Ranker.ideal(it) }) best.set(true)
@@ -46,7 +47,6 @@ object Addons {
                     .getOrDefault(emptyList())
             }
         }
-        fun done() = jobs.filter { it.isCompleted }.flatMap { runCatching { it.getCompleted() }.getOrDefault(emptyList()) }
         // Every finder answered lately and none had one: there's nothing to hold on for.
         val bestKey = "nobest:$imdb:$s:$e"
         val noBest = (Prefs.lookup(bestKey)?.toLongOrNull() ?: 0L) > System.currentTimeMillis()
@@ -68,7 +68,7 @@ object Addons {
         }
         fun tidy(l: List<Source>) = l.filterNot { looksLikeTrailer(it, type) }.distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
         val complete = jobs.all { it.isCompleted }
-        val got = tidy(done())
+        val got = tidy(answers.flatten())
         if (complete) remember(got)
         if (!complete) {
             if (onLate == null) jobs.forEach { it.cancel() }
