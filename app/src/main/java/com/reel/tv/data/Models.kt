@@ -124,9 +124,10 @@ data class Source(
     }
 }
 
-data class Sub(val url: String, val lang: String) {
-    fun toJson(): JSONObject = JSONObject().put("url", url).put("lang", lang)
-    companion object { fun fromJson(o: JSONObject) = Sub(o.getString("url"), o.optString("lang")) }
+/** [forced]: its name says it holds only the foreign parts. */
+data class Sub(val url: String, val lang: String, val forced: Boolean = false) {
+    fun toJson(): JSONObject = JSONObject().put("url", url).put("lang", lang).put("forced", forced)
+    companion object { fun fromJson(o: JSONObject) = Sub(o.getString("url"), o.optString("lang"), o.optBoolean("forced")) }
 }
 
 /** Everything the player needs, passed as JSON in the Intent. */

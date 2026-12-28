@@ -672,7 +672,7 @@ class PlayerActivity : ComponentActivity() {
      * loading the whole video again whenever the list changed or their timing was moved.
      */
     private fun onlineSubs(): List<com.reel.tv.data.Sub> = req?.subs.orEmpty()
-        .filter { it.lang.lowercase() in setOf("en", "eng") }
+        .filter { it.lang.lowercase() in setOf("en", "eng") && !it.forced }
         .filterNot { it.url.lowercase().let { u -> u.endsWith(".vtt") || u.endsWith(".ass") || u.endsWith(".ssa") } }
         .take(4)
 
@@ -865,7 +865,7 @@ class PlayerActivity : ComponentActivity() {
             delay(1500) // let playback settle first
             if (subChoice != SubChoice.FORCED) return@launch
             launch {
-                val special = withContext(Dispatchers.IO) {
+                var special = withContext(Dispatchers.IO) {
                     runCatching { com.reel.tv.data.OpenSubs.foreignParts(r.imdbId, r.season, r.episode) }.getOrNull()
                 }.orEmpty()
                 if (special.isNotEmpty()) { extCues = special; extFrom = "OpenSubtitles" }
@@ -875,15 +875,21 @@ class PlayerActivity : ComponentActivity() {
                 val tried = HashSet<String>()
                 val began = SystemClock.elapsedRealtime()
                 while (SystemClock.elapsedRealtime() - began < 120_000 && tried.size < 10) {
-                    val u = req?.subs.orEmpty().firstOrNull { it.lang.lowercase() in setOf("en", "eng") && it.url !in tried }?.url
+                    val u = req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") && it.url !in tried }.let { l -> l.firstOrNull { it.forced } ?: l.firstOrNull() }
                     if (u == null) {
                         // Everything so far has been read; only wait on while there's been nothing at all to read.
                         if (tried.isNotEmpty() && SystemClock.elapsedRealtime() - began > 20_000) break
                         delay(1_000); continue
                     }
-                    tried += u
-                    val all = onlineCues(u)
+                    tried += u.url
+                    val all = onlineCues(u.url)
                     if (all.isEmpty()) continue
+                    if (u.forced) {
+                        // Made for exactly this: every line in it is a foreign one.
+                        special = com.reel.tv.data.ForeignParts.merge(special, com.reel.tv.data.ForeignParts.whole(all))
+                        extCues = com.reel.tv.data.ForeignParts.merge(extCues, special); extFrom = "A Foreign Parts File Online"
+                        continue
+                    }
                     val found = withContext(Dispatchers.Default) {
                         if (com.reel.tv.data.ForeignParts.untranslated(all)) extUntranslated = true
                         com.reel.tv.data.ForeignParts.from(all)
@@ -895,6 +901,10 @@ class PlayerActivity : ComponentActivity() {
                 }
                 // With all of them read, each is checked against what the others say is in English.
                 extCues = withContext(Dispatchers.Default) {
+                    val longest = sets.maxOfOrNull { it.size } ?: 0
+                    val (short, full) = sets.partition { com.reel.tv.data.ForeignParts.onlyForeign(it, longest) }
+                    short.forEach { special = com.reel.tv.data.ForeignParts.merge(special, com.reel.tv.data.ForeignParts.whole(it)) }
+                    sets.clear(); sets.addAll(full)
                     val spoken = sets.flatMap { com.reel.tv.data.ForeignParts.englishAt(it) }
                     sets.fold(special) { a, s -> com.reel.tv.data.ForeignParts.merge(a, com.reel.tv.data.ForeignParts.from(s, spoken)) }
                 }

@@ -117,6 +117,15 @@ object ForeignParts {
         }.maxBy { it.size }
     }
 
+    private val advert = Regex("""(?i)www\.|https?:|\.(?:com|org|net)\b|opensubtitles|subtitles? by|synced|sync(?:hroni[sz]ed)? (?:and|&|by)|advertise|support us""")
+
+    /** A file that holds nothing but the foreign lines: all of it, less labels and adverts. */
+    fun whole(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> =
+        cues.filterNot { advert.containsMatchIn(it.text) }.mapNotNull { c -> words(c.text)?.let { c.copy(text = it) } }
+
+    /** Far shorter than the full subtitles for the same video: foreign lines only, whatever it's called. */
+    fun onlyForeign(cues: List<OpenSubs.Cue>, longest: Int): Boolean = longest >= 200 && cues.size in 1..(longest * 15 / 100)
+
     /** When these subtitles say it's English again. */
     fun englishAt(cues: List<OpenSubs.Cue>): List<Long> = cues.filter { english.containsMatchIn(it.text) }.map { it.startMs }
 
