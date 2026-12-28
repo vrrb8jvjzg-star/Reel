@@ -1,3 +1,8 @@
+## Seasons & Episodes
+- New Design: Seasons Along The Top, Big Episode Pictures In A Row, And The Selected Episode's Name And Story In Large Text
+- The Show's Artwork Fills The Screen
+- Episodes Not Out Yet Show Their Release Date
+
 ## Subtitles
 - Fixed: Foreign Parts Subtitles Could Carry On Through English Speech For A Minute Or More
 - Subtitles Now Sit On The Picture Just Above The Black Bar, In The Same Place For Every Film And Show, Never Half In And Half Out

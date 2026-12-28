@@ -13,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -247,10 +248,10 @@ fun DetailsScreen(app: AppState, title: Title) {
 }
 
 /**
- * Seasons and episodes (design B): seasons down the left; episodes on the right as compact rows, the selected one
- * opening up with a bigger still and its plot. The list never goes above where it starts: a long season scrolls
- * inside that space, keeping the selected episode second from the top. A short season sits in the middle.
+ * Seasons and episodes (design F): the show's own picture fills the screen and stays put; seasons in a row along the
+ * top; the selected episode's name and plot in large text; the episodes in one row of big stills underneath.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodesView(
     title: Title, details: TitleDetails?, season: Int, onSeason: (Int) -> Unit, episodes: List<Episode>,
@@ -260,103 +261,118 @@ private fun EpisodesView(
     // Long-press menu on an episode: Select Source / Mark As Watched or Unwatched / Close.
     var menuEp by remember { mutableStateOf<Episode?>(null) }
     var bump by remember { mutableIntStateOf(0) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val seasons = details?.seasons.orEmpty()
     val seasonFr = remember(seasons) { seasons.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
-    val epFr = remember(season, episodes) { episodes.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
+    val seasonList = remember(seasons) {
+        androidx.compose.foundation.lazy.LazyListState((seasons.indexOfFirst { it.number == season } - 3).coerceAtLeast(0))
+    }
+    // Everything about the row belongs to the episodes in it, so a new season arrives already in its place.
+    val epFr = remember(episodes) { episodes.associate { it.number to androidx.compose.ui.focus.FocusRequester() } }
     val startIdx = remember(episodes) {
         episodes.indexOfFirst { resumeTarget != null && it.season == resumeTarget.season && it.number == resumeTarget.episode }.coerceAtLeast(0)
     }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (startIdx - 1).coerceAtLeast(0))
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var selEp by remember(season) { mutableIntStateOf(-1) }
-    // Until focus actually lands, the episode it's going to is already drawn open (it was drawn closed for a frame
-    // and then opened: the flash).
+    val epList = remember(episodes) { androidx.compose.foundation.lazy.LazyListState(startIdx) }
+    var selEp by remember(episodes) { mutableIntStateOf(episodes.getOrNull(startIdx)?.number ?: -1) }
+    val shown = episodes.firstOrNull { it.number == selEp }
+    // Until focus lands, the episode it's going to already has its outline (drawn without it for a frame: a flash).
     var anyFocused by remember { mutableStateOf(false) }
-    val preOpen = if (anyFocused) -1 else episodes.getOrNull(startIdx)?.number ?: -1
-    // First time in: straight to the resume episode (or the first).
-    var entered by remember { mutableStateOf(false) }
-    LaunchedEffect(episodes) {
-        if (episodes.isEmpty() || entered) return@LaunchedEffect
-        entered = true
-        val target = episodes.indexOfFirst { resumeTarget != null && it.season == resumeTarget.season && it.number == resumeTarget.episode }.coerceAtLeast(0)
-        runCatching { listState.scrollToItem((target - 1).coerceAtLeast(0)) }
-        delay(60)
-        runCatching { epFr[episodes[target].number]?.requestFocus() }
+    // First time in: straight to the resume episode (or the first). Also when Down was pressed on a season whose
+    // episodes were still on their way.
+    var wantIn by remember { mutableStateOf(true) }
+    suspend fun focusSelected() {
+        val i = episodes.indexOfFirst { it.number == selEp }
+        if (i < 0) return
+        if (epList.layoutInfo.visibleItemsInfo.none { it.index == i }) { runCatching { epList.scrollToItem(i) }; delay(40) }
+        runCatching { epFr[selEp]?.requestFocus() }
     }
-    fun enterList() = scope.launch {
-        if (episodes.isEmpty()) return@launch
-        runCatching { listState.scrollToItem(0) }
-        delay(40)
-        runCatching { epFr[episodes.first().number]?.requestFocus() }
+    LaunchedEffect(episodes) {
+        if (episodes.isEmpty() || !wantIn) return@LaunchedEffect
+        wantIn = false
+        delay(60)
+        focusSelected()
+    }
+    fun enterList() {
+        if (episodes.firstOrNull()?.season != season) wantIn = true
+        else scope.launch { focusSelected() }
+    }
+    fun toSeasons() = scope.launch {
+        val i = seasons.indexOfFirst { it.number == season }
+        if (i < 0) return@launch
+        if (seasonList.layoutInfo.visibleItemsInfo.none { it.index == i }) { runCatching { seasonList.scrollToItem(i) }; delay(40) }
+        runCatching { seasonFr[season]?.requestFocus() }
     }
     val dateFmt = remember { java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK) }
+    val today = remember { java.time.LocalDate.now().toString() }
+    fun early(ep: Episode) = com.reel.tv.data.EarlyRelease.known(title.tmdbId, ep.season, ep.number)
+    fun date(ep: Episode): String? = if (early(ep) && (ep.airDate ?: "") > today) "Out Now"
+        else ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(dateFmt) }.getOrDefault(d) }
 
-    Box(Modifier.fillMaxSize()) {
-        HeroBackground(title, details, trailerDelayMs = 60_000)
-        Box(Modifier.fillMaxSize().background(Color(0xCC0B0D14)))
-        Row(Modifier.fillMaxSize().padding(start = 56.dp, top = 34.dp, end = 40.dp)) {
-            // Left: title, info, seasons.
-            Column(Modifier.width(240.dp)) {
-                Text(title.name, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    listOfNotNull(title.year.takeIf { it.isNotBlank() }, "${seasons.size} Season" + if (seasons.size == 1) "" else "s").joinToString("  ·  "),
-                    color = TextSecondary, fontSize = 12.sp,
+    Box(Modifier.fillMaxSize().background(Color(0xFF0B0D14))) {
+        // The same two pictures as the show's page, so it's already in memory and nothing changes on the way in.
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        AsyncImage(
+            model = remember(title.key) {
+                coil.request.ImageRequest.Builder(ctx).data(Tmdb.img(title.backdrop ?: title.poster, "w1280")).size(coil.size.Size.ORIGINAL).build()
+            },
+            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+        )
+        AsyncImage(
+            model = Tmdb.img(title.backdrop ?: title.poster, "original"), contentDescription = null,
+            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(remember {
+            Brush.horizontalGradient(0f to Color(0xEB080A10), 0.45f to Color(0xB8080A10), 0.85f to Color(0x1F080A10))
+        }))
+        Box(Modifier.fillMaxSize().background(remember {
+            Brush.verticalGradient(0.42f to Color(0x00080A10), 0.77f to Color(0xF2080A10))
+        }))
+
+        Text(
+            title.name, color = TextPrimary, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 56.dp, top = 32.dp).width(640.dp),
+        )
+        LazyRow(
+            state = seasonList, modifier = Modifier.padding(top = 68.dp).fillMaxWidth().height(32.dp),
+            contentPadding = PaddingValues(start = 44.dp, end = 56.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            itemsIndexed(seasons, key = { _, s -> s.number }) { i, s ->
+                SeasonPill(
+                    s.name.ifBlank { "Season ${s.number}" }, on = s.number == season, fr = seasonFr[s.number],
+                    first = i == 0, last = i == seasons.lastIndex,
+                    onFocus = { if (s.number != season) onSeason(s.number) }, onEnter = { enterList() },
                 )
-                Spacer(Modifier.height(22.dp))
-                seasons.forEach { s ->
-                    var focused by remember { mutableStateOf(false) }
-                    val on = s.number == season
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 6.dp).height(40.dp)
-                            .focusRequester(seasonFr.getValue(s.number))
-                            .onFocusChanged { focused = it.isFocused; if (it.isFocused && !on) onSeason(s.number) }
-                            .onPreviewKeyEvent { e ->
-                                if (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT && e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) { enterList(); true } else false
-                            }
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (focused) Color.White else if (on) Color(0x1FFFFFFF) else Color.Transparent)
-                            .border(1.dp, if (on && !focused) Color(0xAAFFFFFF) else Color.Transparent, RoundedCornerShape(8.dp))
-                            .dpadClickable({ enterList() })
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val fg = if (focused) Color(0xFF0D0D10) else if (on) TextPrimary else TextSecondary
-                        Text(s.name.ifBlank { "Season ${s.number}" }, color = fg, fontSize = 14.sp,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
-                        Text("${s.episodeCount} Episodes", color = if (focused) Color(0xFF555555) else TextSecondary, fontSize = 11.sp)
-                    }
-                }
             }
-            Spacer(Modifier.width(36.dp))
-            // Right: episodes, starting level with the seasons list and never above it.
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxSize().padding(top = 62.dp)) {
-                val rowH = 74.dp; val selH = 128.dp
-                val content = rowH * (episodes.size - 1).coerceAtLeast(0) + selH
-                val centrePad = if (content < maxHeight) (maxHeight - content) / 2 else 0.dp
-                androidx.compose.foundation.lazy.LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().clipToBounds(),
-                    contentPadding = PaddingValues(top = centrePad, bottom = 200.dp),
-                ) {
-                    items(episodes, key = { "${it.season}:${it.number}" }) { ep ->
-                        val idx = episodes.indexOf(ep)
-                        EpisodeRow(
-                            ep, selected = selEp == ep.number || ep.number == preOpen, watched = bump.let { watched(ep) },
-                            progress = Library.fraction(title, ep.season, ep.number),
-                            still = Tmdb.img(ep.still, "w300") ?: Tmdb.img(title.backdrop, "w300"),
-                            date = if (com.reel.tv.data.EarlyRelease.known(title.tmdbId, ep.season, ep.number) && (ep.airDate ?: "") > java.time.LocalDate.now().toString()) "Out Now" else ep.airDate?.let { d -> runCatching { java.time.LocalDate.parse(d).format(dateFmt) }.getOrDefault(d) },
-                            fr = epFr[ep.number],
-                            onFocus = {
-                                anyFocused = true
-                                selEp = ep.number; onFocusEp(ep)
-                                // Keep the selected episode second from the top once the list is longer than the space.
-                                if (content >= maxHeight) scope.launch { runCatching { listState.animateScrollToItem((idx - 1).coerceAtLeast(0)) } }
-                            },
-                            onLeft = { runCatching { seasonFr[season]?.requestFocus() } },
-                            onPlay = { choose -> if (choose) menuEp = ep else onPlay(ep, false) },
-                        )
-                    }
+        }
+        if (shown != null) Column(Modifier.padding(start = 56.dp, top = 132.dp).width(500.dp)) {
+            Text(shown.name, color = TextPrimary, fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(5.dp))
+            Text(
+                listOfNotNull("Episode ${shown.number}", shown.runtime?.let { "${it}m" }, date(shown)).joinToString("  ·  "),
+                color = Color(0xFFD5D9E4), fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1,
+            )
+            Spacer(Modifier.height(9.dp))
+            Text(shown.overview, color = Color(0xFFECEEF3), fontSize = 14.sp, lineHeight = 20.5.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivotScrollSpec(56f),
+        ) {
+            LazyRow(
+                state = epList, modifier = Modifier.padding(top = 313.dp).fillMaxWidth(),
+                contentPadding = PaddingValues(start = 56.dp, end = 56.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(13.dp),
+            ) {
+                itemsIndexed(episodes, key = { _, e -> "${e.season}:${e.number}" }) { i, ep ->
+                    EpisodeTile(
+                        ep, ringed = !anyFocused && ep.number == selEp, watched = bump.let { watched(ep) },
+                        progress = Library.fraction(title, ep.season, ep.number),
+                        still = Tmdb.img(ep.still, "w500") ?: Tmdb.img(title.backdrop, "w500"),
+                        // Not out yet: when it is, rather than how long.
+                        line = (if ((ep.airDate ?: "") > today) date(ep) else ep.runtime?.let { "${it}m" }).orEmpty(),
+                        fr = epFr[ep.number], first = i == 0, last = i == episodes.lastIndex,
+                        onFocus = { anyFocused = true; selEp = ep.number; onFocusEp(ep) },
+                        onUp = { toSeasons() },
+                        onPlay = { choose -> if (choose) menuEp = ep else onPlay(ep, false) },
+                    )
                 }
             }
         }
@@ -399,52 +415,79 @@ private fun MenuItem(label: String, fr: androidx.compose.ui.focus.FocusRequester
     }
 }
 
+/** True (and [act] run) when this is a press of [code]; for keys that must go one exact place, or nowhere. */
+private fun androidx.compose.ui.input.key.KeyEvent.pressed(code: Int, act: () -> Unit = {}): Boolean {
+    if (nativeKeyEvent.keyCode != code || nativeKeyEvent.action != android.view.KeyEvent.ACTION_DOWN) return false
+    act(); return true
+}
+
 @Composable
-private fun EpisodeRow(
-    ep: Episode, selected: Boolean, watched: Boolean, progress: Float, still: String?, date: String?,
-    fr: androidx.compose.ui.focus.FocusRequester?, onFocus: () -> Unit, onLeft: () -> Unit, onPlay: (Boolean) -> Unit,
+private fun SeasonPill(
+    name: String, on: Boolean, fr: androidx.compose.ui.focus.FocusRequester?, first: Boolean, last: Boolean,
+    onFocus: () -> Unit, onEnter: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val open = focused || selected
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        Modifier.fillMaxWidth().height(if (open) 128.dp else 74.dp)
+    Box(
+        Modifier.fillMaxHeight()
             .then(if (fr != null) Modifier.focusRequester(fr) else Modifier)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
             .onPreviewKeyEvent { e ->
-                if (e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT && e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) { onLeft(); true } else false
+                e.pressed(android.view.KeyEvent.KEYCODE_DPAD_DOWN, onEnter) || e.pressed(android.view.KeyEvent.KEYCODE_DPAD_UP) ||
+                    (first && e.pressed(android.view.KeyEvent.KEYCODE_DPAD_LEFT)) || (last && e.pressed(android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
             }
-            .clip(shape)
-            .background(if (open) Color(0x1AFFFFFF) else Color.Transparent)
-            .border(1.5.dp, if (open) Color(0xCCFFFFFF) else Color.Transparent, shape)
-            .dpadClickable({ onPlay(false) }, { onPlay(true) })
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = if (open) Alignment.Top else Alignment.CenterVertically,
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (focused) Color.White else if (on) Color(0x3DFFFFFF) else Color.Transparent)
+            .dpadClickable({ onEnter() })
+            .padding(horizontal = 13.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        // Closed rows' stills are two-thirds the size of the open one's.
-        val w = if (open) 186.dp else 104.dp
-        Box(Modifier.width(w).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color(0x22FFFFFF))) {
+        Text(name, color = if (focused) Color(0xFF0D0D10) else if (on) TextPrimary else Color(0xFFD5D9E4), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun EpisodeTile(
+    ep: Episode, ringed: Boolean, watched: Boolean, progress: Float, still: String?, line: String,
+    fr: androidx.compose.ui.focus.FocusRequester?, first: Boolean, last: Boolean,
+    onFocus: () -> Unit, onUp: () -> Unit, onPlay: (Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val lit = focused || ringed
+    Column(
+        Modifier.width(240.dp)
+            .then(if (fr != null) Modifier.focusRequester(fr) else Modifier)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+            .onPreviewKeyEvent { e ->
+                e.pressed(android.view.KeyEvent.KEYCODE_DPAD_UP, onUp) || e.pressed(android.view.KeyEvent.KEYCODE_DPAD_DOWN) ||
+                    (first && e.pressed(android.view.KeyEvent.KEYCODE_DPAD_LEFT)) || (last && e.pressed(android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+            }
+            .dpadClickable({ onPlay(false) }, { onPlay(true) }),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(135.dp).drawBehind {
+                if (!lit) return@drawBehind
+                // Outside the picture with a small gap, so the picture never changes size.
+                val out = 3.5.dp.toPx()
+                drawRoundRect(
+                    Color.White, androidx.compose.ui.geometry.Offset(-out, -out),
+                    androidx.compose.ui.geometry.Size(size.width + 2 * out, size.height + 2 * out),
+                    androidx.compose.ui.geometry.CornerRadius(12.dp.toPx() + out),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
+                )
+            }.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C2030)),
+        ) {
             if (still != null) AsyncImage(still, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (progress > 0.01f && progress < 0.97f) Box(Modifier.align(Alignment.BottomStart).padding(6.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF))) {
+            if (progress > 0.01f && progress < 0.97f) Box(Modifier.align(Alignment.BottomStart).padding(8.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color(0xFFE5484D)))
             }
         }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f).padding(top = if (open) 2.dp else 0.dp)) {
-            Text("${ep.number}  ${ep.name}", color = TextPrimary, fontSize = if (open) 16.sp else 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(3.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(listOfNotNull(ep.runtime?.let { "${it}m" }, date).joinToString("  ·  "), color = TextSecondary, fontSize = 11.5.sp)
-                if (watched) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.size(13.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF58C878)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(9.dp))
-                    }
-                }
-            }
-            if (open && ep.overview.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(ep.overview, color = Color(0xFFD7D9E0), fontSize = 12.5.sp, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(10.dp))
+        Text("${ep.number}  ${ep.name}", color = if (lit) TextPrimary else Color(0xFFC9CEDB), fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (line.isNotEmpty()) { Text(line, color = Color(0xFFC3C7D3), fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 1); Spacer(Modifier.width(8.dp)) }
+            if (watched) Box(Modifier.size(13.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF58C878)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(9.dp))
             }
         }
     }
