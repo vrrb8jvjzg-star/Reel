@@ -34,6 +34,8 @@ object ForeignParts {
     private const val GAP_SAID = 8_000L
     /** "[speaking Swedish]" on its own: the words aren't given (or are already in the picture), so nothing follows it. */
     private val onlySays = Regex("""(?i)\b(speaking|speaks|speak|spoken|talking|talks|conversing|chatting|shouting|shouts|yelling|whispering|murmuring|praying|chanting)\b""")
+    /** A sentence that has come to its end. */
+    private val ended = Regex("""[.!?…♪]["'”’)]*\s*$""")
     private val newSpeaker = Regex("""(?m)^-?\s*[A-Z][A-Z0-9 .'&#-]+:""")
 
     private fun words(text: String): String? = text.replace(anyTag, "").replace(speaker, "$1").lines()
@@ -53,6 +55,7 @@ object ForeignParts {
         private var markedAt = 0L     // when the last marked line ended
         private var extra = 0       // unmarked lines shown since
         private var slanted = false
+        private var unfinished = false
         private var saysEnglish = false // these subtitles say when it goes back to English
         /** This set of subtitles does mark foreign speech. */
         var found = false
@@ -65,17 +68,24 @@ object ForeignParts {
                 val said = marked(text)
                 on = said != null || !onlySays.containsMatchIn(text)
                 if (said != null) found = true
+                unfinished = said != null && !ended.containsMatchIn(said)
                 slanted = italic; extra = 0; markedAt = endMs; until = endMs
                 return said
             }
             if (!on) return null
+            // Mid-sentence: the rest of what's being said, however long it takes ("…of the Linden tree," / "where at last").
+            if (unfinished && startMs - until <= 1_500 && startMs - markedAt <= REACH_ITALIC && !newSpeaker.containsMatchIn(text) && !text.trimStart().startsWith("-")) {
+                val said = words(text)
+                unfinished = said != null && !ended.containsMatchIn(said); until = endMs
+                return said
+            }
             // Subtitles that say when it's English again can be trusted for longer to say nothing until it is.
             if (saysEnglish && startMs - markedAt <= REACH_SAID && startMs - until <= GAP_SAID) { until = endMs; return words(text) }
             if (startMs - markedAt > (if (slanted) REACH_ITALIC else REACH)) { on = false; return null }
             // Among italics, an ordinary line is someone answering in English: not shown, but the italics may go on.
             if (slanted) { if (!italic) return null }
             else if (extra >= MOST || startMs - until > GAP || newSpeaker.containsMatchIn(text) || text.trimStart().startsWith("-")) { on = false; return null }
-            extra++
+            extra++; unfinished = words(text)?.let { !ended.containsMatchIn(it) } == true
             until = endMs
             return words(text)
         }
@@ -91,7 +101,8 @@ object ForeignParts {
     fun merge(a: List<OpenSubs.Cue>, b: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
         fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
         return (a + b.filter { n -> a.none { o ->
-            (n.startMs < o.endMs + 200 && o.startMs < n.endMs + 200) ||
+            // The same moment, not just one straight after the other.
+            (minOf(n.endMs, o.endMs) - maxOf(n.startMs, o.startMs)) * 10 >= minOf(n.endMs - n.startMs, o.endMs - o.startMs) * 3 ||
                 (kotlin.math.abs(n.startMs - o.startMs) < 15_000 && plain(n.text) == plain(o.text))
         } }).sortedBy { it.startMs }
     }

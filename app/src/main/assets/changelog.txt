@@ -1,2 +1,3 @@
 ## Subtitles
 - Foreign Parts Now Uses Subtitle Files Made Only For The Foreign Lines Whenever One Exists Online
+- Fixed: The Last Line Of A Long Foreign Speech Could Be Missed
