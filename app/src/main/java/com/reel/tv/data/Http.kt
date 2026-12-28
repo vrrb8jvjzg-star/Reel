@@ -19,6 +19,8 @@ object Http {
     val client: OkHttpClient = OkHttpClient.Builder()
         // TMDB pages ask for many things at once: let more run side by side to the same server (default 5).
         .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 12 })
+        // Connections to every link finder stay open between searches (the default keeps five in all).
+        .connectionPool(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -50,7 +52,8 @@ object Http {
      */
     fun warmConnections() {
         Thread({
-            listOf("https://api.themoviedb.org/", "https://image.tmdb.org/", "https://api.trakt.tv/", "https://www.premiumize.me/").forEach { u ->
+            listOf("https://api.themoviedb.org/", "https://image.tmdb.org/", "https://api.trakt.tv/", "https://www.premiumize.me/",
+                "https://opensubtitles-v3.strem.io/").plus(Scrapers.active.mapNotNull { sc -> runCatching { java.net.URI(sc.template.substringBefore("/stream")).let { "https://${it.host}/" } }.getOrNull() }).distinct().forEach { u ->
                 runCatching { client.newCall(Request.Builder().url(u).head().header("User-Agent", UA).build()).execute().close() }
             }
         }, "warm-connections").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()

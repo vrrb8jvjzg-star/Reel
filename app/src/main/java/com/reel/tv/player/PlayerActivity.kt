@@ -407,6 +407,7 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onRenderedFirstFrame() {
             com.reel.tv.Perf.step("picture")
+            com.reel.tv.data.PlayFirst.done()
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -441,7 +442,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             com.reel.tv.Perf.step("player")
             val url = try {
-                kotlinx.coroutines.withTimeoutOrNull(5_000) { Debrid.resolve(src, r.season, r.episode) }
+                kotlinx.coroutines.withTimeoutOrNull(if (i < r.sources.lastIndex) 3_500 else 6_000) { Debrid.resolve(src, r.season, r.episode) }
                     ?.also { com.reel.tv.Perf.step("link") }
                     ?: run { sourceFailed("link timed out"); return@launch }
             } catch (c: CancellationException) {
@@ -457,7 +458,13 @@ class PlayerActivity : ComponentActivity() {
             // A link that never starts (still downloading, dead server) moves on to the next one instead of
             // spinning forever.
             val token = ++loadToken
-            delay(10_000)
+            delay(6_000)
+            // Six seconds and not a single frame's worth has arrived: that server isn't answering.
+            if (token == loadToken && sourceIndex == i && !playedOnThisSource && i < (req?.sources?.lastIndex ?: 0) &&
+                player.playbackState == Player.STATE_BUFFERING && player.totalBufferedDuration == 0L) {
+                sourceFailed("nothing arrived"); return@launch
+            }
+            delay(4_000)
             if (token == loadToken && sourceIndex == i && !playedOnThisSource && player.playbackState != Player.STATE_READY) {
                 sourceFailed("link didn't start")
             }
@@ -482,8 +489,9 @@ class PlayerActivity : ComponentActivity() {
             val found = runCatching { kotlinx.coroutines.withTimeoutOrNull(10_000) { Launcher.get(r.title, r.season, r.episode) } }.getOrNull() ?: return@launch
             val cur = req ?: return@launch
             if (cur.season != r.season || cur.episode != r.episode || cur.title.key != r.title.key) return@launch
-            val first = cur.sources.firstOrNull() ?: return@launch
-            req = cur.copy(sources = Launcher.withFirst(first, found.sources).take(60), subs = (cur.subs + found.subs).distinctBy { it.url })
+            // The ones it opened with keep their places (one of them is playing); the rest follow.
+            val have = cur.sources.map { it.infoHash?.lowercase() to it.filename }.toSet()
+            req = cur.copy(sources = (cur.sources + found.sources.filterNot { (it.infoHash?.lowercase() to it.filename) in have }).take(60), subs = (cur.subs + found.subs).distinctBy { it.url })
             if (hud.value.panel == HudPanel.LINKS) refreshPanel()
         }
     }
@@ -620,7 +628,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun sourceFailed(reason: String) {
-        fillJob?.takeIf { it.isActive }?.let { job ->
+        fillJob?.takeIf { it.isActive && sourceIndex >= (req?.sources?.lastIndex ?: 0) }?.let { job ->
             // The other links aren't in yet: get them now, then move on.
             val i = sourceIndex
             fillNow.complete(Unit)
@@ -2045,6 +2053,7 @@ class PlayerActivity : ComponentActivity() {
             // a 4K film and a trailer decoding at once (that was running it out of memory).
             com.reel.tv.ui.TrailerGate.holdFor(4_000); com.reel.tv.ui.TrailerPlayers.idle()
             com.reel.tv.ui.TrailerPlayers.filmPlaying = false
+        com.reel.tv.data.PlayFirst.done()
             releaseNow()
         }
     }
@@ -2058,6 +2067,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         com.reel.tv.ui.TrailerPlayers.filmPlaying = false
+        com.reel.tv.data.PlayFirst.done()
         releaseNow()
         super.onDestroy()
     }

@@ -29,7 +29,7 @@ object Debrid {
     private fun rkey(s: Source, season: Int?, episode: Int?) = "${s.infoHash}|${s.filename}|$season|$episode"
 
     /** Starts turning the best link into a playable address in the background, so Play doesn't wait for it. */
-    fun prewarm(source: Source?, season: Int?, episode: Int?) {
+    fun prewarm(source: Source?, season: Int?, episode: Int?, file: Boolean = true) {
         if (source == null || source.url != null || source.infoHash == null || Prefs.debridKey.isBlank()) return
         val k = rkey(source, season, episode)
         if (resolved[k]?.let { System.currentTimeMillis() - it.first < 30 * 60_000 } == true) return
@@ -38,7 +38,7 @@ object Debrid {
                 resolveNow(source, season, episode).also { url ->
                     // Read the start and end of the file now (in the background, not holding up the address), so
                     // the player has what it needs to begin without fetching it then. See [FilePrefetch].
-                    warmScope.launch { com.reel.tv.player.FilePrefetch.fetch(url) }
+                    if (file) com.reel.tv.player.FilePrefetch.start(url)
                 }
             }.also { d -> d.invokeOnCompletion { pending.remove(k) } }
         }

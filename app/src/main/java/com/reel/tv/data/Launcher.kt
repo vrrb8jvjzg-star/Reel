@@ -33,8 +33,10 @@ object Launcher {
             Addons.streams(t.type, imdb, s, e) { all ->
                 val first = answered.await()
                 val full = Ranker.rank(Debrid.markCached(suitable(all, t, d, s, e)))
-                if (full.isNotEmpty() && full.size > (first?.sources?.size ?: 0))
+                if (full.isNotEmpty() && full.size > (first?.sources?.size ?: 0)) {
                     cache[key(t, s, e)] = System.currentTimeMillis() to Found(imdb, full, first?.subs ?: emptyList())
+                    SavedLinks.save(t, s, e, imdb, full)
+                }
             }
         }
         val subs = async { runCatching { Addons.subtitles(t.type, imdb, s, e) }.getOrDefault(emptyList()) }
@@ -47,11 +49,15 @@ object Launcher {
         if (ranked.isEmpty()) { answered.complete(null); throw NoStreamException() }
         // Turn the top link into a playable address straight away, while the rest finishes.
         Debrid.prewarm(LastLink.get(t, s, e)?.source ?: ranked.firstOrNull(), s, e)
+        // ...and just the address of the next one, so if the first turns out to be no good there's no second wait.
+        Debrid.prewarm(ranked.getOrNull(1), s, e, file = false)
         // Subtitles never hold up playback: they've had the whole search to arrive, and the player looks for ones that
         // match the exact file anyway.
         val subList = kotlinx.coroutines.withTimeoutOrNull(50) { subs.await() } ?: emptyList<Sub>().also { subs.cancel() }
-        Found(imdb, ranked, subList).also { cache[key(t, s, e)] = System.currentTimeMillis() to it; answered.complete(it) }
+        Found(imdb, ranked, subList).also { cache[key(t, s, e)] = System.currentTimeMillis() to it; answered.complete(it); SavedLinks.save(t, s, e, imdb, ranked) }
     }
+
+    private val yearRe = Regex("(?<!\\d)(19[2-9]\\d|20[0-4]\\d)(?!\\d)")
 
     /** Only links that are really for this film or episode. */
     private fun suitable(found: List<Source>, t: Title, d: TitleDetails, s: Int?, e: Int?): List<Source> {
@@ -65,7 +71,7 @@ object Launcher {
         // A film's links must be for that film's year: stops The Beekeeper (2024) turning up for The Beekeeper 2.
         val year = (d.title.year.ifBlank { t.year }).take(4).toIntOrNull()
         if (t.type == MediaType.MOVIE && year != null) raw = raw.filter { s ->
-            val years = Regex("(?<!\\d)(19[2-9]\\d|20[0-4]\\d)(?!\\d)").findAll(s.filename ?: s.title).map { it.value.toInt() }.toList()
+            val years = yearRe.findAll(s.filename ?: s.title).map { it.value.toInt() }.toList()
             years.isEmpty() || years.any { kotlin.math.abs(it - year) <= 1 }
         }
         // ...and must name the film: most of its words have to be in the file name ("Avengers Infinity War" isn't
@@ -104,10 +110,16 @@ object Launcher {
         return d.await()
     }
 
+    /** Makes the link Play would open with ready, if one is known: no search. */
+    fun ready(t: Title, s: Int?, e: Int?) {
+        if (cached(t, s, e) != null && LastLink.get(t, s, e) == null) return
+        Debrid.prewarm(LastLink.get(t, s, e)?.source ?: SavedLinks.get(t, s, e)?.sources?.firstOrNull(), s, e)
+    }
+
     /** Starts looking up links in the background (and readies the best one) before Play is pressed. */
     fun prefetch(t: Title, s: Int?, e: Int?) {
         // Part-way through: the link you were on is made ready without waiting for the search.
-        LastLink.get(t, s, e)?.let { Debrid.prewarm(it.source, s, e) }
+        ready(t, s, e)
         cached(t, s, e)?.let { f -> if (LastLink.get(t, s, e) == null) Debrid.prewarm(f.sources.firstOrNull(), s, e); return }
         bg.launch { runCatching { get(t, s, e) } }
     }
@@ -120,7 +132,7 @@ object Launcher {
     private fun key(t: Title, s: Int?, e: Int?) = "${t.key}:$s:$e"
 
     /** Drops what was found, so the next look-up starts again. */
-    fun forget(t: Title, s: Int?, e: Int?) { cache.remove(key(t, s, e)) }
+    fun forget(t: Title, s: Int?, e: Int?) { cache.remove(key(t, s, e)); SavedLinks.forget(t, s, e) }
 
     /** Links stay good for a long time; new ones for something just out are picked up within the hour. */
     private const val KEEP_FOR = 45 * 60_000L
@@ -131,6 +143,7 @@ object Launcher {
 
     /** Play or Resume: opens at once with whatever is already known, and the player finds the rest. */
     fun playBest(ctx: Context, t: Title, s: Int?, e: Int?, episodeName: String?) {
+        PlayFirst.begin()
         val found = cached(t, s, e)
         val last = LastLink.get(t, s, e)
         when {
@@ -139,7 +152,9 @@ object Launcher {
                 play(ctx, t, found.copy(sources = withFirst(last.source, found.sources)), 0, s, e, episodeName)
             found != null -> play(ctx, t, found, 0, s, e, episodeName)
             last != null && Ranker.ideal(last.source) -> play(ctx, t, Found(last.imdb, listOf(last.source), emptyList()), 0, s, e, episodeName, fill = true)
-            else -> play(ctx, t, Found("", emptyList(), emptyList()), 0, s, e, episodeName)
+            // Looked up before the app was last closed.
+            else -> SavedLinks.get(t, s, e)?.let { play(ctx, t, it, 0, s, e, episodeName, fill = true) }
+                ?: play(ctx, t, Found("", emptyList(), emptyList()), 0, s, e, episodeName)
         }
     }
 
@@ -174,11 +189,13 @@ object Launcher {
 
 private val numberWords = mapOf("one" to "1", "two" to "2", "three" to "3", "four" to "4", "five" to "5", "six" to "6",
     "seven" to "7", "eight" to "8", "nine" to "9", "ten" to "10", "ii" to "2", "iii" to "3", "iv" to "4", "v" to "5", "vi" to "6")
+private val marks = Regex("\\p{M}")
+private val notWord = Regex("[^a-z0-9]+")
 private val skipWords = setOf("the", "a", "an", "of", "and", "part", "chapter", "vol", "volume")
 
 /** A name's words for matching links: lower case, accents and punctuation gone, numbers as digits. */
 internal fun titleWords(s: String): List<String> =
-    java.text.Normalizer.normalize(s.substringBefore('\n'), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
-        .lowercase().replace("&", " and ").split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+    java.text.Normalizer.normalize(s.substringBefore('\n'), java.text.Normalizer.Form.NFD).replace(marks, "")
+        .lowercase().replace("&", " and ").split(notWord).filter { it.isNotEmpty() }
         .map { numberWords[it] ?: it }.filter { it !in skipWords }
 

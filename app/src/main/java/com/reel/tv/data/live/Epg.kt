@@ -175,6 +175,7 @@ object Epg {
             var ev = p.eventType
             while (ev != XmlPullParser.END_DOCUMENT) {
                 if (ev == XmlPullParser.START_TAG) {
+                    if (com.reel.tv.data.PlayFirst.on) com.reel.tv.data.PlayFirst.hold()
                     when (p.name) {
                         "channel" -> {
                             curRawId = p.getAttributeValue(null, "id")

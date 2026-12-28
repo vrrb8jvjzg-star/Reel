@@ -28,21 +28,24 @@ object Addons {
             else listOf(addonHost(line) to "$line/stream/${type.stremio}/${id(imdb, s, e)}.json")
         }
         val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Each finder's answer is judged once, as it comes in.
+        val best = java.util.concurrent.atomic.AtomicBoolean(false)
+        val some = java.util.concurrent.atomic.AtomicBoolean(false)
+        val plenty = java.util.concurrent.atomic.AtomicInteger(0)
+        fun judge(l: List<Source>) {
+            val fits = l.count { Ranker.visible(it) }
+            if (fits > 0) some.set(true)
+            if (l.any { Ranker.ideal(it) }) best.set(true)
+            if (fits >= 8) plenty.incrementAndGet()
+        }
         val jobs = endpoints.map { (name, url) ->
             finders.async {
                 runCatching { fetch(url, name) }
-                    .onSuccess { Scrapers.report(name, it.size, null); Debrid.precheck(it) }
+                    .onSuccess { Scrapers.report(name, it.size, null); Debrid.precheck(it); judge(it) }
                     .onFailure { failed.set(true); Scrapers.report(name, 0, it.message ?: "failed") }
                     .getOrDefault(emptyList())
             }
         }
-        // Don't wait for the slowest link finder, but never at the cost of your preferences: after 1.5s, stop as
-        // soon as a link matching your top filter preferences is in (4K/HDR/audio as set). Otherwise keep waiting,
-        // up to 7s in all, for one to turn up; after that use the best of what's arrived.
-        fun done() = jobs.filter { it.isCompleted }.flatMap { runCatching { it.getCompleted() }.getOrDefault(emptyList()) }
-        // Timing: stop at 1.2s if a link at your best allowed quality is in; otherwise at 3.5s with whatever
-        // matches your filters (2s cut off slower finders that had the 4K); only if
-        // nothing at all has arrived does it keep waiting for the first link.
         // Every finder answered lately and none had one: there's nothing to hold on for.
         val bestKey = "nobest:$imdb:$s:$e"
         val noBest = (Prefs.lookup(bestKey)?.toLongOrNull() ?: 0L) > System.currentTimeMillis()
@@ -50,15 +53,17 @@ object Addons {
             if (failed.get() || all.none { Ranker.visible(it) }) return
             if (all.none { Ranker.ideal(it) }) Prefs.storeLookup(bestKey, (System.currentTimeMillis() + 12 * 3600_000L).toString())
         }
-        fun anyVisible() = done().any { Ranker.visible(it) }
-        if (kotlinx.coroutines.withTimeoutOrNull(1_200) { jobs.awaitAll() } == null && !done().any { Ranker.ideal(it) }) {
-            if (kotlinx.coroutines.withTimeoutOrNull(if (noBest) 800 else 2_300) {
-                    while (jobs.any { !it.isCompleted } && !done().any { Ranker.ideal(it) }) kotlinx.coroutines.delay(100)
-                } == null && !anyVisible()) {
-                kotlinx.coroutines.withTimeoutOrNull(8_000) {
-                    while (!anyVisible() && jobs.any { !it.isCompleted }) kotlinx.coroutines.delay(100)
-                }
-            }
+        // When to stop: at 1.2s if a link at your best allowed quality is in. If two finders with plenty of links have
+        // both answered and neither has one, it almost certainly doesn't exist: stop at 2.2s. Otherwise at 3.2s with
+        // whatever matches your filters; only if there's nothing at all does it go on waiting for a first link.
+        val began = android.os.SystemClock.elapsedRealtime()
+        while (jobs.any { !it.isCompleted }) {
+            val t = android.os.SystemClock.elapsedRealtime() - began
+            if (t >= 1_200 && best.get()) break
+            if (t >= (if (noBest) 1_600 else 2_200) && plenty.get() >= 2) break
+            if (t >= (if (noBest) 2_000 else 3_200) && some.get()) break
+            if (t >= 9_000) break
+            kotlinx.coroutines.delay(40)
         }
         fun tidy(l: List<Source>) = l.filterNot { looksLikeTrailer(it, type) }.distinctBy { it.url ?: "${it.infoHash?.lowercase()}:${it.fileIdx}" }
         val complete = jobs.all { it.isCompleted }
@@ -168,51 +173,55 @@ object SourceParser {
 
     private val sizeRe = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|GB|MB)""", RegexOption.IGNORE_CASE)
 
+    /** Each pattern is made once: making all of these again for every link took this TV seconds on a big list. */
+    private val made = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+    private fun rx(p: String): Regex = made[p] ?: Regex(p).also { made[p] = it }
+
     fun parse(raw: String): Parsed {
         val t = raw.uppercase()
         val res = when {
-            Regex("""2160P|\b4K\b|\bUHD\b""").containsMatchIn(t) -> 2160
+            rx("""2160P|\b4K\b|\bUHD\b""").containsMatchIn(t) -> 2160
             "1440P" in t -> 1440
             "1080P" in t || "FHD" in t -> 1080
             "720P" in t -> 720
-            "480P" in t || "576P" in t || "SD" in t.split(Regex("\\W+")) -> 480
+            "480P" in t || "576P" in t || "SD" in t.split(rx("\\W+")) -> 480
             else -> 0
         }
         val tags = mutableListOf<String>()
-        val words = t.split(Regex("[^A-Z0-9+]+")).toSet()
+        val words = t.split(rx("[^A-Z0-9+]+")).toSet()
         if ("REMUX" in t) tags += "REMUX"
-        if (Regex("""\bDV\b|DOLBY.?VISION|\bDOVI\b""").containsMatchIn(t)) tags += "DV"
+        if (rx("""\bDV\b|DOLBY.?VISION|\bDOVI\b""").containsMatchIn(t)) tags += "DV"
         if ("HDR10+" in t || "HDR10PLUS" in t) tags += "HDR10+"
         else if ("HDR" in words || "HDR10" in words) tags += "HDR"
         if ("ATMOS" in t) tags += "ATMOS"
         if ("TRUEHD" in t) tags += "TRUEHD"
-        if (Regex("""DTS.?HD|DTS.?X\b""").containsMatchIn(t)) tags += "DTS-HD"
-        if (Regex("""\bDDP|DD\+|EAC3|E-AC-3""").containsMatchIn(t)) tags += "DD+"
-        else if (Regex("""\bDD5|\bAC3\b|\bDD\b|DOLBY DIGITAL""").containsMatchIn(t)) tags += "DD"
-        if (Regex("""\b7[ .]1\b""").containsMatchIn(t)) tags += "7.1"
-        else if (Regex("""\b5[ .]1\b""").containsMatchIn(t)) tags += "5.1"
-        if (Regex("""\b(2[ .]0|STEREO|AAC2)\b""").containsMatchIn(t)) tags += "STEREO"
+        if (rx("""DTS.?HD|DTS.?X\b""").containsMatchIn(t)) tags += "DTS-HD"
+        if (rx("""\bDDP|DD\+|EAC3|E-AC-3""").containsMatchIn(t)) tags += "DD+"
+        else if (rx("""\bDD5|\bAC3\b|\bDD\b|DOLBY DIGITAL""").containsMatchIn(t)) tags += "DD"
+        if (rx("""\b7[ .]1\b""").containsMatchIn(t)) tags += "7.1"
+        else if (rx("""\b5[ .]1\b""").containsMatchIn(t)) tags += "5.1"
+        if (rx("""\b(2[ .]0|STEREO|AAC2)\b""").containsMatchIn(t)) tags += "STEREO"
         if ("BLURAY" in t || "BLU-RAY" in t || "BDRIP" in t) tags += "BLURAY"
-        if (Regex("""WEB.?DL|WEBRIP|\bWEB\b""").containsMatchIn(t)) tags += "WEB"
-        if (Regex("""\bCAM\b|HDCAM|\bTS\b|TELESYNC|\bSCR\b|SCREENER|HDTS|TELECINE|\bHDTC\b|\bTC\b|\bMD\b|LINE.?AUDIO|CAMRIP""").containsMatchIn(t)) tags += "CAM"
-        if (Regex("""\bHEVC\b|X265|H\.?265""").containsMatchIn(t)) tags += "HEVC"
-        if (Regex("""\bAV1\b""").containsMatchIn(t)) tags += "AV1"
-        if (Regex("""(DV|DOVI|DOLBY.?VISION).{0,6}P(ROFILE)?[ .]?5\b""").containsMatchIn(t)) tags += "DV-P5"
-        if (Regex("""(DV|DOVI|DOLBY.?VISION).{0,6}P(ROFILE)?[ .]?7\b""").containsMatchIn(t)) tags += "DV-P7"
-        if (Regex("""UPSCAL|\bAI\b""").containsMatchIn(t)) tags += "UPSCALE"
-        if (Regex("""\b3D\b|\bHSBS\b|\bHOU\b""").containsMatchIn(t)) tags += "3D"
-        if (Regex("""\bDTS\b""").containsMatchIn(t) && !Regex("""DTS.?HD|DTS.?X\b""").containsMatchIn(t)) tags += "DTS"
+        if (rx("""WEB.?DL|WEBRIP|\bWEB\b""").containsMatchIn(t)) tags += "WEB"
+        if (rx("""\bCAM\b|HDCAM|\bTS\b|TELESYNC|\bSCR\b|SCREENER|HDTS|TELECINE|\bHDTC\b|\bTC\b|\bMD\b|LINE.?AUDIO|CAMRIP""").containsMatchIn(t)) tags += "CAM"
+        if (rx("""\bHEVC\b|X265|H\.?265""").containsMatchIn(t)) tags += "HEVC"
+        if (rx("""\bAV1\b""").containsMatchIn(t)) tags += "AV1"
+        if (rx("""(DV|DOVI|DOLBY.?VISION).{0,6}P(ROFILE)?[ .]?5\b""").containsMatchIn(t)) tags += "DV-P5"
+        if (rx("""(DV|DOVI|DOLBY.?VISION).{0,6}P(ROFILE)?[ .]?7\b""").containsMatchIn(t)) tags += "DV-P7"
+        if (rx("""UPSCAL|\bAI\b""").containsMatchIn(t)) tags += "UPSCALE"
+        if (rx("""\b3D\b|\bHSBS\b|\bHOU\b""").containsMatchIn(t)) tags += "3D"
+        if (rx("""\bDTS\b""").containsMatchIn(t) && !rx("""DTS.?HD|DTS.?X\b""").containsMatchIn(t)) tags += "DTS"
         // Languages, from words and Torrentio-style flags.
         val langs = linkedSetOf<String>()
-        if (Regex("""\bMULTI\b|\bDUAL\b""").containsMatchIn(t)) langs += "multi"
-        if (Regex("""\bENG\b|ENGLISH""").containsMatchIn(t) || "🇬🇧" in raw || "🇺🇸" in raw) langs += "en"
-        if (Regex("""\bITA\b|ITALIAN""").containsMatchIn(t) || "🇮🇹" in raw) langs += "it"
-        if (Regex("""\bFRE\b|FRENCH|TRUEFRENCH|\bVFF\b|\bVF2?\b""").containsMatchIn(t) || "🇫🇷" in raw) langs += "fr"
-        if (Regex("""\bGER\b|GERMAN""").containsMatchIn(t) || "🇩🇪" in raw) langs += "de"
-        if (Regex("""\bSPA\b|SPANISH|LATINO|\bESP\b|CASTELLANO""").containsMatchIn(t) || "🇪🇸" in raw || "🇲🇽" in raw) langs += "es"
-        if (Regex("""\bRUS\b|RUSSIAN""").containsMatchIn(t) || "🇷🇺" in raw) langs += "ru"
-        if (Regex("""\bHIN\b|HINDI""").containsMatchIn(t) || "🇮🇳" in raw) langs += "hi"
-        if (Regex("""\bPOR\b|PORTUGUESE""").containsMatchIn(t) || "🇵🇹" in raw || "🇧🇷" in raw) langs += "pt"
+        if (rx("""\bMULTI\b|\bDUAL\b""").containsMatchIn(t)) langs += "multi"
+        if (rx("""\bENG\b|ENGLISH""").containsMatchIn(t) || "🇬🇧" in raw || "🇺🇸" in raw) langs += "en"
+        if (rx("""\bITA\b|ITALIAN""").containsMatchIn(t) || "🇮🇹" in raw) langs += "it"
+        if (rx("""\bFRE\b|FRENCH|TRUEFRENCH|\bVFF\b|\bVF2?\b""").containsMatchIn(t) || "🇫🇷" in raw) langs += "fr"
+        if (rx("""\bGER\b|GERMAN""").containsMatchIn(t) || "🇩🇪" in raw) langs += "de"
+        if (rx("""\bSPA\b|SPANISH|LATINO|\bESP\b|CASTELLANO""").containsMatchIn(t) || "🇪🇸" in raw || "🇲🇽" in raw) langs += "es"
+        if (rx("""\bRUS\b|RUSSIAN""").containsMatchIn(t) || "🇷🇺" in raw) langs += "ru"
+        if (rx("""\bHIN\b|HINDI""").containsMatchIn(t) || "🇮🇳" in raw) langs += "hi"
+        if (rx("""\bPOR\b|PORTUGUESE""").containsMatchIn(t) || "🇵🇹" in raw || "🇧🇷" in raw) langs += "pt"
         langs.forEach { tags += "L:$it" }
 
         val size = sizeRe.findAll(t).map { m ->
@@ -223,8 +232,8 @@ object SourceParser {
         // Torrentio-style: "[PM+]" = cached on Premiumize, "[PM download]" = not cached. Others use ⚡.
         // Torrentio-style: "[PM+]" / "[RD+]" / "[TB+]" = cached, "[RD download]" = not cached. Others use ⚡ / ⏳.
         val cached = when {
-            Regex("""\[(PM|RD|TB|AD|DL|ED|OC)\+]|\[(PM|RD|TB) ?⚡]|⚡""").containsMatchIn(raw) -> true
-            Regex("""\[(PM|RD|TB|AD|DL|ED|OC) DOWNLOAD]|DOWNLOAD]|⏳""").containsMatchIn(t) -> false
+            rx("""\[(PM|RD|TB|AD|DL|ED|OC)\+]|\[(PM|RD|TB) ?⚡]|⚡""").containsMatchIn(raw) -> true
+            rx("""\[(PM|RD|TB|AD|DL|ED|OC) DOWNLOAD]|DOWNLOAD]|⏳""").containsMatchIn(t) -> false
             else -> null
         }
         return Parsed(res, tags, size, cached)

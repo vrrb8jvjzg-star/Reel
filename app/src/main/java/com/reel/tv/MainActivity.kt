@@ -147,6 +147,7 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
         DeviceCaps.init(this)
         LiveStore.init(this)
         Scrapers.init(this)
+        com.reel.tv.data.SavedLinks.init(filesDir)
         if (Prefs.trailerAutoplay) com.reel.tv.data.Trailers.warmUp()
         com.reel.tv.data.Http.warmConnections()
         // The TV's list of video and audio decoders is slow to read the first time: read it now, in the
@@ -321,6 +322,7 @@ private fun App() {
         LaunchedEffect(Unit) {
             kotlinx.coroutines.withTimeoutOrNull(6_000) { androidx.compose.runtime.snapshotFlow { app.homeReady }.first { it } }
             kotlinx.coroutines.delay(1_200)
+            com.reel.tv.data.PlayFirst.wait()
             LiveStore.ensureLoaded()
         }
         // What's New: once after each update, when you're past Who's Watching.

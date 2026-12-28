@@ -161,9 +161,16 @@ class ProfileUi(private val app: AppState) {
         // The thing you're most likely to play: the top of Continue Watching. Its links are found and the best one
         // readied in the background once Home has settled, so Play on it starts almost at once.
         AppScope.launch {
-            delay(3_000)
-            com.reel.tv.data.Library.continueWatching.value.take(3).forEach { c ->
-                while (com.reel.tv.ui.TrailerPlayers.filmPlaying) delay(2_000)
+            // First the links already known for them (a quick request each), then a fresh search for each.
+            delay(700)
+            com.reel.tv.data.Library.continueWatching.value.take(4).forEach { c ->
+                com.reel.tv.data.PlayFirst.wait()
+                com.reel.tv.data.Launcher.ready(c.title, c.season, c.episode)
+                delay(400)
+            }
+            delay(1_500)
+            com.reel.tv.data.Library.continueWatching.value.take(4).forEach { c ->
+                while (com.reel.tv.ui.TrailerPlayers.filmPlaying || com.reel.tv.data.PlayFirst.on || com.reel.tv.data.Launcher.busy) delay(1_000)
                 com.reel.tv.data.Launcher.prefetch(c.title, c.season, c.episode)
                 delay(5_000) // one after another, so Home stays smooth
             }

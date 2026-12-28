@@ -140,7 +140,9 @@ object Ranker {
     fun rank(list: List<Source>): List<Source> {
         // Never anything outside your preferences (and never a cinema recording): if nothing fits, nothing is offered.
         val shown = list.filter { visible(it) && "CAM" !in it.tags }
-        return shown.sortedWith(compareByDescending<Source> { score(it) }.thenByDescending { it.sizeBytes })
+        // Scored once each (sorting used to work every score out again and again).
+        return shown.map { it to score(it) }
+            .sortedWith(compareByDescending<Pair<Source, Int>> { it.second }.thenByDescending { it.first.sizeBytes }).map { it.first }
     }
 
 }

@@ -26,7 +26,7 @@ internal object PicWarm {
     private val skipDecode = Decoder.Factory { _, _, _ -> Decoder { DecodeResult(ColorDrawable(0), false) } }
 
     /** While a film plays, the connection is all its own: anything fetched ahead waits. */
-    private suspend fun afterFilm() { while (TrailerPlayers.filmPlaying) kotlinx.coroutines.delay(2_000) }
+    private suspend fun afterFilm() { while (TrailerPlayers.filmPlaying || com.reel.tv.data.PlayFirst.on) kotlinx.coroutines.delay(2_000) }
 
     suspend fun toDisk(ctx: Context, url: String?) {
         if (url == null) return
