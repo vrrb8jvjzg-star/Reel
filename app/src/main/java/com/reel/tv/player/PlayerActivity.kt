@@ -191,7 +191,10 @@ class PlayerActivity : ComponentActivity() {
         // Subtitles get the whole screen (not just the picture's frame), so they can sit in the black bars.
         playerView.subtitleView?.let { sv ->
             (sv.parent as? ViewGroup)?.removeView(sv)
-            playerView.addView(sv, 1, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            // The player's own one isn't used: the file's subtitles go to ours, with their lines broken our way.
+            sv.visibility = View.GONE
+            fileSubs = androidx.media3.ui.SubtitleView(this)
+            playerView.addView(fileSubs, 1, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             // Foreign lines we put up ourselves: the very same kind of subtitle, in the same place.
             ownSubs = androidx.media3.ui.SubtitleView(this)
             playerView.addView(ownSubs, 2, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -394,9 +397,13 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
-            val lines = cueGroup.cues.sumOf { c -> (c.text?.count { it == '\n' } ?: 0) + 1 }
-            if (lines > 0 && lines != fileLines) { fileLines = lines; playerView.subtitleView?.let { styleSubtitles(it) } }
-            if (!quietSubs) return
+            if (!quietSubs) {
+                val shown = cueGroup.cues.map { wrapped(it) }
+                val lines = shown.sumOf { c -> (c.text?.count { it == '\n' } ?: 0) + 1 }
+                if (lines > 0 && lines != fileLines) { fileLines = lines; fileSubs?.let { styleSubtitles(it) } }
+                fileSubs?.setCues(shown)
+                return
+            }
             // The file's full subtitles are only being read, to pick out the foreign lines.
             val pos = player.currentPosition
             val text = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
@@ -705,7 +712,7 @@ class PlayerActivity : ComponentActivity() {
             while (isActive) {
                 val pos = player.currentPosition - subOffsetMs
                 val now = cues.filter { pos >= it.startMs && pos < it.endMs }
-                showOwnLine(now.joinToString("\n") { it.text }.ifBlank { null }, now.isNotEmpty() && now.all { it.italic })
+                showOwnLine(now.joinToString("\n") { com.reel.tv.data.LineWrap.wrap(it.text) }.ifBlank { null }, now.isNotEmpty() && now.all { it.italic })
                 delay(80)
             }
         }
@@ -900,7 +907,7 @@ class PlayerActivity : ComponentActivity() {
                 val show = subChoice == SubChoice.FORCED && forcedOption() == null
                 val pos = player.currentPosition - subOffsetMs
                 val cue = if (show && !foreignReader.found) extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs } else null
-                showOwnLine(if (show && foreignReader.found) quietLine else cue?.text, cue?.italic == true)
+                showOwnLine((if (show && foreignReader.found) quietLine else cue?.text)?.let { com.reel.tv.data.LineWrap.wrap(it) }, cue?.italic == true)
                 delay(120)
             }
         }
@@ -916,7 +923,7 @@ class PlayerActivity : ComponentActivity() {
         quietSubs = on
         quietLine = null
         foreignReader = com.reel.tv.data.ForeignParts.Reader()
-        playerView.subtitleView?.visibility = if (on) View.GONE else View.VISIBLE
+        if (on) fileSubs?.setCues(emptyList())
     }
 
     /** Back to subtitles for the foreign parts only (picked from the panel). */
@@ -1611,7 +1618,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun applySubtitleStyle() {
-        listOfNotNull(playerView.subtitleView, ownSubs).forEach { styleSubtitles(it) }
+        listOfNotNull(fileSubs, ownSubs).forEach { styleSubtitles(it) }
     }
 
     /**
@@ -1623,6 +1630,18 @@ class PlayerActivity : ComponentActivity() {
     private var fileLines = 1
 
     private var ownSubs: androidx.media3.ui.SubtitleView? = null
+    /** Subtitles from inside the file. */
+    private var fileSubs: androidx.media3.ui.SubtitleView? = null
+
+    private fun wrapped(c: androidx.media3.common.text.Cue): androidx.media3.common.text.Cue {
+        val text = c.text ?: return c // a picture
+        if (c.line != androidx.media3.common.text.Cue.DIMEN_UNSET) return c // placed on purpose (a sign, say)
+        val w = com.reel.tv.data.LineWrap.wrap(text.toString())
+        if (w == text.toString()) return c
+        val s = android.text.SpannableStringBuilder(text)
+        for (i in w.indices) if (w[i] != s[i]) s.replace(i, i + 1, w[i].toString())
+        return c.buildUpon().setText(s).build()
+    }
     private var ownLine: String? = null
 
     /** Puts a line of our own up (or takes it down), looking exactly like any other subtitle. */
