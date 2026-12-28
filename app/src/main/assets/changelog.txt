@@ -1,2 +1,6 @@
 ## Seasons & Episodes
 - Episode Pictures Are Ready When You Move To Another Season: They're Now Fetched Ahead, Nearest Seasons First
+
+## Subtitles
+- Foreign Parts: Every Source Is Now Checked, So A File With Missing Lines Is Filled In From The Others
+- Foreign Conversations Can Run A Little Longer Before The Lines Stop

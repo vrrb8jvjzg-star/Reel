@@ -402,6 +402,8 @@ class PlayerActivity : ComponentActivity() {
                 val lines = shown.sumOf { c -> (c.text?.count { it == '\n' } ?: 0) + 1 }
                 if (lines > 0 && lines != fileLines) { fileLines = lines; fileSubs?.let { styleSubtitles(it) } }
                 fileSubs?.setCues(shown)
+                fileShowing = shown.isNotEmpty()
+                if (fileShowing) noteShown(cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n"))
                 return
             }
             // The file's full subtitles are only being read, to pick out the foreign lines.
@@ -861,13 +863,13 @@ class PlayerActivity : ComponentActivity() {
         if (Regex("""(?i)\bHC\b|hard.?sub|hard.?coded|burned.?in""").containsMatchIn(name)) return
         extJob = lifecycleScope.launch {
             delay(1500) // let playback settle first
-            if (subChoice != SubChoice.FORCED || forcedOption() != null) return@launch
+            if (subChoice != SubChoice.FORCED) return@launch
             launch {
                 val special = withContext(Dispatchers.IO) {
                     runCatching { com.reel.tv.data.OpenSubs.foreignParts(r.imdbId, r.season, r.episode) }.getOrNull()
                 }.orEmpty()
-                if (special.isNotEmpty()) { extCues = special; extFrom = "OpenSubtitles"; return@launch }
-                // None made specially: full subtitles that say where another language is spoken do the job. The list of
+                if (special.isNotEmpty()) { extCues = special; extFrom = "OpenSubtitles" }
+                // Those can be missing scenes, so they're only the start: full subtitles that say where another language is spoken do the job. The list of
                 // them can arrive well after the episode has started, so it's watched for a while, not read once.
                 val sets = ArrayList<List<com.reel.tv.data.OpenSubs.Cue>>()
                 val tried = HashSet<String>()
@@ -879,7 +881,6 @@ class PlayerActivity : ComponentActivity() {
                         if (tried.isNotEmpty() && SystemClock.elapsedRealtime() - began > 20_000) break
                         delay(1_000); continue
                     }
-                    if (foreignReader.found) return@launch // the file's own do it already, and fit it exactly
                     tried += u
                     val all = onlineCues(u)
                     if (all.isEmpty()) continue
@@ -904,10 +905,16 @@ class PlayerActivity : ComponentActivity() {
             }
             while (isActive) {
                 if (onlineUrl != null) { delay(300); continue }
-                val show = subChoice == SubChoice.FORCED && forcedOption() == null
+                val show = subChoice == SubChoice.FORCED
                 val pos = player.currentPosition - subOffsetMs
-                val cue = if (show && !foreignReader.found) extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs } else null
-                showOwnLine((if (show && foreignReader.found) quietLine else cue?.text)?.let { com.reel.tv.data.LineWrap.wrap(it) }, cue?.italic == true)
+                // What's in the file fits it exactly, so it always comes first; anything found online only fills in
+                // moments the file says nothing about, and never repeats a line it has just shown.
+                val own = if (show && foreignReader.found) quietLine else null
+                if (own != null) noteShown(own)
+                val now = SystemClock.elapsedRealtime()
+                val cue = if (show && own == null && !fileShowing) extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs }
+                    ?.takeIf { c -> fromFile.isEmpty() || (now - fromFile.last().second > 1_200 && fromFile.none { it.first == plainWords(c.text) && now - it.second < 15_000 }) } else null
+                showOwnLine((own ?: cue?.text)?.let { com.reel.tv.data.LineWrap.wrap(it) }, cue?.italic == true)
                 delay(120)
             }
         }
@@ -915,12 +922,23 @@ class PlayerActivity : ComponentActivity() {
 
     /** The file's full subtitles are switched on but not shown: they're being read for foreign lines only. */
     private var quietSubs = false
+    /** The file's own subtitles are on screen this moment, and the last few lines they showed (and when). */
+    private var fileShowing = false
+    private val fromFile = ArrayDeque<Pair<String, Long>>()
+    private fun plainWords(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    private fun noteShown(s: String) {
+        val p = plainWords(s)
+        if (fromFile.lastOrNull()?.first == p) fromFile.removeLast()
+        fromFile.addLast(p to SystemClock.elapsedRealtime())
+        while (fromFile.size > 8) fromFile.removeFirst()
+    }
     private var quietLine: String? = null
     private var foreignReader = com.reel.tv.data.ForeignParts.Reader()
     private var extFrom = ""
 
     private fun setQuiet(on: Boolean) {
         quietSubs = on
+        fileShowing = false; fromFile.clear()
         quietLine = null
         foreignReader = com.reel.tv.data.ForeignParts.Reader()
         if (on) fileSubs?.setCues(emptyList())
@@ -937,7 +955,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun foreignFrom(): String = when {
-        forcedOption() != null -> "In This File"
+        forcedOption() != null -> if (extCues.isNotEmpty()) "In This File, Gaps Filled From $extFrom" else "In This File"
         foreignReader.found -> "Picked Out Of This File's Subtitles"
         extCues.isNotEmpty() -> "From $extFrom"
         quietSubs -> "Watching This File's Subtitles For Them"

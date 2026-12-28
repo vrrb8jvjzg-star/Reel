@@ -25,9 +25,9 @@ object ForeignParts {
      * An unmarked line can be the rest of what a marked one began, but only just after it. Always counted from the
      * marked line itself: counted from the last line shown, ordinary English kept itself going for minutes.
      */
-    private const val GAP = 4_000L
-    private const val REACH = 12_000L
-    private const val MOST = 3
+    private const val GAP = 3_000L
+    private const val REACH = 14_000L
+    private const val MOST = 5
     /** In italics, which set a translation apart by themselves, the marked line reaches further. */
     private const val REACH_ITALIC = 45_000L
     /** "[speaking Swedish]" on its own: the words aren't given (or are already in the picture), so nothing follows it. */
