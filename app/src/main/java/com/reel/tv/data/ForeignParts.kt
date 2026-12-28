@@ -134,7 +134,9 @@ object ForeignParts {
                 if (from >= 0 && cues[i].startMs - cues[from].startMs <= 45_000)
                     for (k in from until i) words(cues[k].text)?.let { out += cues[k].copy(text = it) }
                 from = -1
-            } else if (isForeign(t)) { if (from < 0 || marked(t) == null) from = if (marked(t) != null) i else -1 }
+            } else if (isForeign(t)) from = if (marked(t) != null) i else -1 // said again: it had gone back to English in between
+            // A long quiet: another scene.
+            else if (from >= 0 && i > 0 && cues[i].startMs - cues[i - 1].endMs > GAP_SAID) from = -1
         }
         return out
     }
