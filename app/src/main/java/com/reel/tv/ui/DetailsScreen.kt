@@ -340,7 +340,7 @@ private fun EpisodesView(
                 SeasonPill(
                     s.name.ifBlank { "Season ${s.number}" }, on = s.number == season, fr = seasonFr[s.number],
                     first = i == 0, last = i == seasons.lastIndex,
-                    onFocus = { if (s.number != season) onSeason(s.number) }, onEnter = { enterList() },
+                    onFocus = { if (s.number != season) { wantIn = false; onSeason(s.number) } }, onEnter = { enterList() },
                 )
             }
         }
@@ -392,7 +392,7 @@ private fun EpisodesView(
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 6.dp))
                     MenuItem("Select Source", first) { close(); onPlay(ep, true) }
                     MenuItem(if (isW) "Mark As Unwatched" else "Mark As Watched", null) { onSetWatched(ep, !isW); bump++; close() }
-                    MenuItem("Close", null) { close() }
+                    MenuItem("Close", null, last = true) { close() }
                 }
             }
         }
@@ -400,7 +400,7 @@ private fun EpisodesView(
 }
 
 @Composable
-private fun MenuItem(label: String, fr: androidx.compose.ui.focus.FocusRequester?, onClick: () -> Unit) {
+private fun MenuItem(label: String, fr: androidx.compose.ui.focus.FocusRequester?, last: Boolean = false, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(
         Modifier.fillMaxWidth().height(44.dp)
@@ -408,6 +408,11 @@ private fun MenuItem(label: String, fr: androidx.compose.ui.focus.FocusRequester
             .onFocusChanged { focused = it.isFocused }
             .clip(RoundedCornerShape(9.dp))
             .background(if (focused) Color.White else Color.Transparent)
+            // The menu keeps the remote to itself: no wandering onto the episodes behind it.
+            .onPreviewKeyEvent { e ->
+                e.pressed(android.view.KeyEvent.KEYCODE_DPAD_LEFT) || e.pressed(android.view.KeyEvent.KEYCODE_DPAD_RIGHT) ||
+                    (fr != null && e.pressed(android.view.KeyEvent.KEYCODE_DPAD_UP)) || (last && e.pressed(android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+            }
             .dpadClickable({ onClick() }),
         contentAlignment = Alignment.Center,
     ) {
