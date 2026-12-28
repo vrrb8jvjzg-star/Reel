@@ -49,6 +49,26 @@ internal object PicWarm {
 
     suspend fun toMemory(ctx: Context, r: ImageRequest) { afterFilm(); gate.withPermit { runCatching { coil.Coil.imageLoader(ctx).execute(r) } } }
 
+    /** Exactly what an episode's tile asks for. */
+    fun stillRequest(ctx: Context, url: String): ImageRequest = ImageRequest.Builder(ctx).data(url).size(480, 270).build()
+
+    /** Episode pictures, in order, several at a time; in memory ready to show, or just saved to storage. */
+    suspend fun stills(ctx: Context, urls: List<String>, memory: Boolean) = coroutineScope {
+        val loader = coil.Coil.imageLoader(ctx)
+        val some = Semaphore(6)
+        urls.map { u ->
+            async {
+                some.withPermit {
+                    afterFilm()
+                    val r = if (memory) stillRequest(ctx, u)
+                        else ImageRequest.Builder(ctx).data(u).memoryCachePolicy(CachePolicy.DISABLED).decoderFactory(skipDecode).size(1, 1).build()
+                    runCatching { loader.execute(r) }
+                }
+            }
+        }.awaitAll()
+        Unit
+    }
+
     /** Everything a row shows with [target] selected, decoded and ready; gives up waiting after [maxMs]. */
     suspend fun rowReady(ctx: Context, items: List<Title>, target: Int, maxMs: Long) {
         val loader = coil.Coil.imageLoader(ctx)

@@ -162,9 +162,13 @@ fun DetailsScreen(app: AppState, title: Title) {
         if (season == -1) season = resumeTarget?.season ?: d.seasons.firstOrNull()?.number ?: 1
     }
     var episodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
+    // Every season's episodes, once fetched, so moving along the seasons changes the row in the same frame.
+    val seasonsGot = remember(title.key) { java.util.concurrent.ConcurrentHashMap<Int, List<Episode>>() }
     LaunchedEffect(season) {
         if (!isTv || season < 0) return@LaunchedEffect
-        episodes = runCatching { Tmdb.season(title.tmdbId, season) }.getOrDefault(emptyList())
+        val got = seasonsGot[season] ?: runCatching { Tmdb.season(title.tmdbId, season) }.getOrDefault(emptyList())
+        if (got.isNotEmpty()) seasonsGot[season] = got
+        if (episodes != got) episodes = got
     }
 
     // The highlighted episode drives the big button ("Play S2:E5" vs "Resume S2:E4").
@@ -213,6 +217,33 @@ fun DetailsScreen(app: AppState, title: Title) {
     }
     // Shows: the same page first; "More Episodes" opens the season/episode view.
     var showEpisodes by rememberSaveable(title.key) { mutableStateOf(false) }
+    // The other seasons' episodes and pictures, nearest first, fetched before you get to them. On the show's page:
+    // this season's in memory, those either side saved to storage. On the episodes page: those either side in memory too.
+    LaunchedEffect(details, season, showEpisodes) {
+        val all = details?.seasons?.map { it.number } ?: return@LaunchedEffect
+        val at = all.indexOf(season)
+        if (at < 0) return@LaunchedEffect
+        if (!showEpisodes) delay(700) // the page itself, and its links, first
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val near = all.indices.sortedBy { kotlin.math.abs(it - at) }.filter { kotlin.math.abs(it - at) <= if (showEpisodes) 10 else 3 }
+            suspend fun eps(n: Int): List<Episode> = seasonsGot[n]
+                ?: runCatching { Tmdb.season(title.tmdbId, n) }.getOrDefault(emptyList()).also { if (it.isNotEmpty()) seasonsGot[n] = it }
+            // The four on screen when that season opens, starting from the episode you're up to if it's in there.
+            fun first(l: List<Episode>): List<String> {
+                val i = l.indexOfFirst { it.season == resumeTarget?.season && it.number == resumeTarget.episode }.coerceAtLeast(0)
+                return l.drop(i.coerceAtMost((l.size - 4).coerceAtLeast(0))).take(4).mapNotNull { stillUrl(title, it) }
+            }
+            near.map { async { eps(all[it]) } }.forEach { it.await() }
+            for (i in near) {
+                val l = eps(all[i])
+                val far = kotlin.math.abs(i - at)
+                PicWarm.stills(app.ctx, first(l), memory = far == 0 || (showEpisodes && far <= 2))
+                // Then the rest of this season, once its neighbours are ready.
+                if (showEpisodes && i == near.last { kotlin.math.abs(it - at) <= 2 })
+                    PicWarm.stills(app.ctx, eps(season).take(24).mapNotNull { stillUrl(title, it) }, memory = true)
+            }
+        }
+    }
     // Back from the episodes list: Resume / Play is selected again.
     var wasEpisodes by remember { mutableStateOf(false) }
     LaunchedEffect(showEpisodes) {
@@ -239,7 +270,7 @@ fun DetailsScreen(app: AppState, title: Title) {
     }
     BackHandler { showEpisodes = false }
     EpisodesView(
-        title, details, season, onSeason = { season = it }, episodes = episodes, resumeTarget = resumeTarget,
+        title, details, season, onSeason = { s -> season = s; seasonsGot[s]?.let { episodes = it } }, episodes = episodes, resumeTarget = resumeTarget,
         watched = { ep -> Library.isWatched(title, ep.season, ep.number) || traktWatched[title.key]?.contains(ep.season to ep.number) == true },
         onSetWatched = { ep, w -> Library.setEpisodeWatched(title, ep.season, ep.number, w); app.showToast(if (w) "Marked As Watched" else "Marked As Unwatched") },
         onFocusEp = { ep -> hovered = EpTarget(ep.season, ep.number, ep.name) },
@@ -365,7 +396,7 @@ private fun EpisodesView(
                     EpisodeTile(
                         ep, ringed = !anyFocused && ep.number == selEp, watched = bump.let { watched(ep) },
                         progress = Library.fraction(title, ep.season, ep.number),
-                        still = Tmdb.img(ep.still, "w500") ?: Tmdb.img(title.backdrop, "w500"),
+                        still = stillUrl(title, ep),
                         // Not out yet: when it is, rather than how long.
                         line = (if ((ep.airDate ?: "") > today) date(ep) else ep.runtime?.let { "${it}m" }).orEmpty(),
                         fr = epFr[ep.number], first = i == 0, last = i == episodes.lastIndex,
@@ -419,6 +450,9 @@ private fun MenuItem(label: String, fr: androidx.compose.ui.focus.FocusRequester
         Text(label, color = if (focused) Color(0xFF0D0D10) else TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
+
+/** An episode's picture, or the show's where it has none. */
+private fun stillUrl(title: Title, ep: Episode): String? = Tmdb.img(ep.still, "w500") ?: Tmdb.img(title.backdrop, "w500")
 
 /** True (and [act] run) when this is a press of [code]; for keys that must go one exact place, or nowhere. */
 private fun androidx.compose.ui.input.key.KeyEvent.pressed(code: Int, act: () -> Unit = {}): Boolean {
@@ -481,7 +515,8 @@ private fun EpisodeTile(
                 )
             }.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C2030)),
         ) {
-            if (still != null) AsyncImage(still, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            if (still != null) AsyncImage(remember(still) { PicWarm.stillRequest(ctx, still) }, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (progress > 0.01f && progress < 0.97f) Box(Modifier.align(Alignment.BottomStart).padding(8.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color(0xFFE5484D)))
             }
