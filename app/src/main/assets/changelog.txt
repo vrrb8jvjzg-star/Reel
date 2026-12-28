@@ -3,3 +3,4 @@
 - Subtitles Now Sit On The Picture Just Above The Black Bar, In The Same Place For Every Film And Show, Never Half In And Half Out
 - New In The Subtitles Panel: Position, To Put Them Back In The Black Bar
 - Lines Break The Same Way In Every File: One Line Where It Fits, Otherwise Two Of About Equal Length
+- Fixed: Odd Symbols (â€¦) In Place Of Dots, Quotes And Accented Letters

@@ -955,7 +955,7 @@ class PlayerActivity : ComponentActivity() {
     private val onlineRead = LinkedHashMap<String, List<com.reel.tv.data.OpenSubs.Cue>>()
 
     private suspend fun onlineCues(url: String): List<com.reel.tv.data.OpenSubs.Cue> = onlineRead[url] ?: withContext(Dispatchers.IO) {
-        runCatching { com.reel.tv.data.OpenSubs.parseSrt(com.reel.tv.data.Http.get(url, timeoutMs = 10_000)) }.getOrDefault(emptyList())
+        runCatching { com.reel.tv.data.OpenSubs.parseSrt(com.reel.tv.data.Http.getText(url)) }.getOrDefault(emptyList())
     }.also { if (it.isNotEmpty()) { onlineRead[url] = it; while (onlineRead.size > 10) onlineRead.remove(onlineRead.keys.first()) } }
 
     private fun applySub(o: SubOption) {
@@ -1634,10 +1634,13 @@ class PlayerActivity : ComponentActivity() {
     private var fileSubs: androidx.media3.ui.SubtitleView? = null
 
     private fun wrapped(c: androidx.media3.common.text.Cue): androidx.media3.common.text.Cue {
-        val text = c.text ?: return c // a picture
-        if (c.line != androidx.media3.common.text.Cue.DIMEN_UNSET) return c // placed on purpose (a sign, say)
+        var text = c.text ?: return c // a picture
+        com.reel.tv.data.TextFix.slips(text).takeIf { it.isNotEmpty() }?.let { l ->
+            text = android.text.SpannableStringBuilder(text).apply { l.asReversed().forEach { replace(it.start, it.end, it.was) } }
+        }
+        if (c.line != androidx.media3.common.text.Cue.DIMEN_UNSET) return c.buildUpon().setText(text).build() // placed on purpose (a sign, say)
         val w = com.reel.tv.data.LineWrap.wrap(text.toString())
-        if (w == text.toString()) return c
+        if (w == text.toString()) return if (text === c.text) c else c.buildUpon().setText(text).build()
         val s = android.text.SpannableStringBuilder(text)
         for (i in w.indices) if (w[i] != s[i]) s.replace(i, i + 1, w[i].toString())
         return c.buildUpon().setText(s).build()

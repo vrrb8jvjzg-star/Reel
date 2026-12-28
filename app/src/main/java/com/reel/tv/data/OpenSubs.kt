@@ -49,7 +49,7 @@ object OpenSubs {
             .firstNotNullOfOrNull { it.optJSONArray("files")?.optJSONObject(0)?.optLong("file_id")?.takeIf { f -> f > 0 } } ?: return emptyList()
         val dl = Http.send("POST", "$API/download", JSONObject().put("file_id", fileId).toString(), headers() + ("Content-Type" to "application/json"))
         if (dl.code !in 200..299) return emptyList()
-        return parseSrt(Http.get(JSONObject(dl.body).str("link") ?: return emptyList()))
+        return parseSrt(Http.getText(JSONObject(dl.body).str("link") ?: return emptyList()))
     }
 
     /** Finds and downloads the best foreign-parts-only English subtitle, already split into timed lines. */
@@ -69,7 +69,7 @@ object OpenSubs {
         val dl = Http.send("POST", "$API/download", JSONObject().put("file_id", fileId).toString(), headers() + ("Content-Type" to "application/json"))
         if (dl.code !in 200..299) return null
         val link = JSONObject(dl.body).str("link") ?: return null
-        return parseSrt(Http.get(link))
+        return parseSrt(Http.getText(link))
     }
 
     /**
@@ -95,7 +95,7 @@ object OpenSubs {
 
     fun parseSrt(text: String): List<Cue> {
         val out = ArrayList<Cue>()
-        val blocks = text.replace("\r", "").split(Regex("\n\\s*\n"))
+        val blocks = TextFix.fix(text).replace("\r", "").split(Regex("\n\\s*\n"))
         for (b in blocks) {
             val lines = b.trim().lines()
             val ti = lines.indexOfFirst { timeRe.containsMatchIn(it) }
@@ -105,7 +105,7 @@ object OpenSubs {
             val start = ((g[0] * 60 + g[1]) * 60 + g[2]) * 1000 + g[3]
             val end = ((g[4] * 60 + g[5]) * 60 + g[6]) * 1000 + g[7]
             val raw = lines.drop(ti + 1).joinToString("\n")
-            val body = raw.replace(styling, "").trim()
+            val body = TextFix.tidy(raw.replace(styling, "")).trim()
             if (body.isNotEmpty()) out += Cue(start, end, body, raw.contains("<i>", ignoreCase = true) || raw.contains("\\i1"))
         }
         return out.sortedBy { it.startMs }

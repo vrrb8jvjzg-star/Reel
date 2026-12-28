@@ -71,6 +71,15 @@ object Http {
             }
         }
 
+    /** A text file whose alphabet may not be the one it claims (subtitles, mostly). */
+    suspend fun getText(url: String, timeoutMs: Long = 10_000): String = withContext(Dispatchers.IO) {
+        val c = client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        c.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("HTTP ${r.code} from ${r.request.url.host}")
+            TextFix.read(r.body?.bytes() ?: ByteArray(0))
+        }
+    }
+
     suspend fun postForm(url: String, form: Map<String, String>, headers: Map<String, String> = emptyMap()): String =
         withContext(Dispatchers.IO) {
             val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
