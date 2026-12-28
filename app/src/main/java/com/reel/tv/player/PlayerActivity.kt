@@ -893,6 +893,11 @@ class PlayerActivity : ComponentActivity() {
                     // Every set is read: one often marks a line that another leaves out.
                     if (found.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, found); extFrom = "Full Subtitles Online" }
                 }
+                // With all of them read, each is checked against what the others say is in English.
+                extCues = withContext(Dispatchers.Default) {
+                    val spoken = sets.flatMap { com.reel.tv.data.ForeignParts.englishAt(it) }
+                    sets.fold(special) { a, s -> com.reel.tv.data.ForeignParts.merge(a, com.reel.tv.data.ForeignParts.from(s, spoken)) }
+                }
                 val joined = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.across(sets) }
                 if (joined.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, joined); extFrom = "Full Subtitles Online" }
                 // Then the moments covered by foreign-parts subtitles in other languages, which are far more common.

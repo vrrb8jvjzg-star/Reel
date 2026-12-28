@@ -117,11 +117,15 @@ object ForeignParts {
         }.maxBy { it.size }
     }
 
-    fun from(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
+    /** When these subtitles say it's English again. */
+    fun englishAt(cues: List<OpenSubs.Cue>): List<Long> = cues.filter { english.containsMatchIn(it.text) }.map { it.startMs }
+
+    /** [spoken]: moments any other set for the same video says are in English, which overrule a guess. */
+    fun from(cues: List<OpenSubs.Cue>, spoken: List<Long> = emptyList()): List<OpenSubs.Cue> {
         val r = Reader()
         val got = cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
         // All from the same set, so each line is simply itself: no guessing at which are the same.
-        return (got + untilEnglish(cues) + between(cues)).distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
+        return (got + untilEnglish(cues) + between(cues, spoken)).distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
     }
 
     /** "[in Greek] …" and, soon after, "[in English] …": everything from one to the other is in Greek. */
@@ -145,14 +149,14 @@ object ForeignParts {
      * Nothing says it's foreign, but the conversation opens and closes with words left as they were, in italics
      * ("Bonsoir." … "Je vous en prie."): what's between them was said in that language too.
      */
-    private fun between(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
+    private fun between(cues: List<OpenSubs.Cue>, spoken: List<Long>): List<OpenSubs.Cue> {
         val out = ArrayList<OpenSubs.Cue>()
         var from = -1
         for (i in cues.indices) {
             val c = cues[i]
             if (english.containsMatchIn(c.text)) { from = -1; continue }
             if (!c.italic || !leftAsSaid(c.text)) continue
-            if (from >= 0 && c.startMs - cues[from].endMs <= 25_000 &&
+            if (from >= 0 && c.startMs - cues[from].endMs <= 25_000 && spoken.none { it in (cues[from].startMs - 1_000)..c.startMs } &&
                 (from until i).all { k -> cues[k + 1].startMs - cues[k].endMs <= 6_000 })
                 for (k in from + 1 until i) if (!leftAsSaid(cues[k].text)) words(cues[k].text)?.let { out += cues[k].copy(text = it) }
             from = i
@@ -171,7 +175,14 @@ object ForeignParts {
         "ciao grazie prego buongiorno buonasera buonanotte signore signora signorina sì bene scusi scusa mio mia amore per favore arrivederci salute " +
         "hallo danke bitte guten tag morgen abend gute nacht herr frau fräulein ich sie wir ist nicht ja nein und der die das auf wiedersehen prost " +
         "obrigado obrigada bom dia boa noite senhor senhora não sim você tudo bem " +
-        "hej tack god kväll varsågod efcharisto kalimera yamas opa spasibo da nyet privet arigato konnichiwa hai").split(" ").toSet()
+        "grüß gott tschüss genau natürlich mein meine liebe schatz danke schön willkommen " +
+        "olá tchau adeus claro meu minha querida querido com licença desculpe " +
+        "hej hejdå tack god kväll varsågod morgon farväl takk tak goddag farvel dank dankjewel alstublieft goedemorgen goedenavond dag " +
+        "efcharisto kalimera kalispera yamas yassas parakalo spasibo da nyet privet pozhaluysta dobry dobryy dobroe utro vecher den dasvidaniya " +
+        "dzień dobry dziękuję proszę tak cześć dobranoc na zdrowie děkuji prosím hvala molim laku noć mulțumesc bună ziua köszönöm " +
+        "arigato arigatou arigatō gozaimasu konnichiwa konbanwa ohayo ohayō hai sumimasen sayonara kampai moshi annyeong annyeonghaseyo " +
+        "kamsahamnida gamsahamnida ni hao nihao xiexie xie zaijian ganbei namaste dhanyavaad shukriya shukran salaam salam alaikum habibi " +
+        "inshallah yalla marhaba merhaba teşekkürler teşekkür ederim evet hayır günaydın toda shalom todah lechaim asante karibu jambo").split(" ").toSet()
 
     /** Words of another language written down as they were said, with no English among them. */
     private fun leftAsSaid(text: String): Boolean {
