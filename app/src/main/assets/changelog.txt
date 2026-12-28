@@ -1,5 +1,5 @@
 ## Faster Play
 - Links Are Kept When The App Closes, So Continue Watching And Anything Looked Up Lately Opens Straight Away On A Fresh Start
-- New Titles Start Much Sooner: Links Are Read Many Times Faster, And The Start And End Of The File Are Fetched Together
+- New Titles Start Much Sooner: The Search Stops Sooner When There Is Nothing Better To Wait For, And The Start And End Of The File Are Fetched Together
 - While Something Is Opening, The TV Guide And Artwork Wait Their Turn
 - A Link That Doesn't Answer Is Skipped After A Few Seconds Instead Of Ten

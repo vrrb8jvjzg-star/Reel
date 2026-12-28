@@ -46,6 +46,7 @@ object Addons {
                     .getOrDefault(emptyList())
             }
         }
+        fun done() = jobs.filter { it.isCompleted }.flatMap { runCatching { it.getCompleted() }.getOrDefault(emptyList()) }
         // Every finder answered lately and none had one: there's nothing to hold on for.
         val bestKey = "nobest:$imdb:$s:$e"
         val noBest = (Prefs.lookup(bestKey)?.toLongOrNull() ?: 0L) > System.currentTimeMillis()
@@ -173,7 +174,7 @@ object SourceParser {
 
     private val sizeRe = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|GB|MB)""", RegexOption.IGNORE_CASE)
 
-    /** Each pattern is made once: making all of these again for every link took this TV seconds on a big list. */
+    /** Each pattern is made once: making all of these again for every link was wasted work on a slow TV. */
     private val made = java.util.concurrent.ConcurrentHashMap<String, Regex>()
     private fun rx(p: String): Regex = made[p] ?: Regex(p).also { made[p] = it }
 
