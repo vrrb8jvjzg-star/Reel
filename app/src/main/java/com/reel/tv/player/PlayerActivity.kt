@@ -1761,8 +1761,9 @@ class PlayerActivity : ComponentActivity() {
         } else {
             // On the picture, just above the bar: the same place whatever the film's shape, never half in and half out.
             // With bars that are part of the file (which can't be seen from here), above the deepest usual one.
+            // The tails of "p" and "y" end about 0.6% of the screen above this, so they clear the edge by just under 1%.
             sv.setFractionalTextSize(normal)
-            sv.setBottomPaddingFraction(((if (bar > 0f) bar else 0.128f) - 0.015f).coerceAtLeast(0.04f))
+            sv.setBottomPaddingFraction(((if (bar > 0f) bar else 0.128f) + 0.003f).coerceAtLeast(0.04f))
         }
         val face = runCatching { androidx.core.content.res.ResourcesCompat.getFont(this, com.reel.tv.R.font.subtitle_jost_medium) }.getOrNull()
         sv.setStyle(
