@@ -110,7 +110,10 @@ fun NativeHome(app: AppState, trendingMovies: List<Title>, trendingShows: List<T
     val fr = remember { FocusRequester() }
     DisposableEffect(Unit) {
         app.contentEntry = fr
+        val toTop = { view.toTop() }
+        app.homeToTop = toTop
         onDispose {
+            if (app.homeToTop === toTop) app.homeToTop = null
             if (app.contentEntry === fr) app.contentEntry = null
             view.release()
         }
@@ -499,6 +502,15 @@ internal class NativeHomeView(
         t.forEach { (j, v) -> if (j >= by) mem.targets[j - by] = v }
         slot = 0; keptSlot = 0; pos = (pos - by).coerceAtLeast(0f)
         applyPositions()
+    }
+
+    /** Straight to the hero, every row back on its first card (done while Who's Watching covers the page). */
+    fun toTop() {
+        slotAnim?.cancel(); slotAnim = null; keepJob?.cancel(); dropGhosts(); closeMenu()
+        slot = -1; keptSlot = -1; mem.slot = -1; mem.targets.clear(); pos = -1f
+        rowViews.values.forEach { page.removeView(it); it.release() }
+        rowViews.clear()
+        syncSlots(); applyPositions(); updateStates()
     }
 
     private fun updateStates() {
@@ -2037,6 +2049,9 @@ object HomeSnap {
     }
 
     fun drop() { main.removeCallbacksAndMessages(null); shown = null; shownKey = null; fading = false }
+
+    /** Someone else is watching now: pictures of the last person's pages must never be shown. */
+    fun forget() { drop(); valid.clear() }
 }
 
 

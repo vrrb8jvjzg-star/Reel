@@ -516,7 +516,21 @@ private fun EpisodeTile(
             }.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C2030)),
         ) {
             val ctx = androidx.compose.ui.platform.LocalContext.current
-            if (still != null) AsyncImage(remember(still) { PicWarm.stillRequest(ctx, still) }, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (still != null) {
+                // A picture that fails, or gets nowhere, is asked for again (it used to stay blank until the tile was
+                // next rebuilt, by moving away and back).
+                var attempt by remember(still) { mutableIntStateOf(0) }
+                var state by remember(still) { mutableIntStateOf(0) } // 0 on its way, 1 up, 2 failed
+                AsyncImage(
+                    remember(still, attempt) { PicWarm.stillRequest(ctx, still, attempt) }, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                    onSuccess = { state = 1 }, onError = { state = 2 },
+                )
+                LaunchedEffect(still, attempt, state) {
+                    if (state == 1 || attempt >= 6) return@LaunchedEffect
+                    delay(if (state == 2) 400L * (attempt + 1) else 4_000L)
+                    state = 0; attempt++
+                }
+            }
             if (progress > 0.01f && progress < 0.97f) Box(Modifier.align(Alignment.BottomStart).padding(8.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color(0xFFE5484D)))
             }

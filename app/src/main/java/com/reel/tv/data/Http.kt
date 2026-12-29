@@ -46,6 +46,11 @@ object Http {
         client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
     }
 
+    /** Pictures: a connection that has gone quiet is given up on quickly, so the picture can be asked for again. */
+    val pictures: OkHttpClient by lazy {
+        client.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
+    }
+
     /**
      * Opens the secure connections to the main servers in the background (each costs this TV a noticeable moment
      * the first time), so the first rows, pictures and Play don't wait for it. Pictures share these connections.

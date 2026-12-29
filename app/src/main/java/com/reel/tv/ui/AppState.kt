@@ -124,6 +124,24 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
         return wasTop
     }
 
+    /** Set by Home while it's open: puts it back on the hero at once. */
+    var homeToTop: (() -> Unit)? = null
+    /** When the remote was last pressed. */
+    var lastKeyAt = 0L
+
+    /** A profile has been picked: Home, on the hero, whatever was open before. Returns whether Home has to be built. */
+    fun homeForProfile(): Boolean {
+        navPending?.let { navHandler.removeCallbacks(it) }; navPending = null
+        browsingNav = false
+        HomeSnap.forget()
+        val here = stack.size == 1 && top == Screen.Home
+        if (here) { homeToTop?.invoke(); return false }
+        resetTab(Screen.Home)
+        pendingRestore += Screen.Home.stateKey
+        stack.clear(); stack.add(Screen.Home)
+        return true
+    }
+
     fun setRoot(s: Screen) {
         navPending?.let { navHandler.removeCallbacks(it) }; navPending = null
         browsingNav = false

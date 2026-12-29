@@ -112,7 +112,7 @@ class ReelApp : Application(), coil.ImageLoaderFactory {
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
         .allowRgb565(true)
         // The app's own connection pool, so pictures reuse the connections warmed at start.
-        .okHttpClient { com.reel.tv.data.Http.client }
+        .okHttpClient { com.reel.tv.data.Http.pictures }
         .crossfade(false)
         .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.16).build() }
         .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("image_cache")).maxSizeBytes(250L * 1024 * 1024).build() }
@@ -234,6 +234,7 @@ private fun App() {
     }
 
     Box(Modifier.fillMaxSize().background(Bg).onPreviewKeyEvent { ev ->
+        if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) app.lastKeyAt = android.os.SystemClock.uptimeMillis()
         if (com.reel.tv.ui.HomeSnap.shown != null && ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) com.reel.tv.ui.HomeSnap.drop()
         run {
             val k = ev.nativeKeyEvent

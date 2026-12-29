@@ -50,7 +50,9 @@ internal object PicWarm {
     suspend fun toMemory(ctx: Context, r: ImageRequest) { afterFilm(); gate.withPermit { runCatching { coil.Coil.imageLoader(ctx).execute(r) } } }
 
     /** Exactly what an episode's tile asks for. */
-    fun stillRequest(ctx: Context, url: String): ImageRequest = ImageRequest.Builder(ctx).data(url).size(480, 270).build()
+    fun stillRequest(ctx: Context, url: String, attempt: Int = 0): ImageRequest = ImageRequest.Builder(ctx).data(url).size(480, 270)
+        // Asking again has to look like a different request, or the tile takes no notice. The picture is the same one.
+        .apply { if (attempt > 0) setParameter("attempt", attempt, memoryCacheKey = null) }.build()
 
     /** Episode pictures, in order, several at a time; in memory ready to show, or just saved to storage. */
     suspend fun stills(ctx: Context, urls: List<String>, memory: Boolean) = coroutineScope {
@@ -62,7 +64,10 @@ internal object PicWarm {
                     afterFilm()
                     val r = if (memory) stillRequest(ctx, u)
                         else ImageRequest.Builder(ctx).data(u).memoryCachePolicy(CachePolicy.DISABLED).decoderFactory(skipDecode).size(1, 1).build()
-                    runCatching { loader.execute(r) }
+                    if (runCatching { loader.execute(r) }.getOrNull() is coil.request.ErrorResult) {
+                        kotlinx.coroutines.delay(600)
+                        runCatching { loader.execute(r) }
+                    }
                 }
             }
         }.awaitAll()

@@ -1,2 +1,8 @@
 ## Subtitles
 - Foreign Conversations That Carry On After A Pause Now Keep Their Subtitles
+
+## Episodes
+- Fixed: Episode Pictures Staying Blank Until You Moved Between Seasons
+
+## Profiles
+- Fixed: Picking A Profile Always Opens Home On The Hero, With The Home Button Selected

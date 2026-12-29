@@ -155,9 +155,28 @@ class ProfileUi(private val app: AppState) {
         mode = Mode.EDIT
     }
 
+    /** Picked, and on the way out: more presses are ignored. */
+    private var picking = false
     private fun pick(p: Profiles.Profile) {
+        if (picking) return
+        picking = true
         Profiles.choose(p.id)
-        app.pickerOpen = false
+        val pickedAt = android.os.SystemClock.uptimeMillis()
+        // Home on the hero, whichever page or row the last person left it on. (Opening on Live TV is left alone.)
+        val building = (fromMenu || app.top == Screen.Home) && app.homeForProfile()
+        AppScope.launch {
+            // Home built from nothing: Who's Watching stays up over it for the moment that takes.
+            delay(if (building) 500 else 60)
+            app.pickerOpen = false
+            picking = false
+            // Then the page's tab in the top bar (▼ goes to the hero). On a busy TV one request can come before the bar
+            // is ready for it, so it's checked, but never once you've pressed something yourself.
+            for (wait in listOf(30L, 90L, 150L, 250L, 400L, 600L)) {
+                delay(wait)
+                if (app.navFocused || app.pickerOpen || app.lastKeyAt > pickedAt) break
+                runCatching { (app.navFocus ?: app.contentEntry)?.requestFocus() }
+            }
+        }
         // The thing you're most likely to play: the top of Continue Watching. Its links are found and the best one
         // readied in the background once Home has settled, so Play on it starts almost at once.
         AppScope.launch {
@@ -174,11 +193,6 @@ class ProfileUi(private val app: AppState) {
                 com.reel.tv.data.Launcher.prefetch(c.title, c.season, c.episode)
                 delay(5_000) // one after another, so Home stays smooth
             }
-        }
-        // Home was built underneath: start on the Home tab in the top bar (▼ goes to the hero).
-        AppScope.launch {
-            delay(30)
-            if (runCatching { app.navFocus?.requestFocus() }.isFailure || app.navFocus == null) runCatching { app.contentEntry?.requestFocus() }
         }
     }
 
