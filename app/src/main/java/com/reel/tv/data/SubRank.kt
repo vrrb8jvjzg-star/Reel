@@ -26,7 +26,7 @@ object SubRank {
     /** The team that made the copy: what comes after the last hyphen. */
     private fun team(s: String): String? {
         val base = s.substringAfterLast('/').replace(Regex("""(?i)\.(mkv|mp4|avi|srt|ts|m4v)$"""), "").trim()
-        return Regex("""-\s?([A-Za-z0-9]{2,})(?:[\[(. _-].*)?$""").find(base)?.groupValues?.get(1)?.lowercase()
+        return Regex("""^\s?([A-Za-z0-9]{2,})""").find(base.substringAfterLast('-', ""))?.groupValues?.get(1)?.lowercase()
             ?.takeIf { it !in setOf("dl", "rip", "ray", "hd", "hi", "sdh", "eng", "en", "atmos", "264", "265") }
     }
 
@@ -44,7 +44,7 @@ object SubRank {
         for (e in editions) if ((e in st) != (e in pt)) n -= if (e in pt || e != "final") 40 else 0
         // Half of an episode released in two parts.
         val part = Regex("""(?i)\bpart[. _-]?(\d)\b""")
-        if (part.containsMatchIn(name) && !part.containsMatchIn(playing)) n -= 150
+        if (part.containsMatchIn(name) && !part.containsMatchIn(playing)) n -= 400
         return n
     }
 
