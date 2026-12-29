@@ -1028,7 +1028,7 @@ class PlayerActivity : ComponentActivity() {
         inPicture.verdict == com.reel.tv.data.InPicture.Verdict.YES -> "Already In The Picture, So Not Shown Twice"
         forcedOption() != null -> if (extCues.isNotEmpty()) "In This File, Gaps Filled From $extFrom" else "In This File"
         foreignReader.found -> "Picked Out Of This File's Subtitles"
-        extCues.isNotEmpty() -> "From $extFrom"
+        extCues.isNotEmpty() -> if (pictureReader?.usable == false) "From $extFrom (Can't Check The Picture On This TV)" else "From $extFrom"
         quietSubs -> "Watching This File's Subtitles For Them"
         extUntranslated -> "The Subtitles Say It's Foreign But Don't Translate It"
         extLooking -> "Still Looking"
