@@ -186,9 +186,9 @@ object ForeignParts {
             }
             from = i
         }
-        // These subtitles say so when it goes back to English. After a scene found above, they haven't: it's still going
+        // These subtitles, or another set for the same video, say so when it goes back to English. After a scene found above, they haven't: it's still going
         // on in that language, past the last word left as it was ("Je vous en prie." … "I think someone likes you.").
-        if (cues.count { english.containsMatchIn(it.text) } >= 2) for (end in ends) {
+        if (spoken.size >= 2 || cues.count { english.containsMatchIn(it.text) } >= 2) for (end in ends) {
             var last = cues[end].endMs
             var lines = 0
             for (k in end + 1 until cues.size) {
