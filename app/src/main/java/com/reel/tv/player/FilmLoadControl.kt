@@ -28,6 +28,16 @@ internal class FilmLoadControl private constructor(private val pool: DefaultAllo
     private var fromUs = 0L       // how much there was then
     private var heldSince = 0L    // since when it could have started
     private var lastHave = 0L
+    @Volatile private var jumpedAt = 0L
+    /** How fast the file was arriving when it last started: seconds of film a second. */
+    @Volatile var lastRate = 0.0
+        private set
+
+    /**
+     * Fast forwarded or rewound somewhere that has to be fetched. The first moments of a new connection say little about
+     * how fast it'll be, so for the next minute there's a bit more in hand before starting: one wait, not several.
+     */
+    fun jumped() { jumpedAt = SystemClock.elapsedRealtime() }
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -41,6 +51,17 @@ internal class FilmLoadControl private constructor(private val pool: DefaultAllo
         if (heldSince == 0L) heldSince = now
         // Seconds of film arriving per second.
         val rate = (have - fromUs) / 1000.0 / (now - from).coerceAtLeast(1)
+        if (jumpedAt > 0L && now - jumpedAt < 60_000) {
+            val need = when {
+                parameters.rebuffering -> 10_000_000L
+                now - from < 700 -> 5_000_000L
+                rate >= 3.0 -> 2_500_000L
+                rate >= 1.6 -> 5_000_000L
+                else -> 10_000_000L
+            }
+            return (have >= need || pool.totalBytesAllocated >= targetBytes / 10 * 9 || now - heldSince > (if (parameters.rebuffering) 10_000 else 7_000))
+                .also { if (it) lastRate = rate }
+        }
         val need = when {
             rate >= 3.0 -> 0L
             rate >= 1.6 -> 3_000_000L

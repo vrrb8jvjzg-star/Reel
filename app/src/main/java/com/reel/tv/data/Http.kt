@@ -41,9 +41,13 @@ object Http {
     /**
      * Films and shows: if nothing arrives for 12 seconds the connection is dead, so give up on it and let the player
      * open a new one where it left off (it used to sit there for 30).
+     *
+     * One connection per read, never shared: on a shared one (HTTP/2), what was still on its way from the old place
+     * after fast forwarding had to come in first and held up the new place. Dropping a connection of its own ends that.
      */
     val media: OkHttpClient by lazy {
-        client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+        client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1)).connectionPool(okhttp3.ConnectionPool(3, 1, TimeUnit.MINUTES)).build()
     }
 
     /** Pictures: a connection that has gone quiet is given up on quickly, so the picture can be asked for again. */

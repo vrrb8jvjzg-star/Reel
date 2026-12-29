@@ -100,6 +100,8 @@ object Ranker {
             // Dolby Digital Plus, Atmos above all, is the better pick; lossless tracks get no bonus.
             if (Prefs.preferAtmos && "ATMOS" in tags && !lossless) score += 60
             if ("DD+" in tags || "DDP" in tags) score += 20
+            // DTS comes out quiet on TV speakers: between otherwise equal links, the Dolby one.
+            if (("DTS-HD" in tags || "DTS" in tags) && listOf("DD+", "DDP", "DD", "ATMOS", "TRUEHD").none { it in tags }) score -= 25
         }
         if ("STEREO" in tags && listOf("ATMOS", "TRUEHD", "DTS-HD", "DD+", "DD", "5.1", "7.1").none { it in tags }) score -= 40
 

@@ -265,11 +265,18 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- player setup
 
+    private var quietBoost = QuietBoost()
+    private var filmLoad: FilmLoadControl? = null
+
     private fun buildPlayer(): ExoPlayer {
+        quietBoost = QuietBoost()
         val renderers = object : DefaultRenderersFactory(this) {
             // "Downmix Surround To Stereo": decode everything to stereo PCM instead of passing it through.
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
-                if (Prefs.downmixStereo) DefaultAudioSink.Builder(context).setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES).build()
+                if (Prefs.downmixStereo) DefaultAudioSink.Builder(context).setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                    .setAudioProcessors(arrayOf(quietBoost)).build()
+                else if (Prefs.boostDts && !com.reel.tv.data.DeviceCaps.losslessAudio)
+                    DecodeDtsHere(DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(quietBoost)).build())
                 else super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
 
             // The standard video renderer, swapped for one that can skip the Dolby Vision decoder (see DvAsHdr10Renderer).
@@ -308,7 +315,7 @@ class PlayerActivity : ComponentActivity() {
                 .apply { if (Prefs.downmixStereo) setMaxAudioChannelCount(2) }
                 .build()
         )
-        val load = FilmLoadControl.create()
+        val load = FilmLoadControl.create().also { filmLoad = it }
         val dataSource = PrefetchDataSource.Factory(OkHttpDataSource.Factory(Http.media).setUserAgent(Http.UA))
         return ExoPlayer.Builder(this, renderers)
             .setTrackSelector(selector)
@@ -344,6 +351,7 @@ class PlayerActivity : ComponentActivity() {
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             val b = state == Player.STATE_BUFFERING
+            if (state == Player.STATE_READY && jumpAt > 0L) jumpSettled = true
             if (b && lastState == Player.STATE_READY) pauseBegan() else if (!b) pauseOver()
             lastState = state
             bufferingSince = if (!b) 0L else if (bufferingSince == 0L) SystemClock.elapsedRealtime() else bufferingSince
@@ -424,6 +432,9 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            quietBoost.on = Prefs.boostDts && !com.reel.tv.data.DeviceCaps.losslessAudio && tracks.groups.any { g ->
+                g.type == C.TRACK_TYPE_AUDIO && (0 until g.length).any { g.isTrackSelected(it) && QuietBoost.isDts(g.getTrackFormat(it).sampleMimeType) }
+            }
             com.reel.tv.Perf.step("tracks")
             player.videoFormat?.frameRate?.let { matchFrameRate(it) }
             reapplySubtitleChoice()
@@ -548,9 +559,31 @@ class PlayerActivity : ComponentActivity() {
     private var longestPause = 0L
     private var pauseAt = 0L
 
+    // The minute after fast forwarding or rewinding is watched on its own.
+    private var jumpAt = 0L
+    private var jumpSettled = false   // it has started again since
+    private var jumpPauses = 0        // since this jump
+    private var jumpNet = 0
+    private var jumpTv = 0
+
+    /**
+     * Stopped again soon after a jump. The second time, the file is opened afresh from the same place: the same as
+     * leaving and coming back to it, which always cured it.
+     */
+    private fun pausedAfterJump(net: Boolean) {
+        jumpPauses++
+        if (net) jumpNet++ else jumpTv++
+        Prefs.storeLookup("jump_pauses", jumpText())
+        if (jumpPauses >= 2 && !freshLinkTried) playerView.post { if (!released && !switching && player.playbackState == Player.STATE_BUFFERING) { filmLoad?.jumped(); freshLink() } }
+    }
+
+    private fun jumpText() = "After Fast Forward ${jumpNet + jumpTv} (Internet $jumpNet, TV $jumpTv" +
+        (filmLoad?.lastRate?.takeIf { it > 0 }?.let { String.format(java.util.Locale.UK, ", Speed %.1fx", it) } ?: "") + ")"
+
     /** It stopped by itself. With video still in hand the TV couldn't keep up; with none, it hadn't arrived in time. */
     private fun pauseBegan() {
         val now = SystemClock.elapsedRealtime()
+        if (jumpAt > 0L && jumpSettled && now - jumpAt < 90_000 && !switching && player.playWhenReady) pausedAfterJump(net = player.totalBufferedDuration <= 1_000)
         if (!playedOnThisSource || switching || !player.playWhenReady || hud.value.panel != null || now - quietAt < 5_000) return
         pauseAt = now
         if (player.totalBufferedDuration > 1_000) pausesTv++ else pausesNet++
@@ -574,6 +607,7 @@ class PlayerActivity : ComponentActivity() {
     private fun pauseItem() = PanelItem(
         "Pauses While Playing",
         sub = (if (pausesNet + pausesTv > 0) pauseText() else "None So Far" + (Prefs.lookup("pauses")?.let { " · Last: $it" } ?: "")) +
+            (if (jumpNet + jumpTv > 0) " · " + jumpText() else Prefs.lookup("jump_pauses")?.takeIf { it.isNotEmpty() }?.let { " · Last: $it" } ?: "") +
             " · ${player.totalBufferedDuration / 1000}s Loaded Ahead",
     )
 
@@ -631,6 +665,11 @@ class PlayerActivity : ComponentActivity() {
     private fun jumpTo(ms: Long, scrub: Boolean = false) {
         quietAt = SystemClock.elapsedRealtime()
         val by = ms - player.currentPosition
+        if (scrub) {
+            jumpAt = SystemClock.elapsedRealtime(); jumpSettled = false; jumpPauses = 0
+            // Already in hand: nothing to fetch, so nothing to wait for.
+            if (by < 0 || ms > player.bufferedPosition) filmLoad?.jumped()
+        } else { jumpAt = 0L }
         player.setSeekParameters(when {
             !scrub -> androidx.media3.exoplayer.SeekParameters.EXACT
             abs(by) >= 45_000 -> androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
@@ -1932,6 +1971,9 @@ class PlayerActivity : ComponentActivity() {
             t("Skip Intros Automatically", Prefs.autoSkipIntro) { Prefs.autoSkipIntro = it },
             t("Force Software Audio", Prefs.forceSoftwareAudio, "Decode With FFmpeg Instead Of Passthrough") {
                 Prefs.forceSoftwareAudio = it; rebuildPlayer()
+            },
+            t("Make DTS Sound Louder", Prefs.boostDts, "Matches Dolby More Closely On The TV's Own Speakers") {
+                Prefs.boostDts = it; rebuildPlayer()
             },
             t("Downmix Surround Sound To Stereo", Prefs.downmixStereo, "Every Track Decoded And Folded To Two Channels") {
                 Prefs.downmixStereo = it; rebuildPlayer()

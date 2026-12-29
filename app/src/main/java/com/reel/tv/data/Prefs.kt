@@ -218,6 +218,11 @@ object Prefs {
         get() = bool("p_soft_audio", false)
         set(v) = putBool("p_soft_audio", v)
 
+    /** DTS brought up to about the loudness of Dolby on the TV's own speakers. */
+    var boostDts: Boolean
+        get() = bool("p_boost_dts", true)
+        set(v) = putBool("p_boost_dts", v)
+
     var downmixStereo: Boolean
         get() = bool("p_downmix", false)
         set(v) = putBool("p_downmix", v)
