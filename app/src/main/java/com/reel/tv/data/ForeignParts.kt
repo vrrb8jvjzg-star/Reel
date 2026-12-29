@@ -171,6 +171,7 @@ object ForeignParts {
      */
     private fun between(cues: List<OpenSubs.Cue>, spoken: List<Long>): List<OpenSubs.Cue> {
         val out = ArrayList<OpenSubs.Cue>()
+        val ends = ArrayList<Int>()
         var from = -1
         for (i in cues.indices) {
             val c = cues[i]
@@ -178,8 +179,26 @@ object ForeignParts {
             if (!c.italic || !leftAsSaid(c.text)) continue
             if (from >= 0 && c.startMs - cues[from].endMs <= 25_000 && spoken.none { it in (cues[from].startMs - 1_000)..c.startMs } &&
                 (from until i).all { k -> cues[k + 1].startMs - cues[k].endMs <= 6_000 })
+            {
+                val was = out.size
                 for (k in from + 1 until i) if (!leftAsSaid(cues[k].text)) words(cues[k].text)?.let { out += cues[k].copy(text = it) }
+                if (out.size > was) ends += i
+            }
             from = i
+        }
+        // These subtitles say so when it goes back to English. After a scene found above, they haven't: it's still going
+        // on in that language, past the last word left as it was ("Je vous en prie." … "I think someone likes you.").
+        if (cues.count { english.containsMatchIn(it.text) } >= 2) for (end in ends) {
+            var last = cues[end].endMs
+            var lines = 0
+            for (k in end + 1 until cues.size) {
+                val c = cues[k]
+                if (english.containsMatchIn(c.text) || c.startMs - cues[end].endMs > 25_000 || lines == 5) break
+                val said = words(c.text) ?: continue
+                if (c.startMs - last > 10_000 || spoken.any { it in cues[end].endMs..(c.startMs + 500) }) break
+                if (!leftAsSaid(c.text)) { out += c.copy(text = said); lines++ }
+                last = c.endMs
+            }
         }
         return out
     }
