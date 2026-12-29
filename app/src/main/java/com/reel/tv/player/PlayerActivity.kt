@@ -398,7 +398,8 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
             if (!quietSubs) {
-                val shown = cueGroup.cues.map { wrapped(it) }
+                // A caption already on the picture in English isn't a foreign part.
+                val shown = cueGroup.cues.filterNot { subChoice == SubChoice.FORCED && it.text != null && com.reel.tv.data.ForeignParts.titleCard(it.text.toString()) }.map { wrapped(it) }
                 val lines = shown.sumOf { c -> (c.text?.count { it == '\n' } ?: 0) + 1 }
                 if (lines > 0 && lines != fileLines) { fileLines = lines; fileSubs?.let { styleSubtitles(it) } }
                 fileSubs?.setCues(shown)

@@ -143,8 +143,14 @@ object ForeignParts {
     private val advert = Regex("""(?i)www\.|https?:|\.(?:com|org|net)\b|opensubtitles|subtitles? by|synced|sync(?:hroni[sz]ed)? (?:and|&|by)|advertise|support us""")
 
     /** A file that holds nothing but the foreign lines: all of it, less labels and adverts. */
-    fun whole(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> =
-        cues.filterNot { advert.containsMatchIn(it.text) }.mapNotNull { c -> words(c.text)?.let { c.copy(text = it) } }
+    fun whole(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
+        // A file that writes out one of the film's own captions writes out the plain ones too ("ARRAKIS").
+        val writesThemOut = cues.any { titleCard(it.text) }
+        return cues.filterNot { c ->
+            advert.containsMatchIn(c.text) || titleCard(c.text) || (writesThemOut && !punctuated.containsMatchIn(c.text) &&
+                c.text.any { it.isLetter() } && c.text.none { it.isLowerCase() } && c.text.trim().split(' ', '\n').size <= 3)
+        }.mapNotNull { c -> words(c.text)?.let { c.copy(text = it) } }
+    }
 
     /** Far shorter than the full subtitles for the same video: foreign lines only, whatever it's called. */
     fun onlyForeign(cues: List<OpenSubs.Cue>, longest: Int): Boolean = longest >= 200 && cues.size in 1..(longest * 15 / 100)
@@ -195,6 +201,27 @@ object ForeignParts {
             val steady = off.zipWithNext().count { (a, b) -> kotlin.math.abs(a - b) <= 2_000 }
             off.size >= 4 && steady * 10 >= (off.size - 1) * 7 && kotlin.math.abs(off.sorted()[off.size / 2]) > 1_500
         }
+    }
+
+    private val punctuated = Regex("""[.!?…"”'’\])♪-]\s*$""")
+    private val whenOrWhere = Regex("""(?i)\b(?:(?:years?|months?|weeks?|days?|hours?|minutes?)\s+(?:later|earlier|ago|before|after)|present day|(?:18|19|20)\d\d|chapter|part (?:one|two|three|\d)|january|february|march|april|june|july|august|september|october|november|december)\b""")
+    private val nameThenWhat = Regex("""^(?:[A-Z][A-Z'’.-]+[,]?\s+)*[A-Z][A-Z'’-]{3,}[,]?\s+(?=[A-Z][a-z])""")
+    private val small = setOf("of", "the", "in", "on", "at", "and", "to", "for", "de", "la", "del", "von", "van")
+
+    /**
+     * A caption written on the picture, in English already ("CALADAN / Homeworld of House Atreides", "TWO YEARS LATER"):
+     * some foreign-only files write those out too, and it'd be there twice. A translated sign ("COLOMBIAN COFFEE") stays.
+     */
+    fun titleCard(text: String): Boolean {
+        val t = text.replace('\n', ' ').trim()
+        if (t.isEmpty() || t.startsWith("-") || punctuated.containsMatchIn(t)) return false
+        val caps = t.any { it.isLetter() } && t.none { it.isLowerCase() }
+        if (caps) return whenOrWhere.containsMatchIn(t) || Regex("""^[A-Z][A-Z' .-]{2,}, [A-Z][A-Z' .-]{2,}$""").matches(t)
+        if (nameThenWhat.containsMatchIn(t)) return true
+        val w = t.split(' ').filter { it.isNotEmpty() }
+        // "Homeworld of House Atreides": every word with a capital but the little ones.
+        return w.size >= 4 && w.any { it in small } && w.first()[0].isUpperCase() && w.last()[0].isUpperCase() &&
+            ',' !in t && w.all { it in small || it[0].isUpperCase() || it[0].isDigit() }
     }
 
     /** Something is said here, not only described ("[door closes]"). */
