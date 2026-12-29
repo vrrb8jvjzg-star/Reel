@@ -970,6 +970,7 @@ class PlayerActivity : ComponentActivity() {
             if (lookedFor != null) there?.let { inPicture.line(it) }
             lookedFor = id; lookedSince = SystemClock.elapsedRealtime(); looks = 0; there = null
             holding = line != null && mayBeInPicture && held < MOST_HELD && inPicture.verdict == com.reel.tv.data.InPicture.Verdict.UNSURE && forcedOption() == null
+            if (holding) held++ // counted whether or not the picture can be read, so it always comes to an end
         }
         if (line == null) {
             // Ready before the first one is due.
@@ -988,7 +989,7 @@ class PlayerActivity : ComponentActivity() {
             if (reader.read(view) { seen ->
                     if (id == lookedFor && seen != null) there = there == true || com.reel.tv.data.InPicture.says(seen, line)
                     else if (id == lookedFor && looks == 1) looks = 2 // couldn't be read this time
-                }) { looks++; if (looks == 1 && holding) held++ }
+                }) looks++
         }
         return when {
             there == true -> false
