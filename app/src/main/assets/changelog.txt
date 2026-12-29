@@ -2,5 +2,8 @@
 - Foreign Lines Already In The Picture Are Spotted From The Video's Own Subtitles
 - New Already In The Picture Option: One Press Stops Doubled Foreign Lines, Remembered For The Whole Show
 
+## Profiles
+- Fixed: Choosing A Profile Now Always Lands On The Home Tab, Never The Profile Icon
+
 ## App
 - Smaller Download

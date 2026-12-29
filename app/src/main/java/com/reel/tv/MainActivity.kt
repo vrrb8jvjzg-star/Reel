@@ -422,6 +422,7 @@ private fun TopNav(app: AppState, current: Screen, modifier: Modifier = Modifier
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
             NavPill(
                 tabs, selected = tabs.indexOfFirst { it.screen == current }, onDown = down, onRequesters = { app.navFocus = it },
+                onOpenTab = { app.openTabFocused = it },
                 onBrowse = { app.setRootFromNav(it.screen) },
             ) { app.openTab(it.screen) }
             Spacer(Modifier.width(6.dp))
@@ -451,13 +452,14 @@ private fun NavPill(
     selected: Int,
     onDown: () -> Boolean,
     onRequesters: (FocusRequester?) -> Unit = {},
+    onOpenTab: (Boolean) -> Unit = {},
     onBrowse: (NavItem) -> Unit = {},
     onPick: (NavItem) -> Unit,
 ) {
     var focusedIndex by remember { mutableIntStateOf(-1) }
     // Moving along the bar only moves the highlight; a tab opens when you press OK on it.
     val requesters = remember(items.size) { List(items.size) { FocusRequester() } }
-    androidx.compose.runtime.SideEffect { onRequesters(requesters.getOrNull(selected)) }
+    androidx.compose.runtime.SideEffect { onRequesters(requesters.getOrNull(selected)); onOpenTab(selected >= 0 && focusedIndex == selected) }
     val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
     // White = where you are on the bar (only while the bar is selected); grey = the tab that's open.
     val target = focusedIndex

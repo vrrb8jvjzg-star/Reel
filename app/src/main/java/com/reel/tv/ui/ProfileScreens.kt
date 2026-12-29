@@ -170,10 +170,13 @@ class ProfileUi(private val app: AppState) {
             app.pickerOpen = false
             picking = false
             // Then the page's tab in the top bar (▼ goes to the hero). On a busy TV one request can come before the bar
-            // is ready for it, so it's checked, but never once you've pressed something yourself.
-            for (wait in listOf(30L, 90L, 150L, 250L, 400L, 600L)) {
+            // is ready for it, and Home can lose it again while it's still being put together, so it's checked for a
+            // couple of seconds. The profile icon is on the bar too: being there doesn't count. Never once you've
+            // pressed something yourself.
+            for (wait in listOf(30L, 60L, 90L, 150L, 250L, 400L, 600L, 600L)) {
                 delay(wait)
-                if (app.navFocused || app.pickerOpen || app.lastKeyAt > pickedAt) break
+                if (app.pickerOpen || app.lastKeyAt > pickedAt) break
+                if (app.openTabFocused) continue
                 runCatching { (app.navFocus ?: app.contentEntry)?.requestFocus() }
             }
         }

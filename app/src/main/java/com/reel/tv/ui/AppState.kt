@@ -163,6 +163,9 @@ class AppState(val ctx: Context, private val scope: CoroutineScope) {
     var pickerOpen by mutableStateOf(true)
     val profileUi by lazy { ProfileUi(this).also { it.open() } }
 
+    /** True while focus is on the open page's own tab (not just somewhere on the bar, such as the profile icon). */
+    var openTabFocused = false
+
     /** True while focus is on the top bar. */
     var navFocused by mutableStateOf(false)
 
