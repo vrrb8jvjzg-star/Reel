@@ -1,5 +1,7 @@
 ## Subtitles
 - Foreign Conversations That Carry On After A Pause Now Keep Their Subtitles
+- Long Foreign Scenes Between Narration Are Now Subtitled To The End
+- Fewer English Lines Shown By Mistake After A Short Foreign Phrase
 
 ## Episodes
 - Fixed: Episode Pictures Staying Blank Until You Moved Between Seasons

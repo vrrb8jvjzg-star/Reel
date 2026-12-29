@@ -32,8 +32,9 @@ object ForeignParts {
     private const val REACH_ITALIC = 45_000L
     private const val REACH_SAID = 30_000L
     private const val GAP_SAID = 8_000L
-    /** "[speaking Swedish]" on its own: the words aren't given (or are already in the picture), so nothing follows it. */
-    private val onlySays = Regex("""(?i)\b(speaking|speaks|speak|spoken|talking|talks|conversing|chatting|shouting|shouts|yelling|whispering|murmuring|praying|chanting)\b""")
+    private const val QUIET = 20_000L
+    /** "[in Spanish]" on its own leads into what's said next. "[agrees in French]", "[Russian]" or "[chatter in Spanish]" don't: that was it. */
+    private val leadsIn = Regex("""(?i)[\[(](?:[^\])]*[,:]\s*)?(?:(?:continues|continuing|resumes|still)\s+)?in\s+(?:$LANGS)[^\])]*[\])]""")
     /** A sentence that has come to its end. */
     private val ended = Regex("""[.!?…♪]["'”’)]*\s*$""")
     private val newSpeaker = Regex("""(?m)^-?\s*[A-Z][A-Z0-9 .'&#-]+:""")
@@ -43,13 +44,23 @@ object ForeignParts {
 
     /** A marked subtitle's words; none if they're someone else's ("-Nice to see you. / -[speaks in Spanish]"). */
     private fun marked(text: String): String? {
-        val theirs = text.lines().filter { isForeign(it) }
-        if (theirs.isNotEmpty() && theirs.all { onlySays.containsMatchIn(it) && words(it) == null } && text.lines().size > 1 && text.trimStart().startsWith("-")) return null
+        val lines = text.lines()
+        // What's said comes after the label. Before it ("Is this true? [speaking Russian]") is English.
+        val at = lines.indexOfLast { isForeign(it) }
+        if (at < 0) return words(text.substring(foreign.findAll(text).last().range.last + 1)) // the label itself is split over two lines
+        val rest = lines[at].substring(foreign.findAll(lines[at]).last().range.last + 1)
+        if (words(rest) == null && !leadsIn.containsMatchIn(lines[at])) {
+            val next = lines.getOrNull(at + 1)
+            if (next == null || next.trimStart().startsWith("-")) {
+                val others = lines.filterIndexed { i, l -> i != at && isForeign(l) && words(l) != null }
+                return if (others.isEmpty()) null else words(others.joinToString("\n"))
+            }
+        }
         return words(text)
     }
 
     /** Fed each subtitle as it comes up; answers with what to show, if anything. */
-    class Reader {
+    class Reader(private val tellers: Set<String> = emptySet()) {
         private var on = false
         private var until = 0L      // when the last line shown ended
         private var markedAt = 0L     // when the last marked line ended
@@ -66,13 +77,14 @@ object ForeignParts {
             if (english.containsMatchIn(text)) { on = false; saysEnglish = true; return null }
             if (isForeign(text)) {
                 val said = marked(text)
-                on = said != null || !onlySays.containsMatchIn(text)
+                on = said != null || leadsIn.containsMatchIn(text)
                 if (said != null) found = true
                 unfinished = said != null && !ended.containsMatchIn(said)
                 slanted = italic; extra = 0; markedAt = endMs; until = endMs
                 return said
             }
             if (!on) return null
+            if (text.lines().any { teller(it, tellers) }) { on = false; return null }
             // Mid-sentence: the rest of what's being said, however long it takes ("…of the Linden tree," / "where at last").
             if (unfinished && startMs - until <= 1_500 && startMs - markedAt <= REACH_ITALIC && !newSpeaker.containsMatchIn(text) && !text.trimStart().startsWith("-")) {
                 val said = words(text)
@@ -173,9 +185,16 @@ object ForeignParts {
     /** A foreign-parts file whose lines are also in [sets], at clearly different times. */
     fun outOfStep(short: List<OpenSubs.Cue>, sets: List<List<OpenSubs.Cue>>): Boolean {
         fun key(c: OpenSubs.Cue) = (words(c.text) ?: "").lowercase().filter { it.isLetterOrDigit() }
-        val all = sets.flatten().groupBy(::key)
-        val off = short.filter { key(it).length >= 8 }.mapNotNull { c -> all[key(c)]?.minOfOrNull { kotlin.math.abs(it.startMs - c.startMs) } }.sorted()
-        return off.size >= 3 && off[off.size / 2] > 1_500
+        fun once(l: List<OpenSubs.Cue>) = l.groupBy(::key).filter { it.key.length >= 10 && it.value.size == 1 }.mapValues { it.value[0].startMs }
+        val mine = once(short)
+        return sets.any { set ->
+            val theirs = once(set)
+            val off = mine.mapNotNull { (k, t) -> theirs[k]?.let { t to it - t } }.sortedBy { it.first }.map { it.second }
+            // Really the same lines, moved: each is out by about as much as the one before. "Thank you very much." said
+            // twice in a film is out by anything at all, and says nothing.
+            val steady = off.zipWithNext().count { (a, b) -> kotlin.math.abs(a - b) <= 2_000 }
+            off.size >= 4 && steady * 10 >= (off.size - 1) * 7 && kotlin.math.abs(off.sorted()[off.size / 2]) > 1_500
+        }
     }
 
     /** When these subtitles say it's English again. */
@@ -183,10 +202,54 @@ object ForeignParts {
 
     /** [spoken]: moments any other set for the same video says are in English, which overrule a guess. */
     fun from(cues: List<OpenSubs.Cue>, spoken: List<Long> = emptyList()): List<OpenSubs.Cue> {
-        val r = Reader()
+        val tellers = tellers(cues)
+        val r = Reader(tellers)
         val got = cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
         // All from the same set, so each line is simply itself: no guessing at which are the same.
-        return (got + untilEnglish(cues) + between(cues, spoken)).distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
+        return (got + untilEnglish(cues) + between(cues, spoken) + onward(cues, tellers, spoken)).distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
+    }
+
+    private val named = Regex("""^\s*-?\s*\[([^\]]{2,30})]""")
+    private fun nameIn(line: String): String? = named.find(line)?.groupValues?.get(1)?.trim()?.takeIf { it[0].isLetter() && !foreign.containsMatchIn("[$it]") }?.lowercase()
+    private fun teller(line: String, tellers: Set<String>) = nameIn(line)?.let { it in tellers || it.endsWith("narrator") } == true
+
+    /**
+     * Who tells the story in English over it ("[Steve] Pablo didn't waste any time."). When subtitles label the same
+     * language again, it must have gone back to English in between, and it's the last voice named before that who did it.
+     */
+    private fun tellers(cues: List<OpenSubs.Cue>): Set<String> {
+        val before = HashMap<String, Int>()
+        var last: String? = null
+        var foreignYet = false
+        for (c in cues) for (line in c.text.lines()) {
+            if (isForeign(line) && leadsIn.containsMatchIn(line)) { if (foreignYet) last?.let { before[it] = (before[it] ?: 0) + 1 }; last = null; foreignYet = true }
+            else nameIn(line)?.let { if (words(line) != null || c.text.lines().size > 1) last = it }
+        }
+        return before.filter { it.value >= 4 }.keys
+    }
+
+    /** With someone telling the story in English, a scene in another language runs until they speak again, however long that is. */
+    private fun onward(cues: List<OpenSubs.Cue>, tellers: Set<String>, spoken: List<Long>): List<OpenSubs.Cue> {
+        if (tellers.isEmpty()) return emptyList()
+        val out = ArrayList<OpenSubs.Cue>()
+        var on = false
+        var last = 0L
+        for (c in cues) {
+            if (english.containsMatchIn(c.text) || spoken.any { it in last..(c.startMs + 500) }) { on = false; last = c.endMs; if (english.containsMatchIn(c.text)) continue }
+            if (on && c.startMs - last > QUIET) on = false
+            last = c.endMs
+            // Two voices in one subtitle can be one of each.
+            val mine = ArrayList<String>()
+            val lines = c.text.lines()
+            for ((n, line) in lines.withIndex()) {
+                if (teller(line, tellers)) on = false
+                else if (isForeign(line) && (leadsIn.containsMatchIn(line) || words(line) != null || lines.getOrNull(n + 1)?.trimStart()?.startsWith("-") == false)) on = true
+                if (on) mine += line
+            }
+            if (mine.isEmpty() || '♪' in c.text) continue
+            words(mine.joinToString("\n"))?.let { out += c.copy(text = it) }
+        }
+        return out
     }
 
     /** "[in Greek] …" and, soon after, "[in English] …": everything from one to the other is in Greek. */
