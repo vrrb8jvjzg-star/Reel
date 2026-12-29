@@ -677,6 +677,7 @@ class PlayerActivity : ComponentActivity() {
     private fun onlineSubs(): List<com.reel.tv.data.Sub> = req?.subs.orEmpty()
         .filter { it.lang.lowercase() in setOf("en", "eng") && !it.forced }
         .filterNot { it.url.lowercase().let { u -> u.endsWith(".vtt") || u.endsWith(".ass") || u.endsWith(".ssa") } }
+        .let { com.reel.tv.data.SubRank.order(it, req?.sources?.getOrNull(sourceIndex)?.release.orEmpty()) }
         .take(4)
 
     // ---------------------------------------------------------------- subtitle timing (OpenSubtitles files)

@@ -178,7 +178,8 @@ object Addons {
             val url = o.str("url") ?: return@mapNotNull null
             val file = o.optString("subtitleFileName"); val release = o.optString("movieReleaseName")
             if (otherEpisode(file, s, e)) return@mapNotNull null
-            Sub(url, o.optString("lang"), forced = saysForced(file) || saysForced(release))
+            Sub(url, o.optString("lang"), forced = saysForced(file) || saysForced(release),
+                name = "$file $release".trim(), exact = hash != null && o.optString("m").let { it.isNotEmpty() && it != "i" })
         }
         // "Forced" in most of the names is the film's own title, not what's in the files.
         return if (all.size >= 4 && all.count { it.forced } * 2 > all.size) all.map { it.copy(forced = false) } else all

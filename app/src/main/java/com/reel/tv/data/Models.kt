@@ -125,9 +125,15 @@ data class Source(
 }
 
 /** [forced]: its name says it holds only the foreign parts. */
-data class Sub(val url: String, val lang: String, val forced: Boolean = false) {
-    fun toJson(): JSONObject = JSONObject().put("url", url).put("lang", lang).put("forced", forced)
-    companion object { fun fromJson(o: JSONObject) = Sub(o.getString("url"), o.optString("lang"), o.optBoolean("forced")) }
+data class Sub(
+    val url: String, val lang: String, val forced: Boolean = false,
+    /** The copy it was made for, as its maker named it. */
+    val name: String = "",
+    /** Recognised by the video's own fingerprint: made for this very file. */
+    val exact: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().put("url", url).put("lang", lang).put("forced", forced).put("name", name).put("exact", exact)
+    companion object { fun fromJson(o: JSONObject) = Sub(o.getString("url"), o.optString("lang"), o.optBoolean("forced"), o.optString("name"), o.optBoolean("exact")) }
 }
 
 /** Everything the player needs, passed as JSON in the Intent. */
