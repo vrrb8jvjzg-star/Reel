@@ -1,3 +1,2 @@
-## Subtitles
-- OpenSubtitles Files Made For The Copy You're Watching Now Come First, So Timing Is Closer
-- Foreign Parts No Longer Repeats Captions Already On Screen In English
+## Episodes
+- Seasons Are Always Shown By Number, Even When A Show Gives Them Names

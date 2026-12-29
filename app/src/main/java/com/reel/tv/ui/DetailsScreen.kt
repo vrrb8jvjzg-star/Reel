@@ -369,7 +369,7 @@ private fun EpisodesView(
         ) {
             itemsIndexed(seasons, key = { _, s -> s.number }) { i, s ->
                 SeasonPill(
-                    s.name.ifBlank { "Season ${s.number}" }, on = s.number == season, fr = seasonFr[s.number],
+                    if (s.number == 0) "Specials" else "Season ${s.number}", on = s.number == season, fr = seasonFr[s.number],
                     first = i == 0, last = i == seasons.lastIndex,
                     onFocus = { if (s.number != season) { wantIn = false; onSeason(s.number) } }, onEnter = { enterList() },
                 )
