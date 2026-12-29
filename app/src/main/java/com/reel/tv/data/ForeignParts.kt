@@ -137,6 +137,47 @@ object ForeignParts {
     /** Far shorter than the full subtitles for the same video: foreign lines only, whatever it's called. */
     fun onlyForeign(cues: List<OpenSubs.Cue>, longest: Int): Boolean = longest >= 200 && cues.size in 1..(longest * 15 / 100)
 
+    /** How far apart two sets for the same video are: the same lines, early on and later. Null when they share too few. */
+    private fun apart(a: List<OpenSubs.Cue>, b: List<OpenSubs.Cue>): Long? {
+        fun lines(l: List<OpenSubs.Cue>) = l.groupBy { c -> (words(c.text) ?: "").lowercase().filter { it.isLetterOrDigit() } }
+            .filter { it.key.length >= 12 && it.value.size == 1 }.mapValues { it.value[0].startMs }
+        val x = lines(a); val y = lines(b)
+        val off = x.mapNotNull { (k, t) -> y[k]?.let { t to it - t } }.sortedBy { it.first }.map { it.second }
+        if (off.size < 8) return null
+        fun mid(l: List<Long>) = l.sorted()[l.size / 2]
+        val third = maxOf(1, off.size / 3)
+        val early = mid(off.take(third)); val late = mid(off.takeLast(third))
+        return maxOf(kotlin.math.abs(early), kotlin.math.abs(late))
+    }
+
+    /** Full sets that say the same things at the same times: made for the same version of the same video. */
+    fun inStep(a: List<OpenSubs.Cue>, b: List<OpenSubs.Cue>): Boolean = (apart(a, b) ?: Long.MAX_VALUE) <= 1_200
+
+    /**
+     * The largest group of sets that agree with each other (the earliest, if it's a tie). The rest are for another cut
+     * or speed of the video, or another title altogether, and would put lines in at the wrong moments.
+     */
+    fun agreeing(sets: List<List<OpenSubs.Cue>>): List<List<OpenSubs.Cue>> {
+        if (sets.size < 2) return sets
+        val left = sets.indices.toMutableList()
+        var best = emptyList<Int>()
+        while (left.isNotEmpty()) {
+            val i = left.removeAt(0)
+            val group = listOf(i) + left.filter { inStep(sets[i], sets[it]) }
+            left.removeAll(group)
+            if (group.size > best.size) best = group
+        }
+        return best.map { sets[it] }
+    }
+
+    /** A foreign-parts file whose lines are also in [sets], at clearly different times. */
+    fun outOfStep(short: List<OpenSubs.Cue>, sets: List<List<OpenSubs.Cue>>): Boolean {
+        fun key(c: OpenSubs.Cue) = (words(c.text) ?: "").lowercase().filter { it.isLetterOrDigit() }
+        val all = sets.flatten().groupBy(::key)
+        val off = short.filter { key(it).length >= 8 }.mapNotNull { c -> all[key(c)]?.minOfOrNull { kotlin.math.abs(it.startMs - c.startMs) } }.sorted()
+        return off.size >= 3 && off[off.size / 2] > 1_500
+    }
+
     /** When these subtitles say it's English again. */
     fun englishAt(cues: List<OpenSubs.Cue>): List<Long> = cues.filter { english.containsMatchIn(it.text) }.map { it.startMs }
 

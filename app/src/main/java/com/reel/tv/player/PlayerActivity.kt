@@ -872,6 +872,8 @@ class PlayerActivity : ComponentActivity() {
                 // Those can be missing scenes, so they're only the start: full subtitles that say where another language is spoken do the job. The list of
                 // them can arrive well after the episode has started, so it's watched for a while, not read once.
                 val sets = ArrayList<List<com.reel.tv.data.OpenSubs.Cue>>()
+                val shorts = ArrayList<List<com.reel.tv.data.OpenSubs.Cue>>()
+                val made = special // OpenSubtitles' own foreign-parts file, if it had one
                 val tried = HashSet<String>()
                 val began = SystemClock.elapsedRealtime()
                 while (SystemClock.elapsedRealtime() - began < 120_000 && tried.size < 10) {
@@ -886,7 +888,9 @@ class PlayerActivity : ComponentActivity() {
                     if (all.isEmpty()) continue
                     if (u.forced) {
                         // Made for exactly this: every line in it is a foreign one.
-                        special = com.reel.tv.data.ForeignParts.merge(special, com.reel.tv.data.ForeignParts.whole(all))
+                        val lines = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.whole(all) }
+                        shorts += lines
+                        special = com.reel.tv.data.ForeignParts.merge(special, lines)
                         extCues = com.reel.tv.data.ForeignParts.merge(extCues, special); extFrom = "A Foreign Parts File Online"
                         continue
                     }
@@ -895,7 +899,10 @@ class PlayerActivity : ComponentActivity() {
                         com.reel.tv.data.ForeignParts.from(all)
                     }
                     extChecked++
+                    // Not used on its own word if it disagrees with the ones already read (sorted out properly below).
+                    val fits = sets.isEmpty() || withContext(Dispatchers.Default) { sets.any { com.reel.tv.data.ForeignParts.inStep(it, all) } }
                     sets += all
+                    if (!fits) continue
                     // Every set is read: one often marks a line that another leaves out.
                     if (found.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, found); extFrom = "Full Subtitles Online" }
                 }
@@ -903,8 +910,11 @@ class PlayerActivity : ComponentActivity() {
                 extCues = withContext(Dispatchers.Default) {
                     val longest = sets.maxOfOrNull { it.size } ?: 0
                     val (short, full) = sets.partition { com.reel.tv.data.ForeignParts.onlyForeign(it, longest) }
-                    short.forEach { special = com.reel.tv.data.ForeignParts.merge(special, com.reel.tv.data.ForeignParts.whole(it)) }
-                    sets.clear(); sets.addAll(full)
+                    val same = com.reel.tv.data.ForeignParts.agreeing(full)
+                    sets.clear(); sets.addAll(same)
+                    special = (listOf(made) + shorts + short.map { com.reel.tv.data.ForeignParts.whole(it) })
+                        .filter { it.isNotEmpty() && !com.reel.tv.data.ForeignParts.outOfStep(it, same) }
+                        .fold(emptyList()) { a, s -> com.reel.tv.data.ForeignParts.merge(a, s) }
                     val spoken = sets.flatMap { com.reel.tv.data.ForeignParts.englishAt(it) }
                     sets.fold(special) { a, s -> com.reel.tv.data.ForeignParts.merge(a, com.reel.tv.data.ForeignParts.from(s, spoken)) }
                 }

@@ -6,3 +6,7 @@
 
 ## Profiles
 - Fixed: Picking A Profile Always Opens Home On The Hero, With The Home Button Selected
+
+## Foreign Parts
+- Subtitle Files For The Wrong Episode, Film Or Version Are Left Out
+- More Ways Of Naming A Foreign Lines Only File Are Recognised

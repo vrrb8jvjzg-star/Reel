@@ -157,16 +157,31 @@ object Addons {
         }
     }
 
-    private val forcedName = Regex("""(?i)(?:^|[^a-z])(?:forced|foreign[ ._-]?(?:parts?|only))(?:[^a-z]|$)""")
+    private val forcedName = Regex("""(?i)(?<!rein)(?<!en)forced|foreign[ ._-]*(?:parts?|only|lines?|dialog)|non[ ._-]*english[ ._-]*(?:parts?|only|lines?|dialog)""")
+    private val episodeName = Regex("""(?i)(?<![a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})(?!\d)|(?<![a-z0-9])(\d{1,2})x(\d{2,3})(?!\d)""")
+
+    /** Its name says another episode: the list has files put under the wrong one. */
+    internal fun otherEpisode(name: String, s: Int?, e: Int?): Boolean {
+        if (s == null || e == null) return false
+        val m = episodeName.find(name)?.groupValues ?: return false
+        val season = (m[1].ifEmpty { m[3] }).toIntOrNull() ?: return false
+        val episode = (m[2].ifEmpty { m[4] }).toIntOrNull() ?: return false
+        return season != s || episode != e
+    }
+    internal fun saysForced(name: String) = forcedName.containsMatchIn(name)
 
     /** With a file fingerprint (OpenSubtitles hash + size), subtitles made for that exact copy come first. */
     suspend fun subtitles(type: MediaType, imdb: String, s: Int?, e: Int?, hash: String? = null, size: Long = 0): List<Sub> {
         val extra = if (hash != null && size > 0) "/videoHash=$hash&videoSize=$size" else ""
         val json = Http.getJson("$SUBS_ADDON/subtitles/${type.stremio}/${id(imdb, s, e)}$extra.json", timeoutMs = 8_000)
-        return json.optJSONArray("subtitles")?.objects().orEmpty().mapNotNull { o ->
+        val all = json.optJSONArray("subtitles")?.objects().orEmpty().mapNotNull { o ->
             val url = o.str("url") ?: return@mapNotNull null
-            Sub(url, o.optString("lang"), forced = forcedName.containsMatchIn(o.optString("subtitleFileName")))
+            val file = o.optString("subtitleFileName"); val release = o.optString("movieReleaseName")
+            if (otherEpisode(file, s, e)) return@mapNotNull null
+            Sub(url, o.optString("lang"), forced = saysForced(file) || saysForced(release))
         }
+        // "Forced" in most of the names is the film's own title, not what's in the files.
+        return if (all.size >= 4 && all.count { it.forced } * 2 > all.size) all.map { it.copy(forced = false) } else all
     }
 }
 
