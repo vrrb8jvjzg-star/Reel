@@ -854,7 +854,7 @@ class PlayerActivity : ComponentActivity() {
         if (extFor == key || r.imdbId.isBlank()) return
         extFor = key
         extCues = emptyList()
-        inPicture = com.reel.tv.data.InPicture(); lookedFor = null
+        inPicture = com.reel.tv.data.InPicture(); lookedFor = null; held = 0; holding = false; mayBeInPicture = true
         extChecked = 0; extUntranslated = false; extLooking = true
         extJob?.cancel()
         showOwnLine(null)
@@ -927,6 +927,9 @@ class PlayerActivity : ComponentActivity() {
                     val more = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.at(times, sets) }
                     if (more.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, more); extFrom = "Full Subtitles Online" }
                 }
+                // Full subtitles that give the words themselves mean the picture doesn't: nothing need wait to find out.
+                val lines = extCues
+                mayBeInPicture = withContext(Dispatchers.Default) { !com.reel.tv.data.ForeignParts.spelledOut(lines, sets) }
                 extLooking = false
             }
             while (isActive) {
@@ -949,11 +952,15 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---- Words drawn into the picture itself: a line that's already there isn't put up a second time.
+    private val MOST_HELD = 4
     private var inPicture = com.reel.tv.data.InPicture()
     private var pictureReader: PictureReader? = null
     private var lookedFor: Any? = null  // the line being compared
     private var lookedSince = 0L
     private var looks = 0
+    private var mayBeInPicture = true
+    private var held = 0                 // lines that have waited to be compared: never more than MOST_HELD in one video
+    private var holding = false
     private var there: Boolean? = null   // null: not known yet
 
     /** May this foreign line go up? Asked over and over while it's due. */
@@ -962,6 +969,7 @@ class PlayerActivity : ComponentActivity() {
             // The one before has gone: what was learnt from it counts towards the next.
             if (lookedFor != null) there?.let { inPicture.line(it) }
             lookedFor = id; lookedSince = SystemClock.elapsedRealtime(); looks = 0; there = null
+            holding = line != null && mayBeInPicture && held < MOST_HELD && inPicture.verdict == com.reel.tv.data.InPicture.Verdict.UNSURE && forcedOption() == null
         }
         if (line == null) {
             // Ready before the first one is due.
@@ -980,13 +988,13 @@ class PlayerActivity : ComponentActivity() {
             if (reader.read(view) { seen ->
                     if (id == lookedFor && seen != null) there = there == true || com.reel.tv.data.InPicture.says(seen, line)
                     else if (id == lookedFor && looks == 1) looks = 2 // couldn't be read this time
-                }) looks++
+                }) { looks++; if (looks == 1 && holding) held++ }
         }
         return when {
             there == true -> false
             verdict == com.reel.tv.data.InPicture.Verdict.YES -> false
             verdict == com.reel.tv.data.InPicture.Verdict.NO -> true
-            else -> there != null || looks == 2 || waited > 700
+            else -> !holding || there != null || looks == 2 || waited > 500
         }
     }
 

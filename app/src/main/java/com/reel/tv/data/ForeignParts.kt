@@ -197,6 +197,15 @@ object ForeignParts {
         }
     }
 
+    /**
+     * Do any of the full subtitles in [sets] have words of their own at the moments of these foreign [lines]? Whoever
+     * writes them leaves out what's already in the picture ("[speaking Russian]" and nothing more).
+     */
+    fun spelledOut(lines: List<OpenSubs.Cue>, sets: List<List<OpenSubs.Cue>>): Boolean = lines.isNotEmpty() && sets.any { set ->
+        val said = set.filter { words(it.text) != null }
+        lines.count { l -> said.any { minOf(it.endMs, l.endMs) - maxOf(it.startMs, l.startMs) > 200 } } * 10 >= lines.size * 7
+    }
+
     /** When these subtitles say it's English again. */
     fun englishAt(cues: List<OpenSubs.Cue>): List<Long> = cues.filter { english.containsMatchIn(it.text) }.map { it.startMs }
 
