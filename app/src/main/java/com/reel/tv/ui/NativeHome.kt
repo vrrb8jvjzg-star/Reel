@@ -506,6 +506,8 @@ internal class NativeHomeView(
 
     /** Straight to the hero, every row back on its first card (done while Who's Watching covers the page). */
     fun toTop() {
+        // Already there (the usual case when the app opens): nothing to rebuild.
+        if (slot == -1 && pos <= -0.999f && keptSlot == -1 && mem.targets.values.all { it == 0 }) { closeMenu(); updateStates(); return }
         slotAnim?.cancel(); slotAnim = null; keepJob?.cancel(); dropGhosts(); closeMenu()
         slot = -1; keptSlot = -1; mem.slot = -1; mem.targets.clear(); pos = -1f
         rowViews.values.forEach { page.removeView(it); it.release() }
