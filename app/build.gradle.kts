@@ -63,6 +63,8 @@ android {
     }
 
     packaging {
+        // TVs are ARM only: the text reader's other versions would just make the app bigger.
+        jniLibs { excludes += setOf("lib/x86/libmlkit*", "lib/x86_64/libmlkit*") }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST", "META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/*.kotlin_module.bak")
         }
@@ -100,6 +102,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    // Reads words drawn into the picture, on the TV itself, so foreign parts are never subtitled twice
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     // YouTube trailer stream extraction (no Google services on Fire TV)
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")

@@ -854,6 +854,7 @@ class PlayerActivity : ComponentActivity() {
         if (extFor == key || r.imdbId.isBlank()) return
         extFor = key
         extCues = emptyList()
+        inPicture = com.reel.tv.data.InPicture(); lookedFor = null
         extChecked = 0; extUntranslated = false; extLooking = true
         extJob?.cancel()
         showOwnLine(null)
@@ -939,9 +940,53 @@ class PlayerActivity : ComponentActivity() {
                 val now = SystemClock.elapsedRealtime()
                 val cue = if (show && own == null && !fileShowing) extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs }
                     ?.takeIf { c -> fromFile.isEmpty() || (now - fromFile.last().second > 1_200 && fromFile.none { it.first == plainWords(c.text) && now - it.second < 15_000 }) } else null
-                showOwnLine((own ?: cue?.text)?.let { com.reel.tv.data.LineWrap.wrap(it) }, cue?.italic == true)
+                val due = own ?: cue?.text
+                val clear = notInPicture(due, if (own != null) own else cue?.startMs)
+                showOwnLine(due?.takeIf { clear }?.let { com.reel.tv.data.LineWrap.wrap(it) }, cue?.italic == true)
                 delay(120)
             }
+        }
+    }
+
+    // ---- Words drawn into the picture itself: a line that's already there isn't put up a second time.
+    private var inPicture = com.reel.tv.data.InPicture()
+    private var pictureReader: PictureReader? = null
+    private var lookedFor: Any? = null  // the line being compared
+    private var lookedSince = 0L
+    private var looks = 0
+    private var there: Boolean? = null   // null: not known yet
+
+    /** May this foreign line go up? Asked over and over while it's due. */
+    private fun notInPicture(line: String?, id: Any?): Boolean {
+        if (id != lookedFor) {
+            // The one before has gone: what was learnt from it counts towards the next.
+            if (lookedFor != null) there?.let { inPicture.line(it) }
+            lookedFor = id; lookedSince = SystemClock.elapsedRealtime(); looks = 0; there = null
+        }
+        if (line == null) {
+            // Ready before the first one is due.
+            if (extCues.isNotEmpty() && pictureReader == null && forcedOption() == null) pictureReader = PictureReader(this).also { it.warmUp() }
+            return true
+        }
+        // A file with a foreign-parts track of its own doesn't have them in the picture as well.
+        if (forcedOption() != null) return true
+        val reader = pictureReader ?: PictureReader(this).also { pictureReader = it; it.warmUp() }
+        val verdict = inPicture.verdict
+        if (!reader.usable || !inPicture.watching) return true
+        val waited = SystemClock.elapsedRealtime() - lookedSince
+        // Looked for as it's due, and once more a little later in case the picture's own comes up after ours would.
+        if (there != true && player.isPlaying && (looks == 0 || (looks == 1 && there != null && waited > 800))) {
+            val view = playerView.videoSurfaceView as? android.view.SurfaceView ?: return true
+            if (reader.read(view) { seen ->
+                    if (id == lookedFor && seen != null) there = there == true || com.reel.tv.data.InPicture.says(seen, line)
+                    else if (id == lookedFor && looks == 1) looks = 2 // couldn't be read this time
+                }) looks++
+        }
+        return when {
+            there == true -> false
+            verdict == com.reel.tv.data.InPicture.Verdict.YES -> false
+            verdict == com.reel.tv.data.InPicture.Verdict.NO -> true
+            else -> there != null || looks == 2 || waited > 700
         }
     }
 
@@ -980,6 +1025,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun foreignFrom(): String = when {
+        inPicture.verdict == com.reel.tv.data.InPicture.Verdict.YES -> "Already In The Picture, So Not Shown Twice"
         forcedOption() != null -> if (extCues.isNotEmpty()) "In This File, Gaps Filled From $extFrom" else "In This File"
         foreignReader.found -> "Picked Out Of This File's Subtitles"
         extCues.isNotEmpty() -> "From $extFrom"
@@ -2134,6 +2180,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pictureReader?.close(); pictureReader = null
         com.reel.tv.ui.TrailerPlayers.filmPlaying = false
         com.reel.tv.data.PlayFirst.done()
         releaseNow()
