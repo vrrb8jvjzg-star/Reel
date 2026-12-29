@@ -409,6 +409,9 @@ class PlayerActivity : ComponentActivity() {
             // The file's full subtitles are only being read, to pick out the foreign lines.
             val pos = player.currentPosition
             val text = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
+            fileHasWords = cueGroup.cues.any { it.bitmap != null } || com.reel.tv.data.ForeignParts.hasWords(text)
+            fileOnlyLabels = !fileHasWords && com.reel.tv.data.ForeignParts.namesALanguage(text)
+            if (fileHasWords) { fileSpoke++; fileSpokeAt = SystemClock.elapsedRealtime() }
             quietLine = if (text.isBlank()) { foreignReader.gone(pos); null } else foreignReader.line(text, pos, pos, cueGroup.cues.any { c ->
                 (c.text as? android.text.Spanned)?.let { s -> s.getSpans(0, s.length, android.text.style.StyleSpan::class.java).any { it.style == android.graphics.Typeface.ITALIC } } == true
             })
@@ -854,7 +857,7 @@ class PlayerActivity : ComponentActivity() {
         if (extFor == key || r.imdbId.isBlank()) return
         extFor = key
         extCues = emptyList()
-        inPicture = com.reel.tv.data.InPicture(); lookedFor = null; held = 0; holding = false; mayBeInPicture = true
+        inPicture = com.reel.tv.data.InPicture(known = pictureKey()?.let { Prefs.lookup(it) } == "auto"); dueNow = null; fileSpoke = 0; fileHasWords = false; fileOnlyLabels = false
         extChecked = 0; extUntranslated = false; extLooking = true
         extJob?.cancel()
         showOwnLine(null)
@@ -927,9 +930,6 @@ class PlayerActivity : ComponentActivity() {
                     val more = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.at(times, sets) }
                     if (more.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, more); extFrom = "Full Subtitles Online" }
                 }
-                // Full subtitles that give the words themselves mean the picture doesn't: nothing need wait to find out.
-                val lines = extCues
-                mayBeInPicture = withContext(Dispatchers.Default) { !com.reel.tv.data.ForeignParts.spelledOut(lines, sets) }
                 extLooking = false
             }
             while (isActive) {
@@ -944,59 +944,45 @@ class PlayerActivity : ComponentActivity() {
                 val cue = if (show && own == null && !fileShowing) extCues.firstOrNull { pos >= it.startMs && pos <= it.endMs }
                     ?.takeIf { c -> fromFile.isEmpty() || (now - fromFile.last().second > 1_200 && fromFile.none { it.first == plainWords(c.text) && now - it.second < 15_000 }) } else null
                 val due = own ?: cue?.text
-                val clear = notInPicture(due, if (own != null) own else cue?.startMs)
+                val clear = notInPicture(due, own != null, cue?.startMs)
                 showOwnLine(due?.takeIf { clear }?.let { com.reel.tv.data.LineWrap.wrap(it) }, cue?.italic == true)
                 delay(120)
             }
         }
     }
 
-    // ---- Words drawn into the picture itself: a line that's already there isn't put up a second time.
-    private val MOST_HELD = 4
+    // ---- Translations drawn into the picture itself: a line that's already there isn't put up a second time.
     private var inPicture = com.reel.tv.data.InPicture()
-    private var pictureReader: PictureReader? = null
-    private var lookedFor: Any? = null  // the line being compared
-    private var lookedSince = 0L
-    private var looks = 0
-    private var mayBeInPicture = true
-    private var held = 0                 // lines that have waited to be compared: never more than MOST_HELD in one video
-    private var holding = false
-    private var there: Boolean? = null   // null: not known yet
+    private var dueNow: Long? = null       // the online line that's due
+    private var spokeForIt = false         // the file's own subtitles had words while it was
+    private var fileSpoke = 0              // subtitles read from the file so far: a few show they really work
+    private var fileHasWords = false       // what the file's own say this moment
+    private var fileOnlyLabels = false     // "[speaking Russian]" and nothing more
+    private var fileSpokeAt = 0L
 
-    /** May this foreign line go up? Asked over and over while it's due. */
-    private fun notInPicture(line: String?, id: Any?): Boolean {
-        if (id != lookedFor) {
-            // The one before has gone: what was learnt from it counts towards the next.
-            if (lookedFor != null) there?.let { inPicture.line(it) }
-            lookedFor = id; lookedSince = SystemClock.elapsedRealtime(); looks = 0; there = null
-            holding = line != null && mayBeInPicture && held < MOST_HELD && inPicture.verdict == com.reel.tv.data.InPicture.Verdict.UNSURE && forcedOption() == null
-            if (holding) held++ // counted whether or not the picture can be read, so it always comes to an end
+    private fun pictureKey() = req?.let { "inpicture:${it.title.type}:${it.title.tmdbId}" }
+    /** Chosen in the subtitles panel for this title, or else worked out. */
+    private fun alreadyInPicture(): Boolean = when (pictureKey()?.let { Prefs.lookup(it) }) { "1" -> true; "0" -> false; else -> forcedOption() == null && inPicture.yes }
+
+    /** May this foreign line go up? Asked over and over while it's due; never makes it wait. */
+    private fun notInPicture(line: String?, fromTheFile: Boolean, id: Long?): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val reading = quietSubs && fileSpoke >= 5
+        if (id != dueNow) {
+            if (dueNow != null && reading && player.isPlaying) {
+                val was = inPicture.yes
+                inPicture.line(spokeForIt)
+                // Remembered for the rest of the show, unless it's been set by hand.
+                if (inPicture.yes != was) pictureKey()?.let { k -> if (Prefs.lookup(k) !in setOf("0", "1")) Prefs.storeLookup(k, if (inPicture.yes) "auto" else "") }
+            }
+            dueNow = id
+            spokeForIt = now - fileSpokeAt < 700
         }
-        if (line == null) {
-            // Ready before the first one is due.
-            if (extCues.isNotEmpty() && pictureReader == null && forcedOption() == null) pictureReader = PictureReader(this).also { it.warmUp() }
-            return true
-        }
-        // A file with a foreign-parts track of its own doesn't have them in the picture as well.
-        if (forcedOption() != null) return true
-        val reader = pictureReader ?: PictureReader(this).also { pictureReader = it; it.warmUp() }
-        val verdict = inPicture.verdict
-        if (!reader.usable || !inPicture.watching) return true
-        val waited = SystemClock.elapsedRealtime() - lookedSince
-        // Looked for as it's due, and once more a little later in case the picture's own comes up after ours would.
-        if (there != true && player.isPlaying && (looks == 0 || (looks == 1 && there != null && waited > 800))) {
-            val view = playerView.videoSurfaceView as? android.view.SurfaceView ?: return true
-            if (reader.read(view) { seen ->
-                    if (id == lookedFor && seen != null) there = there == true || com.reel.tv.data.InPicture.says(seen, line)
-                    else if (id == lookedFor && looks == 1) looks = 2 // couldn't be read this time
-                }) looks++
-        }
-        return when {
-            there == true -> false
-            verdict == com.reel.tv.data.InPicture.Verdict.YES -> false
-            verdict == com.reel.tv.data.InPicture.Verdict.NO -> true
-            else -> !holding || there != null || looks == 2 || waited > 500
-        }
+        if (fileHasWords) spokeForIt = true
+        if (line == null) return true
+        if (alreadyInPicture()) return false
+        // The file's own say what language it is and leave it at that, here and now.
+        return fromTheFile || !(reading && fileOnlyLabels && !spokeForIt && pictureKey()?.let { Prefs.lookup(it) } != "0")
     }
 
     /** The file's full subtitles are switched on but not shown: they're being read for foreign lines only. */
@@ -1018,7 +1004,7 @@ class PlayerActivity : ComponentActivity() {
     private fun setQuiet(on: Boolean) {
         quietSubs = on
         fileShowing = false; fromFile.clear()
-        quietLine = null
+        quietLine = null; fileHasWords = false; fileOnlyLabels = false
         foreignReader = com.reel.tv.data.ForeignParts.Reader()
         if (on) fileSubs?.setCues(emptyList())
     }
@@ -1034,10 +1020,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun foreignFrom(): String = when {
-        inPicture.verdict == com.reel.tv.data.InPicture.Verdict.YES -> "Already In The Picture, So Not Shown Twice"
+        alreadyInPicture() -> "Already In The Picture, So Not Shown Twice"
         forcedOption() != null -> if (extCues.isNotEmpty()) "In This File, Gaps Filled From $extFrom" else "In This File"
         foreignReader.found -> "Picked Out Of This File's Subtitles"
-        extCues.isNotEmpty() -> if (pictureReader?.usable == false) "From $extFrom (Can't Check The Picture On This TV)" else "From $extFrom"
+        extCues.isNotEmpty() -> "From $extFrom"
         quietSubs -> "Watching This File's Subtitles For Them"
         extUntranslated -> "The Subtitles Say It's Foreign But Don't Translate It"
         extLooking -> "Still Looking"
@@ -1653,6 +1639,10 @@ class PlayerActivity : ComponentActivity() {
             val online = subOptions.filter { it.label.contains("OpenSubtitles") }
             add(PanelItem("In This File", header = true))
             add(PanelItem("Foreign Parts Only", sub = foreignFrom(), checked = subChoice == SubChoice.FORCED, action = { chooseForeignParts(); refreshPanel() }))
+            if (subChoice == SubChoice.FORCED && forcedOption() == null) add(PanelItem("Already In The Picture", "Turn On If Foreign Lines Appear Twice · Remembered For This Title", toggle = alreadyInPicture(), action = {
+                val on = !alreadyInPicture()
+                pictureKey()?.let { Prefs.storeLookup(it, if (on) "1" else "0") }; refreshPanel()
+            }))
             add(PanelItem("None", checked = subChoice == SubChoice.OFF, action = { applySub(subOptions[0]); refreshPanel() }))
             inFile.forEach { o ->
                 add(PanelItem(if (o.sdh) "English - SDH" else "English", tag = null, sub = "SRT", checked = on(o),
@@ -2189,7 +2179,6 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        pictureReader?.close(); pictureReader = null
         com.reel.tv.ui.TrailerPlayers.filmPlaying = false
         com.reel.tv.data.PlayFirst.done()
         releaseNow()
