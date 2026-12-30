@@ -1501,7 +1501,7 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_READY) { setStatus(null); trailerPlayed = true }
                 // 4K that can't keep up isn't worth it.
                 if (state == Player.STATE_BUFFERING && trailerPlayed && trailerLevel >= 2 && SystemClock.elapsedRealtime() - quietAt > 4_000 && ++trailerStops >= 2)
-                    playerView.post { if (!released && trailerLevel >= 2) trailerDown(slow = true) }
+                    playerView.post { if (!released && trailerLevel >= 2) { trailerSharp = false; trailerDown(slow = true) } }
                 if (state == Player.STATE_ENDED) finish()
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -1524,6 +1524,7 @@ class PlayerActivity : ComponentActivity() {
     private fun playTrailer(st: Trailers.Streams, at: Long = 0L) {
         if (released) return
         trailerStreams = st
+        trailerPlayed = false; trailerStops = 0
         val big = if (trailerSharp) TrailerMedia.big(st) else null
         trailerLevel = if (big != null) 3 else 1
         player.setMediaSource(big ?: TrailerMedia.source(st, withAudio = true), at)
