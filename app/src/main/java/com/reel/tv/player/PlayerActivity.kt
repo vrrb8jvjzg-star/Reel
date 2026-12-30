@@ -108,6 +108,17 @@ import kotlin.math.roundToInt
 object TrailerMedia {
     private val factory by lazy { ProgressiveMediaSource.Factory(ChunkedDataSource.Factory(OkHttpDataSource.Factory(Http.client))) }
 
+    /** 4K comes in bigger pieces (still under the size where YouTube starts slowing them down), so it isn't always asking for the next. */
+    private val bigFactory by lazy {
+        val net = OkHttpDataSource.Factory(Http.client)
+        ProgressiveMediaSource.Factory(androidx.media3.datasource.DataSource.Factory { ChunkedDataSource(net.createDataSource(), 8L * 1024 * 1024) })
+    }
+
+    fun big(st: Trailers.Streams): MediaSource? {
+        val video = bigFactory.createMediaSource(MediaItem.fromUri(st.full ?: return null))
+        return st.audio?.let { MergingMediaSource(video, factory.createMediaSource(MediaItem.fromUri(it))) } ?: video
+    }
+
     fun source(st: Trailers.Streams, withAudio: Boolean): MediaSource {
         val video = factory.createMediaSource(MediaItem.fromUri(st.video))
         val audio = st.audio
@@ -1445,26 +1456,40 @@ class PlayerActivity : ComponentActivity() {
 
     private var trailerName: String? = null
     private var trailerStreams: Trailers.Streams? = null
-    private var trailerFellBack = false
+    /** 2 = 4K, 1 = 1080p, 0 = the light one. */
+    private var trailerLevel = 1
+    private var trailerPlayed = false
+    private var trailerStops = 0
+
+    /** The next picture down, from the same place. False if there isn't one. */
+    private fun trailerDown(): Boolean {
+        val st = trailerStreams ?: return false
+        val source = when {
+            trailerLevel == 2 -> { trailerLevel = 1; TrailerMedia.source(st, withAudio = true) }
+            trailerLevel == 1 && st.light != null && st.light != st.video -> { trailerLevel = 0; TrailerMedia.source(st.forHome(), withAudio = true) }
+            else -> return false
+        }
+        val at = player.currentPosition.coerceAtLeast(0)
+        player.setMediaSource(source, at)
+        player.prepare()
+        player.playWhenReady = true
+        return true
+    }
 
     private fun startTrailer(key: String, name: String) {
         trailerName = name
         setStatus("$name\nTrailer")
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) setStatus(null)
+                if (state == Player.STATE_READY) { setStatus(null); trailerPlayed = true }
+                // 4K that can't keep up isn't worth it.
+                if (state == Player.STATE_BUFFERING && trailerPlayed && trailerLevel == 2 && SystemClock.elapsedRealtime() - quietAt > 4_000 && ++trailerStops >= 2)
+                    playerView.post { if (!released && trailerLevel == 2) trailerDown() }
                 if (state == Player.STATE_ENDED) finish()
             }
             override fun onPlayerError(error: PlaybackException) {
-                // The full-size picture wouldn't play on this TV: fall back to the lighter one, then give up.
-                val st = trailerStreams
-                if (!trailerFellBack && st != null && st.light != null && st.light != st.video) {
-                    trailerFellBack = true
-                    player.setMediaSource(TrailerMedia.source(st.forHome(), withAudio = true))
-                    player.prepare()
-                    player.playWhenReady = true
-                    return
-                }
+                // Wouldn't play on this TV: the next one down, then give up.
+                if (trailerDown()) return
                 flash("Trailer Unavailable")
                 lifecycleScope.launch { delay(2500); finish() }
             }
@@ -1475,9 +1500,16 @@ class PlayerActivity : ComponentActivity() {
                 setStatus(null); flash("Trailer Unavailable"); delay(2500); finish(); return@launch
             }
             trailerStreams = st
-            player.setMediaSource(TrailerMedia.source(st, withAudio = true))
+            val big = TrailerMedia.big(st)
+            trailerLevel = if (big != null) 2 else 1
+            player.setMediaSource(big ?: TrailerMedia.source(st, withAudio = true))
             player.prepare()
             player.playWhenReady = true
+            if (big != null) {
+                // Never a long wait for the sharper one.
+                delay(4_000)
+                if (!released && !trailerPlayed && trailerLevel == 2) trailerDown()
+            }
         }
     }
 
@@ -1501,7 +1533,7 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: run {
             trailerName?.let { name ->
                 hud.value = hud.value.copy(
-                    title = name, subtitle = "Trailer", buttons = emptyList(), tags = emptyList(), badges = emptyList(), provider = null,
+                    title = name, subtitle = if ((player.videoFormat?.width ?: 0) >= 3000) "Trailer · 4K" else "Trailer", buttons = emptyList(), tags = emptyList(), badges = emptyList(), provider = null,
                     playing = player.isPlaying, position = player.currentPosition, duration = player.duration.coerceAtLeast(0),
                     buffered = player.bufferedPosition, clock = System.currentTimeMillis(), info = null, nextLabel = null,
                 )

@@ -1,7 +1,2 @@
-## Playback
-- Fast Forwarding And Rewinding: One Short Wait Instead Of Stopping Again And Again
-- If It Does Stop Twice After A Jump, The File Is Opened Afresh By Itself
-
-## Sound
-- DTS And DTS-HD Files Are Louder On The TV's Own Speakers (Can Be Turned Off In Player Options)
-- Dolby Links Come First When Two Are Otherwise Equal
+## Trailers
+- Full-Screen Trailers Play In 4K When There Is One
