@@ -19,8 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
  * (the same way NewPipe/SmartTube work) and played in our own player.
  */
 object Trailers {
-    /** [full]: sharper than 1080p, for the full-screen trailer only, when there is one this TV's video chip can play. */
-    data class Streams(val video: String, val audio: String?, val light: String? = null, val full: String? = null) {
+    /** [full]: sharper than 1080p, for the full-screen trailer only, when there is one this TV's video chip can play. [fullSdr]: the same without HDR, if [full] is HDR. */
+    data class Streams(val video: String, val audio: String?, val light: String? = null, val full: String? = null, val fullSdr: String? = null) {
         /** Home's tiles and hero: a lighter (≤720p, ≤30fps) picture, far less work for the TV than 1080p. */
         fun forHome() = if (light != null) copy(video = light) else this
     }
@@ -90,13 +90,16 @@ object Trailers {
             val video = videos.filter { codec(it).startsWith("avc") }.maxByOrNull { it.height }
                 ?: videos.filter { !codec(it).startsWith("av01") }.maxByOrNull { it.height }
                 ?: videos.maxByOrNull { it.height }
-            // YouTube's 4K is VP9 or AV1, never H.264. HDR ones are left out: they can look washed out here.
-            val full = info.videoOnlyStreams.filter { v ->
-                v.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && v.isUrl && v.height in 1..2160 && (v.height > 1080 || v.width > 2000) &&
-                    !codec(v).let { it.startsWith("vp9.2") || it.startsWith("vp09.02") || (it.startsWith("av01") && it.split('.').getOrNull(3)?.startsWith("10") == true) }
+            // YouTube's 4K is VP9 or AV1, never H.264; its HDR ones are separate, 10-bit versions.
+            val sharp = info.videoOnlyStreams.filter { v ->
+                v.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && v.isUrl && v.height in 1..2160 && (v.height > 1080 || v.width > 2000)
             }.sortedWith(compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> { it.width * it.height }
                 .thenBy { runCatching { it.fps }.getOrDefault(30) > 30 }.thenBy { codec(it).startsWith("av01") })
-                .firstOrNull { v -> BigVideo.plays(codec(v), v.width, v.height, runCatching { v.fps }.getOrDefault(30)) }
+                .filter { v -> BigVideo.plays(codec(v), v.width, v.height, runCatching { v.fps }.getOrDefault(30)) }
+            val sdr = sharp.firstOrNull { !BigVideo.isHdr(codec(it)) }
+            // HDR first on an HDR TV, as long as it isn't a smaller picture than the ordinary one.
+            val hdr = if (DeviceCaps.hdr10) sharp.firstOrNull { BigVideo.isHdr(codec(it)) }?.takeIf { sdr == null || it.width >= sdr.width } else null
+            val full = hdr ?: sdr
             // For Home: H.264 (the TV's easiest decode) at 720p or below and no more than 30fps.
             val light = videos.filter { it.height <= 720 && runCatching { it.fps <= 30 }.getOrDefault(true) }
                 .let { l -> l.filter { codec(it).startsWith("avc") }.ifEmpty { l.filter { !codec(it).startsWith("av01") } }.ifEmpty { l.filter { it.format == MediaFormat.MPEG_4 } }.ifEmpty { l } }
@@ -116,7 +119,7 @@ object Trailers {
                 .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
                 .maxByOrNull { it.height }
             when {
-                video != null -> Streams(video.content, audio?.content, light?.content, full?.content)
+                video != null -> Streams(video.content, audio?.content, light?.content, full?.content, sdr?.content?.takeIf { hdr != null })
                 muxed != null -> Streams(muxed.content, null)
                 else -> null
             }
@@ -126,6 +129,13 @@ object Trailers {
 
 /** Whether the TV's own video chip (never software) plays a format at a size. */
 private object BigVideo {
+    // VP9 profile 2 and AV1 Main 10, plain and marked HDR10 / HDR10+ (the numbers don't clash between the two).
+    private val tenBit = setOf(2, 4, 0x1000, 0x2000, 0x4000)
+
+    /** "vp9.2", "vp09.02…" or 10-bit AV1. */
+    fun isHdr(codec: String) = codec.startsWith("vp9.2") || codec.startsWith("vp09.02") ||
+        (codec.startsWith("av01") && codec.split('.').getOrNull(3)?.startsWith("10") == true)
+
     fun plays(codec: String, w: Int, h: Int, fps: Int): Boolean = runCatching {
         val mime = when {
             codec.startsWith("vp9") || codec.startsWith("vp09") -> "video/x-vnd.on2.vp9"
@@ -136,6 +146,7 @@ private object BigVideo {
             !c.isEncoder && c.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
                 (if (android.os.Build.VERSION.SDK_INT >= 29) c.isHardwareAccelerated
                 else !c.name.startsWith("OMX.google", true) && !c.name.startsWith("c2.android", true)) &&
+                (!isHdr(codec) || c.getCapabilitiesForType(mime).profileLevels.any { it.profile in tenBit }) &&
                 c.getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(w, h, fps.coerceAtLeast(24).toDouble()) == true
         }
     }.getOrDefault(false)

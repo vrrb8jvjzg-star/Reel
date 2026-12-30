@@ -114,8 +114,8 @@ object TrailerMedia {
         ProgressiveMediaSource.Factory(androidx.media3.datasource.DataSource.Factory { ChunkedDataSource(net.createDataSource(), 8L * 1024 * 1024) })
     }
 
-    fun big(st: Trailers.Streams): MediaSource? {
-        val video = bigFactory.createMediaSource(MediaItem.fromUri(st.full ?: return null))
+    fun big(st: Trailers.Streams, hdr: Boolean = true): MediaSource? {
+        val video = bigFactory.createMediaSource(MediaItem.fromUri((if (hdr) st.full else st.fullSdr) ?: return null))
         return st.audio?.let { MergingMediaSource(video, factory.createMediaSource(MediaItem.fromUri(it))) } ?: video
     }
 
@@ -1456,16 +1456,17 @@ class PlayerActivity : ComponentActivity() {
 
     private var trailerName: String? = null
     private var trailerStreams: Trailers.Streams? = null
-    /** 2 = 4K, 1 = 1080p, 0 = the light one. */
+    /** 3 = the best there is (4K HDR, or 4K), 2 = 4K without the HDR, 1 = 1080p, 0 = the light one. */
     private var trailerLevel = 1
     private var trailerPlayed = false
     private var trailerStops = 0
 
-    /** The next picture down, from the same place. False if there isn't one. */
-    private fun trailerDown(): Boolean {
+    /** The next picture down, from the same place ([slow]: straight past 4K). False if there isn't one. */
+    private fun trailerDown(slow: Boolean = false): Boolean {
         val st = trailerStreams ?: return false
         val source = when {
-            trailerLevel == 2 -> { trailerLevel = 1; TrailerMedia.source(st, withAudio = true) }
+            trailerLevel == 3 && !slow && st.fullSdr != null -> { trailerLevel = 2; TrailerMedia.big(st, hdr = false) ?: return false }
+            trailerLevel >= 2 -> { trailerLevel = 1; TrailerMedia.source(st, withAudio = true) }
             trailerLevel == 1 && st.light != null && st.light != st.video -> { trailerLevel = 0; TrailerMedia.source(st.forHome(), withAudio = true) }
             else -> return false
         }
@@ -1483,8 +1484,8 @@ class PlayerActivity : ComponentActivity() {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) { setStatus(null); trailerPlayed = true }
                 // 4K that can't keep up isn't worth it.
-                if (state == Player.STATE_BUFFERING && trailerPlayed && trailerLevel == 2 && SystemClock.elapsedRealtime() - quietAt > 4_000 && ++trailerStops >= 2)
-                    playerView.post { if (!released && trailerLevel == 2) trailerDown() }
+                if (state == Player.STATE_BUFFERING && trailerPlayed && trailerLevel >= 2 && SystemClock.elapsedRealtime() - quietAt > 4_000 && ++trailerStops >= 2)
+                    playerView.post { if (!released && trailerLevel >= 2) trailerDown(slow = true) }
                 if (state == Player.STATE_ENDED) finish()
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -1501,14 +1502,14 @@ class PlayerActivity : ComponentActivity() {
             }
             trailerStreams = st
             val big = TrailerMedia.big(st)
-            trailerLevel = if (big != null) 2 else 1
+            trailerLevel = if (big != null) 3 else 1
             player.setMediaSource(big ?: TrailerMedia.source(st, withAudio = true))
             player.prepare()
             player.playWhenReady = true
             if (big != null) {
                 // Never a long wait for the sharper one.
                 delay(4_000)
-                if (!released && !trailerPlayed && trailerLevel == 2) trailerDown()
+                if (!released && !trailerPlayed && trailerLevel >= 2) trailerDown(slow = true)
             }
         }
     }
@@ -1533,7 +1534,8 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: run {
             trailerName?.let { name ->
                 hud.value = hud.value.copy(
-                    title = name, subtitle = if ((player.videoFormat?.width ?: 0) >= 3000) "Trailer · 4K" else "Trailer", buttons = emptyList(), tags = emptyList(), badges = emptyList(), provider = null,
+                    title = name, subtitle = listOfNotNull("Trailer", "4K".takeIf { (player.videoFormat?.width ?: 0) >= 3000 },
+                        "HDR".takeIf { player.videoFormat?.colorInfo?.colorTransfer.let { it == C.COLOR_TRANSFER_ST2084 || it == C.COLOR_TRANSFER_HLG } }).joinToString(" · "), buttons = emptyList(), tags = emptyList(), badges = emptyList(), provider = null,
                     playing = player.isPlaying, position = player.currentPosition, duration = player.duration.coerceAtLeast(0),
                     buffered = player.bufferedPosition, clock = System.currentTimeMillis(), info = null, nextLabel = null,
                 )
