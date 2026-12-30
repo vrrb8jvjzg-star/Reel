@@ -238,6 +238,7 @@ class LivePlayerActivity : ComponentActivity() {
         if (list.isEmpty()) { finish(); return }
         ui.value = Ui(favourites = LiveStore.favourites.value)
         tune(index, immediate = true)
+        keepWatch()
 
         lifecycleScope.launch {
             while (isActive) {
@@ -266,6 +267,7 @@ class LivePlayerActivity : ComponentActivity() {
 
     private fun start(ch: Channel) {
         retries = 0
+        failedRunning = 0
         autoSwitched = false
         rememberJob?.cancel()
         // A backup that took over recently (same quality and frame rate as the main) starts first; otherwise
@@ -301,6 +303,10 @@ class LivePlayerActivity : ComponentActivity() {
     private fun load(ch: Channel) {
         playedSinceLoad = false
         stalls.clear()
+        loadedAt = android.os.SystemClock.elapsedRealtime(); movedAt = 0L; moved = -1L
+        // Its own 5 seconds: going from one stuck stream to the next isn't a change of state ("buffering" both times),
+        // so the listener below never hears of it, and a second stream that stuck as well was left like that.
+        stallJob?.cancel()
         val url = urlsOf(ch).getOrElse(streamIdx) { ch.url }
         LiveConn.take(this) { player.stop() }
         if (!ui.value.loading) ui.value = ui.value.copy(loading = true)
@@ -356,6 +362,46 @@ class LivePlayerActivity : ComponentActivity() {
         }
     }
 
+    private var loadedAt = 0L   // when this stream was asked for
+    private var movedAt = 0L    // when its picture last moved (0 = hasn't yet)
+    private var moved = -1L
+    private var failedRunning = 0
+
+    /**
+     * The backstop behind the other rules, for as long as you're on a channel: whatever the player says it's doing
+     * (playing, buffering, finished, given up), if the picture isn't moving, it goes on to the next stream. It never
+     * gives up; once every stream has failed in a row it just tries less often.
+     */
+    private fun keepWatch() = lifecycleScope.launch {
+        while (isActive) {
+            delay(1_000)
+            val ch = list.getOrNull(index) ?: continue
+            if (catchupUrl != null || loadedAt == 0L || zapJob?.isActive == true) continue
+            if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) continue
+            val now = android.os.SystemClock.elapsedRealtime()
+            // Paused by you, or waiting its turn for the sound: leave it, and start counting afresh afterwards.
+            if (!player.playWhenReady || player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) { loadedAt = now; if (movedAt > 0) movedAt = now; continue }
+            // Pictures drawn; for a radio channel, how far it has played.
+            val n = if (player.videoFormat != null) (player.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong() else player.currentPosition / 500
+            if (n != moved) {
+                if (moved >= 0 && player.playbackState == Player.STATE_READY) { movedAt = now; if (now - loadedAt > 20_000) failedRunning = 0 }
+                moved = n
+            }
+            val still = now - maxOf(loadedAt, movedAt)
+            val limit = when {
+                failedRunning >= urlsOf(ch).size -> 30_000L                     // all of them, one after another
+                player.playbackState == Player.STATE_ENDED -> 1_500L            // the provider closed it: a live channel never ends
+                movedAt == 0L -> 12_000L                                        // still connecting
+                else -> 8_000L
+            }
+            if (still < limit) continue
+            failedRunning++
+            retries = 0
+            val why = if (player.playbackState == Player.STATE_ENDED) "Stream Ended" else if (movedAt == 0L) "Didn't Start" else "Picture Froze"
+            if (!nextStream(ch, why)) { flash("Reconnecting"); load(ch) }
+        }
+    }
+
     /** A channel with only one stream: try it again (a few times), rather than sit on a dead picture. */
     private fun reconnect(ch: Channel) {
         if (retries++ >= MAX_RETRIES) { flash("This Stream Isn't Working · Try Another Channel"); return }
@@ -390,6 +436,15 @@ class LivePlayerActivity : ComponentActivity() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) retries = 0
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Something else took the sound and the player stopped itself: carry on once it has had a moment.
+            if (playWhenReady || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS || catchupUrl != null) return
+            lifecycleScope.launch {
+                delay(3_000)
+                if (!player.playWhenReady && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) list.getOrNull(index)?.let { load(it) }
+            }
         }
 
         override fun onPlaybackStateChanged(state: Int) {

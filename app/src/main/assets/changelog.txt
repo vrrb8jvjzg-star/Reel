@@ -1,2 +1,6 @@
 ## Trailers
 - Full-Screen Trailers Play In 4K, And In HDR, When There Is One
+
+## Live TV
+- Fixed: A Channel Could Stay Frozen If The Backup Stream Got Stuck As Well
+- It Now Keeps Moving On For As Long As The Picture Isn't Moving, And Never Gives Up
