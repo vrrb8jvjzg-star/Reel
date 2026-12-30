@@ -137,6 +137,8 @@ class LivePlayerActivity : ComponentActivity() {
         const val EXTRA_CATCHUP_URL = "live.catchup_url"
         const val EXTRA_CATCHUP_TITLE = "live.catchup_title"
         private const val MAX_RETRIES = 5
+        /** A picture with less in it than this (kbit/s) is black. The lightest real channel is around ten times it. */
+        private const val BLACK_KBPS = 60
         /** Streams that failed this session, skipped next time (until one plays again). */
         val deadStreams: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     }
@@ -157,6 +159,7 @@ class LivePlayerActivity : ComponentActivity() {
     )
 
     private lateinit var player: ExoPlayer
+    private val meter = PictureMeter()
     private lateinit var playerView: PlayerView
     private val ui = mutableStateOf(Ui())
 
@@ -177,7 +180,7 @@ class LivePlayerActivity : ComponentActivity() {
 
         player = ExoPlayer.Builder(
             this,
-            DefaultRenderersFactory(this)
+            meter.factory(this)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true),
         )
@@ -303,7 +306,7 @@ class LivePlayerActivity : ComponentActivity() {
     private fun load(ch: Channel) {
         playedSinceLoad = false
         stalls.clear()
-        loadedAt = android.os.SystemClock.elapsedRealtime(); movedAt = 0L; moved = -1L
+        loadedAt = android.os.SystemClock.elapsedRealtime(); movedAt = 0L; moved = -1L; drawnFrom.clear()
         // Its own 5 seconds: going from one stuck stream to the next isn't a change of state ("buffering" both times),
         // so the listener below never hears of it, and a second stream that stuck as well was left like that.
         stallJob?.cancel()
@@ -366,6 +369,7 @@ class LivePlayerActivity : ComponentActivity() {
     private var movedAt = 0L    // when its picture last moved (0 = hasn't yet)
     private var moved = -1L
     private var failedRunning = 0
+    private val drawnFrom = ArrayDeque<Pair<Long, Long>>()   // (clock, bytes of picture), while it plays
 
     /**
      * The backstop behind the other rules, for as long as you're on a channel: whatever the player says it's doing
@@ -387,6 +391,19 @@ class LivePlayerActivity : ComponentActivity() {
                 if (moved >= 0 && player.playbackState == Player.STATE_READY) { movedAt = now; if (now - loadedAt > 20_000) failedRunning = 0 }
                 moved = n
             }
+            // Playing, but black: hardly anything in the picture for 9 seconds (a gap between adverts is over sooner).
+            if (player.playbackState == Player.STATE_READY && player.videoFormat != null && movedAt > 0) {
+                drawnFrom.addLast(now to meter.bytes.get())
+                while (now - drawnFrom.first().first > 30_000) drawnFrom.removeFirst()
+                val span = if (failedRunning >= urlsOf(ch).size) 29_000L else 9_000L
+                val from = drawnFrom.lastOrNull { now - it.first >= span }
+                if (from != null && (meter.bytes.get() - from.second) * 8 / (now - from.first) < BLACK_KBPS) {
+                    failedRunning++
+                    retries = 0
+                    if (!nextStream(ch, "No Picture")) { flash("Reconnecting"); load(ch) }
+                    continue
+                }
+            } else drawnFrom.clear()
             val still = now - maxOf(loadedAt, movedAt)
             val limit = when {
                 failedRunning >= urlsOf(ch).size -> 30_000L                     // all of them, one after another
