@@ -660,7 +660,7 @@ private fun TitlePage(
                 ) { onPlay(false) }
                 else LaunchedEffect(Unit) { delay(30); runCatching { playFocus.requestFocus() } }
                 trailerKey?.let { key ->
-                    MovieAction("Trailer", TrailerIcon, focusRequester = if (premiere != null) playFocus else null) {
+                    MovieAction("Trailer", TrailerIcon, focusRequester = if (premiere != null) playFocus else null, onRest = { com.reel.tv.data.Trailers.getReady(key) }) {
                         Launcher.playTrailer(app.ctx, key, title.name)
                     }
                 }
@@ -789,9 +789,11 @@ private fun MovieAction(
     label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     extra: String? = null, progress: Float? = null, note: String? = null,
+    /* stayed on for a moment, not just passed over */ onRest: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    if (onRest != null) LaunchedEffect(focused) { if (focused) { delay(300); onRest() } }
     // DebridStream-style: roomier rows, lighter (Medium) text; "25m left" and the bar only on the focused button.
     val fg = if (focused) Color(0xFF0D0D10) else Color(0xFFE8E8EC)
     Row(

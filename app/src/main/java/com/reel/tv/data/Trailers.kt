@@ -1,6 +1,7 @@
 package com.reel.tv.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.MediaFormat
@@ -9,7 +10,11 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.util.concurrent.ConcurrentHashMap
@@ -20,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object Trailers {
     /** [full]: sharper than 1080p, for the full-screen trailer only, when there is one this TV's video chip can play. [fullSdr]: the same without HDR, if [full] is HDR. */
-    data class Streams(val video: String, val audio: String?, val light: String? = null, val full: String? = null, val fullSdr: String? = null) {
+    data class Streams(val video: String, val audio: String?, val light: String? = null, val full: String? = null, val fullSdr: String? = null, val key: String = "", val until: Long = 0L) {
         /** Home's tiles and hero: a lighter (≤720p, ≤30fps) picture, far less work for the TV than 1080p. */
         fun forHome() = if (light != null) copy(video = light) else this
     }
@@ -63,22 +68,65 @@ object Trailers {
     fun registerAlternates(keys: List<String>) { keys.forEach { k -> alternates[k] = keys.filter { it != k } } }
     fun invalidate(youtubeKey: String) { cache.remove(youtubeKey) }
 
+    /** Why the last lookup came to nothing, in plain words. */
+    @Volatile var whyNot: String? = null
+        private set
+
+    private enum class Miss { GONE, REFUSED, OTHER }
+    private class Found(val streams: Streams?, val miss: Miss = Miss.OTHER, val why: String? = null)
+
+    /** Lookups going on now, so pressing Trailer joins the one that began when its button was highlighted. */
+    private val inFlight = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Found>>()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    private fun cached(key: String): Streams? = cache[key]?.let { s ->
+        if (System.currentTimeMillis() < s.until) s else { cache.remove(key); null }
+    }
+
+    /** Looks the trailer up ahead of time (its button is highlighted). */
+    fun getReady(youtubeKey: String) { if (cached(youtubeKey) == null) lookUp(youtubeKey) }
+
+    private fun lookUp(key: String): kotlinx.coroutines.Deferred<Found> = synchronized(inFlight) {
+        inFlight[key]?.takeIf { it.isActive } ?: scope.async { resolveOne(key) }.also { inFlight[key] = it }
+    }
+
     /**
      * Always finds a trailer when the title has one: the chosen one (tried twice, since YouTube sometimes fails a
-     * request), then the title's other trailers.
+     * request), then the title's other trailers. [avoid]: ones already found not to play.
      */
-    suspend fun resolve(youtubeKey: String): Streams? {
-        for (key in listOf(youtubeKey) + alternates[youtubeKey].orEmpty().take(3)) {
-            repeat(2) { attempt ->
-                resolveOne(key)?.let { if (key != youtubeKey) cache[youtubeKey] = it; return it }
+    suspend fun resolve(youtubeKey: String, avoid: Set<String> = emptySet()): Streams? {
+        cached(youtubeKey)?.takeIf { it.key !in avoid }?.let { return it }
+        var why: String? = null
+        var refused = 0
+        for (key in (listOf(youtubeKey) + alternates[youtubeKey].orEmpty().take(3)).filter { it !in avoid }) {
+            for (attempt in 0..1) {
+                val f = cached(key)?.let { Found(it) } ?: lookUp(key).await()
+                f.streams?.let { if (key != youtubeKey) cache[youtubeKey] = it; return it }
+                if (why == null) why = f.why
+                // Asking over and over only makes YouTube dig its heels in.
+                if (f.miss == Miss.REFUSED && ++refused >= 3) { whyNot = why; return null }
+                if (f.miss == Miss.GONE) break
                 if (attempt == 0) kotlinx.coroutines.delay(400)
             }
         }
+        whyNot = why
         return null
     }
 
-    private suspend fun resolveOne(youtubeKey: String): Streams? = withContext(Dispatchers.IO) {
-        cache[youtubeKey]?.let { return@withContext it }
+    private fun explain(e: Throwable): Found = when (e) {
+        is SignInConfirmNotBotException, is ReCaptchaException -> Found(null, Miss.REFUSED, "YouTube Is Turning Requests Away")
+        is AgeRestrictedContentException -> Found(null, Miss.GONE, "Age-Restricted On YouTube")
+        is GeographicRestrictionException -> Found(null, Miss.GONE, "Not Shown In This Country")
+        is ContentNotAvailableException -> Found(null, Miss.GONE, "No Longer On YouTube")
+        is java.io.IOException -> Found(null, Miss.OTHER, "Couldn't Reach YouTube")
+        else -> Found(null, Miss.OTHER, "Couldn't Read YouTube's Reply")
+    }
+
+    /** YouTube's links say when they run out (about six hours). */
+    private fun expiry(url: String): Long =
+        (Regex("[?&/]expire[=/](\\d{9,11})").find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000) ?: (System.currentTimeMillis() + 4 * 3_600_000L)) - 10 * 60_000L
+
+    private suspend fun resolveOne(youtubeKey: String): Found = withContext(Dispatchers.IO) {
         runCatching {
             ensureInit()
             val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$youtubeKey")
@@ -123,7 +171,10 @@ object Trailers {
                 muxed != null -> Streams(muxed.content, null)
                 else -> null
             }
-        }.getOrNull()?.also { cache[youtubeKey] = it }
+        }.fold({ s ->
+            if (s == null) Found(null, Miss.GONE, "No Playable Version On YouTube")
+            else s.copy(key = youtubeKey, until = expiry(s.video)).let { cache[youtubeKey] = it; Found(it) }
+        }, { e -> android.util.Log.w("Reel", "trailer $youtubeKey", e); explain(e) })
     }
 }
 

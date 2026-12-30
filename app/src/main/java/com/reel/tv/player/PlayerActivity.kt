@@ -106,12 +106,20 @@ import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 object TrailerMedia {
-    private val factory by lazy { ProgressiveMediaSource.Factory(ChunkedDataSource.Factory(OkHttpDataSource.Factory(Http.client))) }
+    /** A link YouTube refuses stays refused: move on at once instead of asking three more times. */
+    private val quickly = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            if ((info.exception as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode in 400..499) C.TIME_UNSET
+            else super.getRetryDelayMsFor(info)
+    }
+    private val factory by lazy {
+        ProgressiveMediaSource.Factory(ChunkedDataSource.Factory(OkHttpDataSource.Factory(Http.client))).setLoadErrorHandlingPolicy(quickly)
+    }
 
     /** 4K comes in bigger pieces (still under the size where YouTube starts slowing them down), so it isn't always asking for the next. */
     private val bigFactory by lazy {
         val net = OkHttpDataSource.Factory(Http.client)
-        ProgressiveMediaSource.Factory(androidx.media3.datasource.DataSource.Factory { ChunkedDataSource(net.createDataSource(), 8L * 1024 * 1024) })
+        ProgressiveMediaSource.Factory(androidx.media3.datasource.DataSource.Factory { ChunkedDataSource(net.createDataSource(), 8L * 1024 * 1024) }).setLoadErrorHandlingPolicy(quickly)
     }
 
     fun big(st: Trailers.Streams, hdr: Boolean = true): MediaSource? {
@@ -1477,8 +1485,16 @@ class PlayerActivity : ComponentActivity() {
         return true
     }
 
+    private var trailerKey = ""
+    private var trailerSharp = true             // false once 4K has proved too slow here
+    private val trailerAvoid = mutableSetOf<String>()
+    private val trailerRenewed = mutableSetOf<String>()
+    private var trailerWatch: Job? = null
+    private var trailerNexts = 0
+
     private fun startTrailer(key: String, name: String) {
         trailerName = name
+        trailerKey = key
         setStatus("$name\nTrailer")
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -1489,29 +1505,68 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_ENDED) finish()
             }
             override fun onPlayerError(error: PlaybackException) {
-                // Wouldn't play on this TV: the next one down, then give up.
-                if (trailerDown()) return
-                flash("Trailer Unavailable")
-                lifecycleScope.launch { delay(2500); finish() }
+                // The next picture down, then new links, then the title's other trailers.
+                if (trailerDown()) { watchTrailerStart(); return }
+                val code = generateSequence(error as Throwable?) { it.cause }.take(8)
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+                nextTrailer(
+                    when {
+                        code != null -> "YouTube Refused The Video ($code)"
+                        error.errorCode in 2000..2999 -> "The Connection To YouTube Dropped"
+                        else -> "This TV Couldn't Play It"
+                    }, renew = error.errorCode in 2000..2999,
+                )
             }
         })
-        lifecycleScope.launch {
-            val st = Trailers.resolve(key)
-            if (st == null) {
-                setStatus(null); flash("Trailer Unavailable"); delay(2500); finish(); return@launch
-            }
-            trailerStreams = st
-            val big = TrailerMedia.big(st)
-            trailerLevel = if (big != null) 3 else 1
-            player.setMediaSource(big ?: TrailerMedia.source(st, withAudio = true))
-            player.prepare()
-            player.playWhenReady = true
-            if (big != null) {
-                // Never a long wait for the sharper one.
-                delay(4_000)
-                if (!released && !trailerPlayed && trailerLevel >= 2) trailerDown(slow = true)
+        lifecycleScope.launch { Trailers.resolve(key)?.let { playTrailer(it) } ?: noTrailer(Trailers.whyNot) }
+    }
+
+    private fun playTrailer(st: Trailers.Streams, at: Long = 0L) {
+        if (released) return
+        trailerStreams = st
+        val big = if (trailerSharp) TrailerMedia.big(st) else null
+        trailerLevel = if (big != null) 3 else 1
+        player.setMediaSource(big ?: TrailerMedia.source(st, withAudio = true), at)
+        player.prepare()
+        player.playWhenReady = true
+        watchTrailerStart()
+    }
+
+    /** Never a long wait for any one of them: 4 seconds for 4K, 8 for the rest. */
+    private fun watchTrailerStart() {
+        trailerWatch?.cancel()
+        if (trailerPlayed) return
+        trailerWatch = lifecycleScope.launch {
+            while (!released && !trailerPlayed) {
+                delay(if (trailerLevel >= 2) 4_000 else 8_000)
+                if (released || trailerPlayed) return@launch
+                if (trailerLevel >= 2) trailerSharp = false
+                if (!trailerDown(slow = true)) { nextTrailer("YouTube Was Too Slow", renew = false); return@launch }
             }
         }
+    }
+
+    /** Nothing from this lookup plays: the same trailer with new links once ([renew]), then the title's others. */
+    private fun nextTrailer(why: String, renew: Boolean) {
+        trailerWatch?.cancel()
+        val key = trailerStreams?.key ?: trailerKey
+        val at = player.currentPosition.coerceAtLeast(0)
+        if (++trailerNexts > 3) { noTrailer(why); return }
+        val again = renew && trailerRenewed.add(key)
+        if (!again) trailerAvoid += key
+        Trailers.invalidate(key); Trailers.invalidate(trailerKey)
+        lifecycleScope.launch {
+            val st = Trailers.resolve(if (again) key else trailerKey, trailerAvoid)
+            if (st == null) noTrailer(why) else playTrailer(st, if (st.key == key) at else 0L)
+        }
+    }
+
+    private fun noTrailer(why: String?) {
+        if (released) return
+        player.stop()
+        setStatus(null)
+        flash(listOfNotNull("Trailer Unavailable", why).joinToString("\n"))
+        lifecycleScope.launch { delay(3500); finish() }
     }
 
     // ---------------------------------------------------------------- controls (PlayerHud)
