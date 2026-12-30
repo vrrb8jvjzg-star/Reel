@@ -91,6 +91,7 @@ object LiveStore {
             JSONArray(sp.getString("custom_groups", "[]") ?: "[]").objects().map { CustomGroup.fromJson(it) }
         }.getOrDefault(emptyList())
         hiddenGroups.value = sp.getStringSet("hidden_groups", emptySet())?.toSet() ?: emptySet()
+        catOrder = sp.getString("cat_order", "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
         com.reel.tv.data.live.ProviderIndex.locked = sp.getStringSet("locked_cats", emptySet())?.toSet() ?: emptySet()
         // Your channels live in their own file (they can be big; settings storage choked on them).
         ProviderIndex.init(ctx.filesDir)
@@ -304,8 +305,36 @@ object LiveStore {
         // shows empty while it loads and the start never reads the provider's whole list.
         val byCat = runCatching { ProviderIndex.unlocked(playlists.value) }.getOrDefault(emptyMap())
         byCat.forEach { (name, es) -> catCache[name] = toChannels(name, es) }
-        providerCats.value = byCat.keys.toList()
+        providerCats.value = inYourOrder(byCat.keys.toList())
         catVersion.value++
+    }
+
+    /** The order you've put the provider's categories in (empty: the provider's own). Locked ones keep their place in it. */
+    private var catOrder: List<String> = emptyList()
+
+    /** [cats] (in the provider's order) in yours. One the provider has since added goes after the one it follows in theirs. */
+    private fun inYourOrder(cats: List<String>): List<String> {
+        if (catOrder.isEmpty()) return cats
+        val order = catOrder.toMutableList()
+        val known = order.toHashSet()
+        cats.forEachIndexed { i, c -> if (known.add(c)) order.add(if (i == 0) 0 else order.indexOf(cats[i - 1]) + 1, c) }
+        catOrder = order
+        val have = cats.toHashSet()
+        return order.filter { it in have }
+    }
+
+    private fun moveProviderCat(name: String, delta: Int) {
+        val l = providerCats.value.toMutableList()
+        val i = l.indexOf(name)
+        val j = i + delta
+        if (i < 0 || j !in l.indices) return
+        l.add(j, l.removeAt(i))
+        // Those on show take their new order; any locked ones stay where they were among them.
+        val on = l.toHashSet()
+        val next = l.iterator()
+        catOrder = if (catOrder.isEmpty()) l.toList() else catOrder.map { if (it in on) next.next() else it }
+        providerCats.value = l
+        sp.edit().putString("cat_order", catOrder.joinToString("\n")).apply()
     }
 
     private fun toChannels(name: String, es: List<ProviderIndex.Entry>): List<Channel> = es.mapIndexedNotNull { i, e ->
@@ -626,6 +655,7 @@ object LiveStore {
     fun deleteGroup(group: String) = updateGroup(group) { null }
 
     fun moveGroup(group: String, delta: Int) {
+        if (isProviderCat(group)) { moveProviderCat(group.removePrefix(PROVIDER_PREFIX), delta); return }
         val l = customGroups.value.toMutableList()
         val i = l.indexOfFirst { CUSTOM_PREFIX + it.id == group }
         val j = i + delta

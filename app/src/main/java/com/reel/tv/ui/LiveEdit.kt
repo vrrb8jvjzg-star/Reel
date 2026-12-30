@@ -230,6 +230,8 @@ fun CategoryMenu(group: String, onRename: () -> Unit, onMove: () -> Unit, onDism
             }
             if (custom) {
                 item { PanelButton("Rename", onClick = onRename) }
+            }
+            if (custom || LiveStore.isProviderCat(group)) {
                 item { PanelButton("Move Up Or Down", "▲ ▼ To Move, Then OK", onClick = onMove) }
             }
             item { PanelButton("Close", onClick = onDismiss) }

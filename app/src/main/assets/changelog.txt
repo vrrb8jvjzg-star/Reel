@@ -1,5 +1,2 @@
-## Trailers
-- Trailers Start Sooner: They're Looked Up As Soon As You Rest On The Trailer Button
-- Fixed: A Trailer Could Fail Because Its YouTube Link Had Run Out
-- If YouTube Refuses A Trailer, New Links And The Title's Other Trailers Are Tried Before Giving Up
-- If None Will Play, It Now Says Why
+## Live TV
+- Other Categories Can Be Put In Any Order: Hold OK On One, Choose Move Up Or Down, Then OK When It's In Place
