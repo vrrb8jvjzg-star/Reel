@@ -1,0 +1,5 @@
+plugins { id 'java'; id 'application' }
+repositories { mavenCentral(); maven { url 'https://jitpack.io' } }
+def v = project.findProperty('npe') ?: 'v0.26.5'
+dependencies { implementation "com.github.TeamNewPipe:NewPipeExtractor:$v"; implementation 'com.squareup.okhttp3:okhttp:4.12.0' }
+application { mainClass='T' }
