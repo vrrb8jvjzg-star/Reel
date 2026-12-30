@@ -137,8 +137,8 @@ class LivePlayerActivity : ComponentActivity() {
         const val EXTRA_CATCHUP_URL = "live.catchup_url"
         const val EXTRA_CATCHUP_TITLE = "live.catchup_title"
         private const val MAX_RETRIES = 5
-        /** A picture with less in it than this (kbit/s) is black. The lightest real channel is around ten times it. */
-        private const val BLACK_KBPS = 60
+        /** A picture with less in it than this (kbit/s) is black (18-31 when tested; real channels run to 500 and far more). */
+        private const val BLACK_KBPS = 120
         /** Streams that failed this session, skipped next time (until one plays again). */
         val deadStreams: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     }
