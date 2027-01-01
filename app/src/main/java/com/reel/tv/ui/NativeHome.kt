@@ -929,7 +929,18 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
             override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
                 if (v.width > 0 && v.height > 0) post { ratio = v.width * v.pixelWidthHeightRatio / v.height; requestLayout() }
             }
-            override fun onPlayerError(error: PlaybackException) { post { if (!released && failed < 2) { failed++; key?.let { Trailers.invalidate(it); restart(it, 300) } } } }
+            override fun onPlayerError(error: PlaybackException) {
+                h.run {
+                    val at = currentPosition.coerceAtLeast(0)
+                    this@TrailerView.post {
+                        if (released) return@post
+                        val k = key ?: return@post
+                        // New links, carrying on from where it stopped.
+                        if (failed < 2) { failed++; Trailers.invalidate(k); restart(k, 300, if (showing) at else 0L) }
+                        else if (showing) hide(500)
+                    }
+                }
+            }
         }
         listener = l
         h.run { addListener(l) }
@@ -945,19 +956,20 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         if (k != null) restart(k, startDelayMs)
     }
 
-    private fun restart(k: String, wait: Long) {
+    private fun restart(k: String, wait: Long, at: Long = 0L) {
         job?.cancel()
         job = scope.launch {
             delay(wait)
             TrailerGate.await()
-            val st = Trailers.resolve(k) ?: return@launch
+            val st = Trailers.resolve(k)
             if (key != k || released) return@launch
+            if (st == null) { if (showing) hide(500); return@launch }
             measuredBars = false
             awaitingFirst = true
             val h = ensurePlayer()
             h.run {
                 volume = 0f
-                setMediaSource(TrailerMedia.source(if (light) st.forHome() else st, withAudio = true))
+                setMediaSource(TrailerMedia.source(if (light) st.forHome() else st, withAudio = true), at)
                 freshFrames = true // only frames from here on are this trailer (a reused player may show its last one)
                 prepare()
                 playWhenReady = true
@@ -1020,28 +1032,37 @@ private class TrailerView(ctx: Context, private val startDelayMs: Long, private 
         return (sum / n.coerceAtLeast(1)).toInt()
     }
 
+    /** The brightest spot (0-255) in a small copy of the picture. */
+    private fun brightest(b: Bitmap): Int {
+        val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        return px.maxOfOrNull { p -> maxOf(p shr 16 and 0xFF, p shr 8 and 0xFF, p and 0xFF) } ?: 0
+    }
+
     private var watchJob: Job? = null
 
     /**
      * Trailers usually end on black (credits card, fade out). DebridStream never shows that: once the picture goes
-     * dark near the end (or stays dark for a while anywhere), the artwork fades back in as if it had ended.
+     * dark near the end (or is completely black for 6 seconds anywhere), the artwork fades back in as if it had ended.
      */
     private fun watchForDarkEnding() {
         watchJob?.cancel()
         val k = key
         watchJob = scope.launch {
             var dark = 0
+            var black = 0
             while (showing && key == k && !released) {
                 delay(500)
                 if (!showing || frozen || key != k) return@launch
                 val f = kotlinx.coroutines.suspendCancellableCoroutine<Bitmap?> { c -> grab(24, 14) { b -> if (c.isActive) c.resumeWith(Result.success(b)) } } ?: continue
-                if (brightness(f) > 24) { dark = 0; continue }
+                if (brightness(f) > 24) { dark = 0; black = 0; continue }
                 dark++
+                // A dim scene still has something lit in it. Only a screen with nothing on it at all counts as over partway through.
+                if (brightest(f) <= 28) black++ else black = 0
                 val left = kotlinx.coroutines.suspendCancellableCoroutine<Long> { c ->
                     val h = handle ?: run { c.resumeWith(Result.success(Long.MAX_VALUE)); return@suspendCancellableCoroutine }
                     h.run { val d = duration; val p = currentPosition; val r = if (d > 0) d - p else Long.MAX_VALUE; main.post { if (c.isActive) c.resumeWith(Result.success(r)) } }
                 }
-                if ((left < 25_000 && dark >= 2) || dark >= 6) {
+                if ((left < 25_000 && dark >= 2) || black >= 12) {
                     if (showing && key == k) { pause(); hide(500) }
                     return@launch
                 }
