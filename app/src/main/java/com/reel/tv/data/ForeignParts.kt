@@ -392,6 +392,19 @@ object ForeignParts {
                 words(c.text)?.let { run += c.copy(text = it) }
                 next = c.startMs
             }
+            // Nothing at all to say why: no label since it was last English, and no words in another language just before. So what
+            // they were saying until then wasn't in English, back to the last break.
+            val talk = ArrayList<OpenSubs.Cue>()
+            var j = i - 1
+            var after = cues[i].startMs
+            var why = false
+            while (j >= 0 && cues[i].startMs - cues[j].startMs <= 60_000 && after - cues[j].endMs <= 5_000) {
+                val c = cues[j]
+                if (isForeign(c.text) || english.containsMatchIn(c.text) || (c.italic && c.text.lines().any { leftAsSaid(it) })) { why = true; break }
+                words(c.text)?.let { talk += c.copy(text = it); after = c.startMs }
+                j--
+            }
+            if (!why && talk.size >= 2) { out += talk; continue }
             // A whole conversation: from the "Bonjour." it opened with, with no break in it, right up to words in that
             // language just before the label. Some subtitles leave such a scene unmarked at its start.
             if (i == 0 || !cues[i - 1].italic || !leftAsSaid(cues[i - 1].text) || cues[i].startMs - cues[i - 1].endMs > 1_500) continue

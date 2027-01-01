@@ -3,5 +3,5 @@
 - Mark As Watched Or Unwatched On A Film's Page
 
 ## Subtitles
-- Foreign Parts: A French Conversation The Subtitle File Forgot To Mark Is Now Picked Up
+- Foreign Parts: French Conversations The Subtitle File Forgot To Mark Are Now Picked Up
 - The Subtitles Panel Says When A Foreign Parts File Was Found Online
