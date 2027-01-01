@@ -1786,6 +1786,7 @@ private class CardView(ctx: Context, private val t: Title, private var cwItem: C
     private var flag: TextView? = null
     private var progressBar: FrameLayout? = null
     private var job: Job? = null
+    private var tickJob: Job? = null
 
     /** Same show, new episode or progress (back from watching): change the label and bar, nothing reloads. */
     fun updateCw(item: ContinueItem) {
@@ -1826,7 +1827,6 @@ private class CardView(ctx: Context, private val t: Title, private var cwItem: C
             tickJob = scope.launch { com.reel.tv.data.Library.watchedFilms.collect { show(it) } }
         }
     }
-    private var tickJob: Job? = null
 
     fun setNear(near: Boolean) {
         if (!near || wide != null) return
