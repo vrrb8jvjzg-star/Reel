@@ -60,13 +60,15 @@ object OpenSubs {
         val q = if (season != null && episode != null)
             "parent_imdb_id=$id&season_number=$season&episode_number=$episode"
         else "imdb_id=$id"
-        val search = Http.send("GET", "$API/subtitles?$q&languages=en&order_by=download_count", null, headers())
-        if (search.code !in 200..299) return null
-        // Plenty are only called "forced" by whoever sent them in, without the site's own tick for it: both count.
-        val all = JSONObject(search.body).optJSONArray("data")?.objects().orEmpty().mapNotNull { it.optJSONObject("attributes") }
+        suspend fun look(only: String): List<JSONObject>? {
+            val r = Http.send("GET", "$API/subtitles?$q&languages=en$only&order_by=download_count", null, headers())
+            if (r.code !in 200..299) return null
+            return JSONObject(r.body).optJSONArray("data")?.objects().orEmpty().mapNotNull { it.optJSONObject("attributes") }
+        }
         fun named(a: JSONObject) = Addons.saysForced(a.optString("release") + " " + (a.optJSONArray("files")?.optJSONObject(0)?.optString("file_name") ?: ""))
-        val title = all.size >= 4 && all.count { named(it) } * 2 > all.size // "Forced" is in the film's own title
-        val files = (all.filter { it.optBoolean("foreign_parts_only") } + all.filter { !it.optBoolean("foreign_parts_only") && !title && named(it) })
+        // Plenty are only called "forced" by whoever sent them in, without the site's own tick for it: those come second.
+        val files = (look("&foreign_parts_only=only")?.filter { it.optBoolean("foreign_parts_only") }?.ifEmpty { null }
+            ?: look("").orEmpty().let { all -> if (all.size >= 4 && all.count { named(it) } * 2 > all.size) emptyList() else all.filter { named(it) } })
             .mapNotNull { it.optJSONArray("files")?.optJSONObject(0)?.optLong("file_id")?.takeIf { f -> f > 0 } }
         val fileId = files.firstOrNull() ?: return null
         val dl = Http.send("POST", "$API/download", JSONObject().put("file_id", fileId).toString(), headers() + ("Content-Type" to "application/json"))
