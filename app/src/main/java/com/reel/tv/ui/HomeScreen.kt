@@ -217,7 +217,7 @@ internal object ShowsMemory : RowMemory(-1)
 internal object MoviesMemory : RowMemory(-1)
 
 @Composable
-fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.TextUnit = 13.sp, full: Boolean = true) {
+fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.TextUnit = 13.sp, full: Boolean = true, watched: Boolean = false) {
     // Rating · Year · Genres · age badge · Runtime (or seasons)
     // Long genre names (e.g. "Action & Adventure · Sci-Fi & Fantasy") get two, so the line never runs off the edge.
     val genres = d?.genres?.let { g -> g.take(3).joinToString(" · ").takeIf { it.length <= 30 } ?: g.take(2).joinToString(" · ") }
@@ -243,6 +243,12 @@ fun MetaLine(t: Title, d: TitleDetails?, fontSize: androidx.compose.ui.unit.Text
         if (full) {
             d?.certification?.let { AgeBadge(it, fontSize); Spacer(Modifier.width(gap)) }
             length?.let { Text(it, color = TextPrimary, fontSize = fontSize, maxLines = 1) }
+        }
+        if (watched) {
+            Spacer(Modifier.width(gap))
+            Tick(size = (fontSize.value * 1.15f).dp)
+            Spacer(Modifier.width(6.dp))
+            Text("Watched", color = TextPrimary, fontSize = fontSize, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }

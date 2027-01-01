@@ -37,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -154,6 +155,26 @@ fun rememberRestoringFocus(app: AppState, screen: String, key: String, isDefault
     return fr
 }
 
+/** The green tick in the corner of a film this profile has watched (the same as on episodes). */
+@Composable
+fun BoxScope.WatchedTick(t: Title) {
+    if (t.type != com.reel.tv.data.MediaType.MOVIE) return
+    val seen by com.reel.tv.data.Library.watchedFilms.collectAsState()
+    if (t.tmdbId in seen) Tick(Modifier.align(Alignment.TopEnd).padding(7.dp), 21.dp)
+}
+
+@Composable
+fun Tick(modifier: Modifier = Modifier, size: Dp) {
+    // Dark edge (so it shows on a pale poster), green disc, white tick.
+    androidx.compose.foundation.Canvas(modifier.size(size)) {
+        val d = this.size.minDimension
+        drawCircle(Color(0x59000000), d / 2f)
+        drawCircle(Color(0xFF2F9E55), d * 0.46f)
+        val p = androidx.compose.ui.graphics.Path().apply { moveTo(d * 0.29f, d * 0.52f); lineTo(d * 0.44f, d * 0.66f); lineTo(d * 0.71f, d * 0.36f) }
+        drawPath(p, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(d * 0.095f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    }
+}
+
 @Composable
 fun PosterCard(app: AppState, screen: String, t: Title, isDefault: Boolean = false, onFocus: () -> Unit = {}) {
     TvCard(
@@ -166,6 +187,7 @@ fun PosterCard(app: AppState, screen: String, t: Title, isDefault: Boolean = fal
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
+        WatchedTick(t)
     }
 }
 
@@ -635,6 +657,13 @@ val EpisodesIcon: ImageVector by lazy {
 }
 val LinkIcon: ImageVector by lazy {
     vectorIcon("Links", "M3.9,12c0,-1.71 1.39,-3.1 3.1,-3.1h4V7H7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5h4v-1.9H7c-1.71,0 -3.1,-1.39 -3.1,-3.1zM8,13h8v-2H8v2zM17,7h-4v1.9h4c1.71,0 3.1,1.39 3.1,3.1s-1.39,3.1 -3.1,3.1h-4V17h4c2.76,0 5,-2.24 5,-5s-2.24,-5 -5,-5z")
+}
+/** A ring with a tick, and with a cross. */
+val WatchedIcon: ImageVector by lazy {
+    vectorIcon("Mark as watched", "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8zM16.59,7.58L10,14.17l-2.59,-2.58L6,13l4,4 8,-8z")
+}
+val UnwatchIcon: ImageVector by lazy {
+    vectorIcon("Mark as unwatched", "M14.59,8L12,10.59 9.41,8 8,9.41 10.59,12 8,14.59 9.41,16 12,13.41 14.59,16 16,14.59 13.41,12 16,9.41 14.59,8zM12,2C6.47,2 2,6.47 2,12s4.47,10 10,10 10,-4.47 10,-10S17.53,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z")
 }
 val HistoryIcon: ImageVector by lazy {
     vectorIcon("Previous channel", "M13,3c-4.97,0 -9,4.03 -9,9H1l3.89,3.89 0.07,0.14L9,12H6c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08V8H12z")

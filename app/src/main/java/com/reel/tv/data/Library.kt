@@ -78,6 +78,69 @@ object Library {
         waiting += ContinueItem(t, s, e, null, 0, 0, System.currentTimeMillis(), upNext = true)
     }
 
+    // ---- Films watched, for this profile: finished here (or marked by hand), and those on its Trakt account.
+    /** TMDB numbers of every film watched: the ticks on posters. */
+    val watchedFilms = MutableStateFlow<Set<Int>>(emptySet())
+    private val filmsHere = HashSet<Int>()
+    private val filmsTrakt = HashSet<Int>()
+    /** Marked as unwatched, and when: an answer from Trakt that was already on its way doesn't bring the tick back. */
+    private val filmsUn = HashMap<Int, Long>()
+
+    private fun filmsChanged() {
+        val all = filmsHere + filmsTrakt
+        if (all != watchedFilms.value) watchedFilms.value = all
+        sp.edit().putString("films_here", filmsHere.joinToString(",")).putString("films_trakt", filmsTrakt.joinToString(","))
+            .putString("films_un", filmsUn.entries.joinToString(",") { "${it.key}:${it.value}" }).apply()
+    }
+
+    private fun loadFilms() {
+        fun ids(k: String) = sp.getString(k, "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+        filmsHere.clear(); filmsTrakt.clear(); filmsUn.clear()
+        filmsHere += ids("films_here"); filmsTrakt += ids("films_trakt")
+        sp.getString("films_un", "").orEmpty().split(',').forEach { e -> e.split(':').takeIf { it.size == 2 }?.let { (a, t) -> filmsUn[a.toIntOrNull() ?: return@let] = t.toLongOrNull() ?: 0L } }
+        // Films finished before there were ticks.
+        if (!sp.contains("films_here")) progress.forEach { (k, v) ->
+            if (v[1] > 0 && v[0].toDouble() / v[1] >= WATCHED_AT && k.startsWith("${MediaType.MOVIE.tmdb}:") && k.count { it == ':' } == 1) k.substringAfter(':').toIntOrNull()?.let { filmsHere += it }
+        }
+        watchedFilms.value = filmsHere + filmsTrakt
+    }
+
+    private fun filmDone(t: Title) {
+        if (t.type != MediaType.MOVIE) return
+        val new = filmsHere.add(t.tmdbId)
+        if (filmsUn.remove(t.tmdbId) != null || new) filmsChanged()
+    }
+
+    private fun filmUndone(t: Title) {
+        if (t.type != MediaType.MOVIE) return
+        filmsHere -= t.tmdbId; filmsTrakt -= t.tmdbId
+        if (Prefs.traktLinked) filmsUn[t.tmdbId] = System.currentTimeMillis()
+        filmsChanged()
+    }
+
+    /** Every film on the profile's Trakt account, and when each was last watched. */
+    fun setTraktFilms(films: Map<Int, Long>) {
+        filmsTrakt.clear()
+        films.forEach { (id, at) -> if (at > (filmsUn[id] ?: 0L)) { filmsTrakt += id; filmsUn -= id } }
+        filmsUn.keys.retainAll { it in films.keys } // gone from Trakt as well: nothing left to guard against
+        filmsChanged()
+    }
+
+    /** Mark As Watched / Unwatched on a film's page (here and on this profile's Trakt). */
+    fun setFilmWatched(t: Title, watched: Boolean) {
+        // Either way it's no longer part-way through.
+        synchronized(this) { progress.remove(t.key) }
+        traktResume.remove(t.key)
+        val wasPaused = continueFor(t) != null
+        if (watched) {
+            continueWatching.value = continueWatching.value.filterNot { it.title.key == t.key }
+            filmDone(t)
+        } else filmUndone(t)
+        persist()
+        if (watched && wasPaused) Trakt.removePlayback(t)
+        Trakt.setFilmHistory(t, watched)
+    }
+
     fun init(ctx: Context) = load(ctx, Profiles.libraryName(Profiles.currentId))
 
     /** Loads one profile's library (replacing whatever was loaded). */
@@ -103,6 +166,7 @@ object Library {
                 progress[k] = longArrayOf(a.getLong(0), a.getLong(1))
             }
         }
+        loadFilms()
     }
 
     /**
@@ -289,6 +353,7 @@ object Library {
         if (durationMs <= 0 || positionMs < 0) return
         synchronized(this) { putProgress(pKey(t, s, e), longArrayOf(positionMs, durationMs)) }
         val finished = positionMs.toDouble() / durationMs >= WATCHED_AT
+        if (finished) filmDone(t)
         val others = continueWatching.value.filterNot { it.title.key == t.key }
         val now = System.currentTimeMillis()
         val item: ContinueItem? = when {
@@ -340,6 +405,7 @@ object Library {
         traktResume.keys.removeAll { it == t.key || it.startsWith(t.key + ":") }
         traktWatched.value = traktWatched.value - t.key
         waiting.removeAll { it.title.key == t.key }
+        filmUndone(t)
         persist()
         Trakt.removePlayback(t)
         Trakt.removeHistory(t)

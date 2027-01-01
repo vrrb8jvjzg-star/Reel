@@ -1817,7 +1817,16 @@ private class CardView(ctx: Context, private val t: Title, private var cwItem: C
                 }
             }
         }
+        // Films this profile has watched: a green tick. Not in Continue Watching, where it's being watched again.
+        if (t.type == MediaType.MOVIE && cwItem == null) {
+            val tick = TickView(ctx)
+            fun show(ids: Set<Int>) { tick.visibility = if (t.tmdbId in ids) View.VISIBLE else View.GONE }
+            show(com.reel.tv.data.Library.watchedFilms.value)
+            addView(tick, LayoutParams(dpi(22f), dpi(22f), Gravity.TOP or Gravity.END).apply { val m = dpi(8f); setMargins(m, m, m, m) })
+            tickJob = scope.launch { com.reel.tv.data.Library.watchedFilms.collect { show(it) } }
+        }
     }
+    private var tickJob: Job? = null
 
     fun setNear(near: Boolean) {
         if (!near || wide != null) return
@@ -1901,8 +1910,31 @@ private class CardView(ctx: Context, private val t: Title, private var cwItem: C
 
     fun release() {
         job?.cancel()
+        tickJob?.cancel()
         trailer?.release()
         trailer = null
+    }
+}
+
+/** The green "watched" tick, drawn straight onto the poster. */
+private class TickView(ctx: Context) : View(ctx) {
+    private val disc = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt(); style = android.graphics.Paint.Style.STROKE
+        strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    private val path = android.graphics.Path()
+    override fun hasOverlappingRendering() = false
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val d = minOf(w, h).toFloat()
+        line.strokeWidth = d * 0.095f
+        path.reset(); path.moveTo(d * 0.29f, d * 0.52f); path.lineTo(d * 0.44f, d * 0.66f); path.lineTo(d * 0.71f, d * 0.36f)
+    }
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val d = minOf(width, height).toFloat()
+        disc.color = 0x59000000; canvas.drawCircle(d / 2, d / 2, d / 2, disc)
+        disc.color = 0xFF2F9E55.toInt(); canvas.drawCircle(d / 2, d / 2, d * 0.46f, disc)
+        canvas.drawPath(path, line)
     }
 }
 

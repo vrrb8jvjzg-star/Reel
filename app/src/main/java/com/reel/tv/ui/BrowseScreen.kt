@@ -387,6 +387,7 @@ private fun GridPoster(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
+        WatchedTick(t)
     }
 }
 

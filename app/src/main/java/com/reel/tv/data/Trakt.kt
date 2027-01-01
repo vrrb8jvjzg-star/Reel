@@ -276,6 +276,31 @@ object Trakt {
         }
     }
 
+    /** Every film ever watched on the account, and when it last was. Null if Trakt doesn't answer properly. */
+    suspend fun watchedFilms(): Map<Int, Long>? {
+        val out = HashMap<Int, Long>()
+        for (page in 1..40) {
+            val r = call("GET", "/sync/watched/movies?page=$page&limit=250")
+            if (r.code !in 200..299) return null
+            val l = JSONArray(r.body).objects()
+            val before = out.size
+            l.forEach { o ->
+                val id = o.optJSONObject("movie")?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { it > 0 } ?: return@forEach
+                out[id] = runCatching { Instant.parse(o.optString("last_watched_at")).toEpochMilli() }.getOrDefault(1L)
+            }
+            // A full page comes in round numbers; anything else was the lot (or the end of it).
+            if (l.isEmpty() || l.size % 10 != 0 || out.size == before) break
+        }
+        return out
+    }
+
+    /** Marks a film watched (now) / takes every play of it off Trakt. */
+    fun setFilmHistory(t: Title, watched: Boolean) {
+        if (!watched) { removeHistory(t); return }
+        if (!Prefs.traktLinked) return
+        scope.launch { runCatching { call("POST", "/sync/history", JSONObject().put("movies", JSONArray().put(ids(t)))) } }
+    }
+
     /** Marks one episode watched / not watched on Trakt. */
     fun setEpisodeHistory(t: Title, s: Int, e: Int, watched: Boolean) {
         if (!Prefs.traktLinked) return
@@ -348,6 +373,9 @@ object Trakt {
                 Library.mergeWatchedElsewhere(films, states.filter { Library.isNewerThanLocal(it.title, it.watchedAt) })
                 synced.value++
             }
+            // Last, as nothing waits for it: which posters have a tick.
+            val seen = runCatching { watchedFilms() }.getOrNull()
+            if (seen != null) apply { Library.setTraktFilms(seen) }
         }
     }
 }

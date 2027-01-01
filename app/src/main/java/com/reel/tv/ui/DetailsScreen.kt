@@ -2,6 +2,8 @@ package com.reel.tv.ui
 
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.draw.clipToBounds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -205,6 +207,7 @@ fun DetailsScreen(app: AppState, title: Title) {
     LaunchedEffect(Unit) { delay(120); runCatching { playFocus.requestFocus() } }
 
     if (!isTv) {
+        val seen by Library.watchedFilms.collectAsState()
         val frac = Library.resumeFraction(title, null, null).takeIf { it > 0f }
             ?: cw?.fraction?.takeIf { it > 0.01f && !cw.upNext }
         val minsLeft = frac?.let { f -> details?.runtime?.let { r -> ((1f - f) * r).toInt().coerceAtLeast(1) } }
@@ -212,6 +215,7 @@ fun DetailsScreen(app: AppState, title: Title) {
             app, title, details, inList, playFocus, playLabel = if (frac != null) "Resume" else "Play",
             extra = minsLeft?.let { "${it}m left" }, progress = frac, onPlay = { play(it) },
             note = if (noStreams) filmNote(details) else null,
+            watched = title.tmdbId in seen,
         )
         return
     }
@@ -588,6 +592,8 @@ private fun TitlePage(
     onPlay: (Boolean) -> Unit, onMoreEpisodes: (() -> Unit)? = null, note: String? = null,
     /** Set for a show that isn't out yet: no Play or episodes, and the "Not Out Yet" note with this line. */
     premiere: String? = null,
+    /** Films only: whether this profile has watched it. */
+    watched: Boolean? = null,
 ) {
     var showInfo by remember(title.key) { mutableStateOf(false) }
     val descFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -615,7 +621,10 @@ private fun TitlePage(
         val copyAlpha by androidx.compose.animation.core.animateFloatAsState(
             if (details != null || waited) 1f else 0f, androidx.compose.animation.core.tween(220), label = "copy",
         )
-        Column(Modifier.padding(start = 60.dp, top = 56.dp).width(440.dp).graphicsLayer { alpha = copyAlpha }) {
+        // A film with the "No Streams Yet" note has one line more than fits: everything slides up a little to make room.
+        val lift by androidx.compose.animation.core.animateFloatAsState(if (watched != null && note != null) 40f else 0f, androidx.compose.animation.core.tween(220), label = "lift")
+        Column(Modifier.padding(start = 60.dp, top = 56.dp).width(440.dp).wrapContentHeight(Alignment.Top, unbounded = true)
+            .graphicsLayer { alpha = copyAlpha; translationY = -lift.dp.toPx() }) {
             val logo = details?.logo ?: LogoCache.get(title.key)
             Box(Modifier.height(96.dp).width(360.dp), contentAlignment = Alignment.BottomStart) {
                 if (logo != null) {
@@ -630,8 +639,8 @@ private fun TitlePage(
             }
             Spacer(Modifier.height(18.dp))
             // Shows: rating · year · genres only (no runtime or age badge).
-            Box(Modifier.height(24.dp), contentAlignment = Alignment.CenterStart) {
-                MetaLine(title, details, fontSize = 15.sp, full = onMoreEpisodes == null)
+            Box(Modifier.height(24.dp).wrapContentWidth(Alignment.Start, unbounded = true), contentAlignment = Alignment.CenterStart) {
+                MetaLine(title, details, fontSize = 15.sp, full = onMoreEpisodes == null, watched = watched == true)
             }
             Spacer(Modifier.height(14.dp))
             // Three lines at most; select it and press OK for the full story, cast and crew in a side panel.
@@ -671,6 +680,10 @@ private fun TitlePage(
                 ) {
                     Library.toggleWatchlist(title)
                     app.showToast(if (inList) "Removed From Your Watchlist" else "Added To Your Watchlist")
+                }
+                if (watched != null) MovieAction(if (watched) "Mark As Unwatched" else "Mark As Watched", if (watched) UnwatchIcon else WatchedIcon) {
+                    Library.setFilmWatched(title, !watched)
+                    app.showToast(if (watched) "Marked As Unwatched" else "Marked As Watched")
                 }
                 MovieAction("More Like This", GridIcon) { app.push(Screen.Similar(title)) }
                 if (note != null) {
