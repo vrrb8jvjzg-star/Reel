@@ -60,11 +60,14 @@ object OpenSubs {
         val q = if (season != null && episode != null)
             "parent_imdb_id=$id&season_number=$season&episode_number=$episode"
         else "imdb_id=$id"
-        val search = Http.send("GET", "$API/subtitles?$q&languages=en&foreign_parts_only=only&order_by=download_count", null, headers())
+        val search = Http.send("GET", "$API/subtitles?$q&languages=en&order_by=download_count", null, headers())
         if (search.code !in 200..299) return null
-        val files = JSONObject(search.body).optJSONArray("data")?.objects().orEmpty()
-            .filter { it.optJSONObject("attributes")?.optBoolean("foreign_parts_only") == true }
-            .mapNotNull { it.optJSONObject("attributes")?.optJSONArray("files")?.optJSONObject(0)?.optLong("file_id")?.takeIf { f -> f > 0 } }
+        // Plenty are only called "forced" by whoever sent them in, without the site's own tick for it: both count.
+        val all = JSONObject(search.body).optJSONArray("data")?.objects().orEmpty().mapNotNull { it.optJSONObject("attributes") }
+        fun named(a: JSONObject) = Addons.saysForced(a.optString("release") + " " + (a.optJSONArray("files")?.optJSONObject(0)?.optString("file_name") ?: ""))
+        val title = all.size >= 4 && all.count { named(it) } * 2 > all.size // "Forced" is in the film's own title
+        val files = (all.filter { it.optBoolean("foreign_parts_only") } + all.filter { !it.optBoolean("foreign_parts_only") && !title && named(it) })
+            .mapNotNull { it.optJSONArray("files")?.optJSONObject(0)?.optLong("file_id")?.takeIf { f -> f > 0 } }
         val fileId = files.firstOrNull() ?: return null
         val dl = Http.send("POST", "$API/download", JSONObject().put("file_id", fileId).toString(), headers() + ("Content-Type" to "application/json"))
         if (dl.code !in 200..299) return null

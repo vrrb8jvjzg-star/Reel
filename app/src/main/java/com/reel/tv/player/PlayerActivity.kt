@@ -988,9 +988,10 @@ class PlayerActivity : ComponentActivity() {
                     special = (listOf(made) + shorts + short.map { com.reel.tv.data.ForeignParts.whole(it) })
                         .filter { it.isNotEmpty() && !com.reel.tv.data.ForeignParts.outOfStep(it, same) }
                         .fold(emptyList()) { a, s -> com.reel.tv.data.ForeignParts.merge(a, s) }
+                    // A file made for just the foreign parts knows better than any guess: only lines marked as foreign are added to it.
                     val spoken = sets.flatMap { com.reel.tv.data.ForeignParts.englishAt(it) }
                     val named = sets.flatMap { com.reel.tv.data.ForeignParts.languages(it) }.toSet()
-                    sets.fold(special) { a, s -> com.reel.tv.data.ForeignParts.merge(a, com.reel.tv.data.ForeignParts.from(s, spoken, labelled = named)) }
+                    sets.fold(special) { a, s -> com.reel.tv.data.ForeignParts.merge(a, com.reel.tv.data.ForeignParts.from(s, spoken, guess = special.isEmpty(), labelled = named)) }
                 }
                 val joined = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.across(sets) }
                 if (joined.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, joined); extFrom = "Full Subtitles Online" }

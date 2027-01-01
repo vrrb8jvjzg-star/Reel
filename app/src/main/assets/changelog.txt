@@ -9,3 +9,4 @@
 - Foreign Parts: Every Subtitle File Is Checked Against The Others Before Any Guess Goes On Screen
 - Foreign Parts: Rewinding Or Coming Back To An Episode Keeps What Was Already Worked Out
 - Words Left In French ("Est-Ce Que Vous…") Aren't Shown As Subtitles
+- Foreign Parts: Files Made For Just The Foreign Lines Are Found More Often, And Trusted Over Any Guess
