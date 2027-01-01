@@ -410,17 +410,20 @@ object ForeignParts {
                 j--
             }
             if (!why && talk.size >= 2) { out += talk; continue }
-            // A whole conversation: from the "Bonjour." it opened with, with no break in it, right up to words in that
-            // language just before the label. Some subtitles leave such a scene unmarked at its start.
-            if (i == 0 || !cues[i - 1].italic || !leftAsSaid(cues[i - 1].text) || cues[i].startMs - cues[i - 1].endMs > 1_500) continue
+            // A whole conversation with words in that language at both ends ("Bonjour." or "Quoi?" … "Mon dieu."), with no break
+            // in it, and the label straight after. Some subtitles leave such a scene unmarked at its start.
+            val talking = (i - 1 downTo 0).asSequence().takeWhile { cues[i].startMs - cues[it].startMs <= 60_000 }.filter { words(cues[it].text) != null || isForeign(cues[it].text) || english.containsMatchIn(cues[it].text) }.toList()
+            val last = talking.firstOrNull()?.let { cues[it] } ?: continue
+            // (Not "Merci.": people say that in the middle of English.)
+            if (!last.italic || !leftAsSaid(last.text) || closes(last.text) || cues[i].startMs - last.endMs > 5_000) continue
             var start = -1
-            var k = i - 1
-            while (k >= 0 && cues[i].startMs - cues[k].startMs <= 60_000) {
+            var later = cues[i].startMs
+            for (k in talking) {
                 val c = cues[k]
+                if (later - c.endMs > 5_000) break
                 if (english.containsMatchIn(c.text) || isForeign(c.text)) { start = -1; break } // marked after all: it says for itself
-                if (c.italic && leftAsSaid(c.text) && opens(c.text)) start = k
-                if (k > 0 && c.startMs - cues[k - 1].endMs > 5_000) break
-                k--
+                if (c.italic && leftAsSaid(c.text) && !closes(c.text)) start = k
+                later = c.startMs
             }
             if (start >= 0) for (n in start until i) { val c = cues[n]; if (!(c.italic && leftAsSaid(c.text))) words(c.text)?.let { out += c.copy(text = it) } }
         }

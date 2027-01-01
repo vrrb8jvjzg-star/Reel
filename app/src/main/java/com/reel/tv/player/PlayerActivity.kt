@@ -219,13 +219,14 @@ class PlayerActivity : ComponentActivity() {
         }
         applySubtitleStyle()
         watchBars()
+        lifecycleScope.launch { androidx.compose.runtime.snapshotFlow { hud.value.visible }.collect { up -> liftSubtitles(if (up) 200 else 240) } }
         val overlayView = ComposeView(this).apply {
             isFocusable = false
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             setContent {
                 ReelTheme {
                     Box(Modifier.fillMaxSize()) {
-                        PlayerHud(this@PlayerActivity.hud.value)
+                        PlayerHud(this@PlayerActivity.hud.value) { y -> if (kotlin.math.abs(y - barY) > 1f) { barY = y; liftSubtitles(200) } }
                         PlayerOverlay(this@PlayerActivity.overlay.value)
                         exitSel.value?.let { com.reel.tv.ui.ExitPrompt(it) }
                     }
@@ -1856,6 +1857,28 @@ class PlayerActivity : ComponentActivity() {
         for (i in w.indices) if (w[i] != s[i]) s.replace(i, i + 1, w[i].toString())
         return c.buildUpon().setText(s).build()
     }
+
+    /** The middle of the seek bar, from the top of the screen (0 until it's been on once). */
+    private var barY = 0f
+    private var ownPad = 0f
+    private var filePad = 0f
+
+    /** While the controls are up, subtitles sit just above the seek bar instead of behind it. 0 ms: straight there. */
+    private fun liftSubtitles(ms: Long) {
+        val dp = resources.displayMetrics.density
+        listOfNotNull(fileSubs, ownSubs).forEach { sv ->
+            val tall = sv.height
+            val to = if (!hud.value.visible || tall == 0) 0f else {
+                val bar = if (barY > 0f) barY else tall - 78 * dp
+                val text = tall * (1f - (if (sv === ownSubs) ownPad else filePad)) // where the writing ends now
+                -(text - (bar - 15 * dp)).coerceAtLeast(0f)
+            }
+            sv.animate().cancel()
+            if (ms <= 0L) sv.translationY = to
+            else if (sv.translationY != to) sv.animate().translationY(to).setDuration(ms).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
+    }
+
     private var ownLine: String? = null
 
     /** Puts a line of our own up (or takes it down), looking exactly like any other subtitle. */
@@ -1870,6 +1893,13 @@ class PlayerActivity : ComponentActivity() {
         ownSubs?.setCues(if (line == null) emptyList() else listOf(androidx.media3.common.text.Cue.Builder().setText(line).build()))
     }
 
+    private fun pad(sv: androidx.media3.ui.SubtitleView, fraction: Float) {
+        val was = if (sv === ownSubs) ownPad else filePad
+        if (sv === ownSubs) ownPad = fraction else filePad = fraction
+        sv.setBottomPaddingFraction(fraction)
+        if (was != fraction && hud.value.visible) liftSubtitles(0)
+    }
+
     private fun styleSubtitles(sv: androidx.media3.ui.SubtitleView) {
         // Streaming-service look: clean white medium-weight text (Jost, an open-licence font in the Futura style),
         // a soft shadow, a little smaller than Android's default and sitting low in the picture.
@@ -1880,13 +1910,13 @@ class PlayerActivity : ComponentActivity() {
             // In the bottom bar of a widescreen film. Bars that are part of the file can't be seen from here, so this is
             // where a 2.39:1 film's bar would be.
             sv.setFractionalTextSize(if (bar >= 0.14f) minOf(normal, bar * 0.40f) else normal)
-            sv.setBottomPaddingFraction(((if (bar >= 0.14f) bar * 0.2f else 0.022f) - lower(sv)).coerceAtLeast(0f))
+            pad(sv, ((if (bar >= 0.14f) bar * 0.2f else 0.022f) - lower(sv)).coerceAtLeast(0f))
         } else {
             // On the picture, just above the bar: the same place whatever the film's shape, never half in and half out.
             // With bars that are part of the file (which can't be seen from here), above the deepest usual one.
             // The tails of "p" and "y" end about 0.6% of the screen above this, so they clear the edge by just under 1%.
             sv.setFractionalTextSize(normal)
-            sv.setBottomPaddingFraction(((if (bar > 0f) bar else 0.128f) + 0.003f).coerceAtLeast(0.04f))
+            pad(sv, ((if (bar > 0f) bar else 0.128f) + 0.003f).coerceAtLeast(0.04f))
         }
         val face = runCatching { androidx.core.content.res.ResourcesCompat.getFont(this, com.reel.tv.R.font.subtitle_jost_medium) }.getOrNull()
         sv.setStyle(

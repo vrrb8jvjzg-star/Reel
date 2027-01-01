@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -133,11 +135,11 @@ fun formatTime(ms: Long): String {
 
 /** DebridStream-style controls: info top-left, clock top-right, seek bar and buttons at the bottom, panels on the right. */
 @Composable
-fun PlayerHud(h: HudState) {
+fun PlayerHud(h: HudState, /* where the middle of the seek bar is, in pixels from the top */ onBar: (Float) -> Unit = {}) {
     AnimatedVisibility(h.visible, enter = fadeIn(tween(120)), exit = fadeOut(tween(220))) {
         Box(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxHeight()) { Controls(h) }
+                Box(Modifier.weight(1f).fillMaxHeight()) { Controls(h, onBar) }
                 if (h.panel != null) SidePanel(h)
             }
         }
@@ -145,7 +147,7 @@ fun PlayerHud(h: HudState) {
 }
 
 @Composable
-private fun Controls(h: HudState) {
+private fun Controls(h: HudState, onBar: (Float) -> Unit) {
     Box(Modifier.fillMaxSize()) {
         // Scrims so text reads on any picture
         Box(Modifier.fillMaxWidth().height(150.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent))))
@@ -238,7 +240,10 @@ private fun Controls(h: HudState) {
             // Seek bar
             val seekFocused = h.zone == HudZone.SEEK
             val shown = h.scrubTo ?: h.position
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.onGloballyPositioned { c -> onBar(c.positionInRoot().y + c.size.height / 2f) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(
                     if (h.playing) PauseIcon else Icons.Default.PlayArrow, contentDescription = if (h.playing) "Pause" else "Play",
                     tint = if (seekFocused) Color.White else TextSecondary, modifier = Modifier.size(28.dp),
