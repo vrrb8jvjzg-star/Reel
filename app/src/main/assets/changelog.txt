@@ -1,12 +1,3 @@
-## Live TV
-- Other Categories Can Be Put In Any Order: Hold OK On One, Choose Move Up Or Down, Then OK When It's In Place
-
-## Playback
-- Removed The Screen Stretch Button
-
 ## Subtitles
-- Foreign Parts: English Conversations With A Bit Of French In Them No Longer Get Subtitles
-- Foreign Parts: Every Subtitle File Is Checked Against The Others Before Any Guess Goes On Screen
-- Foreign Parts: Rewinding Or Coming Back To An Episode Keeps What Was Already Worked Out
-- Words Left In French ("Est-Ce Que Vous…") Aren't Shown As Subtitles
-- Foreign Parts: Files Made For Just The Foreign Lines Are Found More Often, And Trusted Over Any Guess
+- Foreign Parts: A French Conversation The Subtitle File Forgot To Mark Is Now Picked Up
+- The Subtitles Panel Says When A Foreign Parts File Was Found Online

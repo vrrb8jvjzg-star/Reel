@@ -1001,6 +1001,7 @@ class PlayerActivity : ComponentActivity() {
                     val more = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.at(times, sets) }
                     if (more.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, more); extFrom = "Full Subtitles Online" }
                 }
+                if (special.isNotEmpty() && extCues.isNotEmpty()) extFrom = "A Foreign Parts File And Full Subtitles Online"
                 extLooking = false
                 if (sets.isNotEmpty()) { foreignDone[doneKey] = extCues to extFrom; while (foreignDone.size > 12) foreignDone.remove(foreignDone.keys.first()) }
             }

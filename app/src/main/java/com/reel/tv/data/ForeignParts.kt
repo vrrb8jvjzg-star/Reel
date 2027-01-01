@@ -392,6 +392,19 @@ object ForeignParts {
                 words(c.text)?.let { run += c.copy(text = it) }
                 next = c.startMs
             }
+            // A whole conversation: from the "Bonjour." it opened with, with no break in it, right up to words in that
+            // language just before the label. Some subtitles leave such a scene unmarked at its start.
+            if (i == 0 || !cues[i - 1].italic || !leftAsSaid(cues[i - 1].text) || cues[i].startMs - cues[i - 1].endMs > 1_500) continue
+            var start = -1
+            var k = i - 1
+            while (k >= 0 && cues[i].startMs - cues[k].startMs <= 60_000) {
+                val c = cues[k]
+                if (english.containsMatchIn(c.text) || isForeign(c.text)) { start = -1; break } // marked after all: it says for itself
+                if (c.italic && leftAsSaid(c.text) && opens(c.text)) start = k
+                if (k > 0 && c.startMs - cues[k - 1].endMs > 5_000) break
+                k--
+            }
+            if (start >= 0) for (n in start until i) { val c = cues[n]; if (!(c.italic && leftAsSaid(c.text))) words(c.text)?.let { out += c.copy(text = it) } }
         }
         return out
     }
@@ -410,7 +423,7 @@ object ForeignParts {
     private val otherWords = ("bonjour bonsoir bonne nuit merci beaucoup je tu vous nous il elle est suis êtes oui non pas mais avec pour dans très bien " +
         "s'il plaît prie monsieur madame mademoiselle mon dieu ma chérie chéri salut revoir voilà c'est d'accord pardon excusez après allez quoi alors " +
         "enchanté enchantée santé et le la les un une des du qu'est où ça va " +
-        "ce que qui pouvez voulez avez êtes sommes sont était c'était faire fait peut peux veux suis j'ai n'est n'ai qu'il qu'elle aux au sur chez sans cette ces votre notre leur ici là rien jamais toujours aussi encore bien-sûr comment pourquoi combien quand voici allons allô coucou bientôt soirée journée monde " +
+        "ce que qui pouvez voulez avez êtes sommes sont était c'était faire fait peut peux veux suis j'ai n'est n'ai qu'il qu'elle aux au sur chez sans cette ces votre notre leur ici là rien jamais toujours aussi encore bien-sûr comment pourquoi combien quand voici allons allô coucou bientôt soirée journée monde bienvenue installez " +
         "hola gracias señor señora señorita buenos buenas días noches tardes por favor sí el los las una muy qué cómo está adiós amigo de nada mi perdón " +
         "ciao grazie prego buongiorno buonasera buonanotte signore signora signorina sì bene scusi scusa mio mia amore per favore arrivederci salute " +
         "hallo danke bitte guten tag morgen abend gute nacht herr frau fräulein ich sie wir ist nicht ja nein und der die das auf wiedersehen prost " +
