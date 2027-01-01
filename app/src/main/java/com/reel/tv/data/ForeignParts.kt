@@ -72,7 +72,10 @@ object ForeignParts {
         var found = false
             private set
 
-        fun line(text: String, startMs: Long, endMs: Long, italic: Boolean = false): String? {
+        fun line(text: String, startMs: Long, endMs: Long, italic: Boolean = false): String? =
+            read(text, startMs, endMs, italic)?.takeUnless { italic && leftAsSaid(text) }
+
+        private fun read(text: String, startMs: Long, endMs: Long, italic: Boolean): String? {
             if (startMs < until - 10_000) on = false // gone back
             if (english.containsMatchIn(text)) { on = false; saysEnglish = true; return null }
             if (isForeign(text)) {
@@ -233,13 +236,17 @@ object ForeignParts {
     /** When these subtitles say it's English again. */
     fun englishAt(cues: List<OpenSubs.Cue>): List<Long> = cues.filter { english.containsMatchIn(it.text) }.map { it.startMs }
 
-    /** [spoken]: moments any other set for the same video says are in English, which overrule a guess. */
-    fun from(cues: List<OpenSubs.Cue>, spoken: List<Long> = emptyList()): List<OpenSubs.Cue> {
+    /**
+     * [spoken]: moments any other set for the same video says are in English, which overrule a guess.
+     * [guess]: also scenes nothing marks as foreign, going by the words around them (only once every set has been read).
+     */
+    fun from(cues: List<OpenSubs.Cue>, spoken: List<Long> = emptyList(), guess: Boolean = true): List<OpenSubs.Cue> {
         val tellers = tellers(cues)
         val r = Reader(tellers)
         val got = cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
         // All from the same set, so each line is simply itself: no guessing at which are the same.
-        return (got + untilEnglish(cues) + between(cues, spoken) + onward(cues, tellers, spoken)).distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
+        return (got + untilEnglish(cues) + (if (guess) between(cues, spoken) else emptyList()) + onward(cues, tellers, spoken))
+            .filterNot { it.italic && leftAsSaid(it.text) }.distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
     }
 
     private val named = Regex("""^\s*-?\s*\[([^\]]{2,30})]""")
@@ -314,8 +321,9 @@ object ForeignParts {
             val c = cues[i]
             if (english.containsMatchIn(c.text)) { from = -1; continue }
             if (!c.italic || !leftAsSaid(c.text)) continue
-            if (from >= 0 && c.startMs - cues[from].endMs <= 25_000 && spoken.none { it in (cues[from].startMs - 1_000)..c.startMs } &&
-                (from until i).all { k -> cues[k + 1].startMs - cues[k].endMs <= 6_000 })
+            // "Merci." ends a conversation and "Bonjour." starts one: what's between those two is something else altogether.
+            if (from >= 0 && !closes(cues[from].text) && !opens(c.text) && c.startMs - cues[from].endMs <= 25_000 && spoken.none { it in (cues[from].startMs - 1_000)..c.startMs } &&
+                (from until i).all { k -> cues[k + 1].startMs - cues[k].endMs <= 5_000 })
             {
                 val was = out.size
                 for (k in from + 1 until i) if (!leftAsSaid(cues[k].text)) words(cues[k].text)?.let { out += cues[k].copy(text = it) }
@@ -340,6 +348,13 @@ object ForeignParts {
         return out
     }
 
+    private val hello = Regex("""(?i)^\W*(?:bonjour|bonsoir|salut|coucou|hola|buen[oa]s|buongiorno|buonasera|ciao|hallo|guten|grüß|servus|hej|god|olá|bom|boa|privet|dobr\p{L}*|zdravstvuy\p{L}*|konnichiwa|konbanwa|ohay\p{L}*|moshi|annyeong\p{L}*|nihao|ni hao|namaste|salaam|salam|marhaba|merhaba|kalimera|kalispera|yassas|shalom|jambo|allô|enchantée?)\b""")
+    private val goodbye = Regex("""(?i)^\W*(?:(?:non|oui|ok|ah|oh|sí|si|ja)\W+)?(?:merci|au revoir|à bientôt|bonne (?:nuit|soirée|journée|chance)|gracias|adiós|hasta|grazie|arrivederci|buonanotte|danke|tschüss|auf wiedersehen|obrigad[oa]|tchau|adeus|spasibo|arigat\p{L}*|sayonara|xiexie|tack|tak|hejdå|farvel|santé|salute|prost|kampai)\b""")
+    /** Said on meeting somebody. */
+    private fun opens(text: String) = hello.containsMatchIn(words(text) ?: "")
+    /** Thanks, or a goodbye, and nothing much else. */
+    private fun closes(text: String) = (words(text) ?: "").let { goodbye.containsMatchIn(it) && it.split(' ', '\n').size <= 4 }
+
     private val wordRe = Regex("""[\p{L}']+""")
     private val plainEnglish = ("the a an and or but is are was were be been i i'm you you're he she it it's we they my your his her our their this that " +
         "what who where when why how not don't can't do did have has had will would can could to of in on for with at from okay ok oh yes yeah " +
@@ -347,6 +362,7 @@ object ForeignParts {
     private val otherWords = ("bonjour bonsoir bonne nuit merci beaucoup je tu vous nous il elle est suis êtes oui non pas mais avec pour dans très bien " +
         "s'il plaît prie monsieur madame mademoiselle mon dieu ma chérie chéri salut revoir voilà c'est d'accord pardon excusez après allez quoi alors " +
         "enchanté enchantée santé et le la les un une des du qu'est où ça va " +
+        "ce que qui pouvez voulez avez êtes sommes sont était c'était faire fait peut peux veux suis j'ai n'est n'ai qu'il qu'elle aux au sur chez sans cette ces votre notre leur ici là rien jamais toujours aussi encore bien-sûr comment pourquoi combien quand voici allons allô coucou bientôt soirée journée monde " +
         "hola gracias señor señora señorita buenos buenas días noches tardes por favor sí el los las una muy qué cómo está adiós amigo de nada mi perdón " +
         "ciao grazie prego buongiorno buonasera buonanotte signore signora signorina sì bene scusi scusa mio mia amore per favore arrivederci salute " +
         "hallo danke bitte guten tag morgen abend gute nacht herr frau fräulein ich sie wir ist nicht ja nein und der die das auf wiedersehen prost " +

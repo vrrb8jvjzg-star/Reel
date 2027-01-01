@@ -146,6 +146,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_TRAILER_NAME = "reel.trailer_name"
         private const val UP_NEXT_SECONDS = 10
         private const val MAX_FALLBACKS = 8
+        private val foreignDone = LinkedHashMap<String, Pair<List<com.reel.tv.data.OpenSubs.Cue>, String>>()
     }
 
     data class UpNext(val code: String, val name: String, val still: String?, val secondsLeft: Int)
@@ -668,6 +669,7 @@ class PlayerActivity : ComponentActivity() {
             if (url == null) { sourceFailed("no new link"); return@launch }
             quietAt = SystemClock.elapsedRealtime()
             matchedFor = url // the same file: its subtitles are already matched
+            if (extFor != null) extFor = url // and its foreign parts already worked out (starting again put half-checked lines up for a while)
             player.setMediaItem(mediaItem(url), at)
             player.prepare()
             player.playWhenReady = true
@@ -784,6 +786,8 @@ class PlayerActivity : ComponentActivity() {
     /** This copy's fingerprint (also the key its timing fix is remembered under). */
     private var fileKey: String? = null
     private var matchedFor: String? = null
+    /** All the online subtitles there are going to be for this copy are in the list. */
+    private var subsIn = false
 
     /**
      * Asks OpenSubtitles for subtitles made for this exact copy, using the file's fingerprint. If there are any, they
@@ -794,6 +798,7 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         if (matchedFor == url || r.imdbId.isBlank()) return
         matchedFor = url
+        subsIn = false
         lifecycleScope.launch {
             val hs = withContext(Dispatchers.IO) { SubHash.of(url) }
             if (hs == null) {
@@ -805,6 +810,7 @@ class PlayerActivity : ComponentActivity() {
                     val c = req ?: return@launch
                     if (plain.isNotEmpty() && c.season == r.season && c.episode == r.episode && c.subs.isEmpty()) { req = c.copy(subs = plain); subsArrived() }
                 }
+                if (matchedFor == url) subsIn = true
                 return@launch
             }
             fileKey = "${hs.first}:${hs.second}"
@@ -824,6 +830,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** The list of online subtitles has come in, or got better. */
     private fun subsArrived() {
+        subsIn = true
         val top = onlineSubs().firstOrNull()?.url
         if (subChoice == SubChoice.ENGLISH || subChoice == SubChoice.SDH) {
             if (onlineUrl == null) reapplySubtitleChoice() // carried on from the last episode, waiting for these
@@ -923,10 +930,14 @@ class PlayerActivity : ComponentActivity() {
         val src = r.sources.getOrNull(sourceIndex)
         val name = listOfNotNull(src?.title, src?.filename, src?.name).joinToString(" ")
         if (Regex("""(?i)\bHC\b|hard.?sub|hard.?coded|burned.?in""").containsMatchIn(name)) return
+        // Worked out once for each copy: coming back to it has them straight away, checked.
+        val doneKey = "${r.imdbId}:${r.season}:${r.episode}:${src?.filename ?: src?.title}"
         extJob = lifecycleScope.launch {
-            delay(1500) // let playback settle first
+            delay(if (foreignDone.containsKey(doneKey)) 200 else 1500) // let playback settle first
             if (subChoice != SubChoice.FORCED) return@launch
-            launch {
+            val done = foreignDone[doneKey]
+            if (done != null) { extCues = done.first; extFrom = done.second; extLooking = false }
+            else launch {
                 var special = withContext(Dispatchers.IO) {
                     runCatching { com.reel.tv.data.OpenSubs.foreignParts(r.imdbId, r.season, r.episode) }.getOrNull()
                 }.orEmpty()
@@ -942,7 +953,7 @@ class PlayerActivity : ComponentActivity() {
                     val u = req?.subs.orEmpty().filter { it.lang.lowercase() in setOf("en", "eng") && it.url !in tried }.let { l -> l.firstOrNull { it.forced } ?: l.firstOrNull() }
                     if (u == null) {
                         // Everything so far has been read; only wait on while there's been nothing at all to read.
-                        if (tried.isNotEmpty() && SystemClock.elapsedRealtime() - began > 20_000) break
+                        if (tried.isNotEmpty() && SystemClock.elapsedRealtime() - began > (if (subsIn) 3_000 else 20_000)) break
                         delay(1_000); continue
                     }
                     tried += u.url
@@ -958,7 +969,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     val found = withContext(Dispatchers.Default) {
                         if (com.reel.tv.data.ForeignParts.untranslated(all)) extUntranslated = true
-                        com.reel.tv.data.ForeignParts.from(all)
+                        com.reel.tv.data.ForeignParts.from(all, guess = false) // guesses wait until they can be checked against the rest
                     }
                     extChecked++
                     // Not used on its own word if it disagrees with the ones already read (sorted out properly below).
@@ -989,6 +1000,7 @@ class PlayerActivity : ComponentActivity() {
                     if (more.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, more); extFrom = "Full Subtitles Online" }
                 }
                 extLooking = false
+                if (sets.isNotEmpty()) { foreignDone[doneKey] = extCues to extFrom; while (foreignDone.size > 12) foreignDone.remove(foreignDone.keys.first()) }
             }
             while (isActive) {
                 if (onlineUrl != null) { delay(300); continue }

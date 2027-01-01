@@ -3,3 +3,7 @@
 
 ## Playback
 - Removed The Screen Stretch Button
+- Foreign Parts: English Conversations Between Two French Words No Longer Get Subtitles
+- Foreign Parts: Every Subtitle File Is Checked Against The Others Before Any Guess Goes On Screen
+- Foreign Parts: Rewinding Or Coming Back To An Episode Keeps What Was Already Worked Out
+- Words Left In French ("Est-Ce Que Vous…") Aren't Shown As Subtitles
