@@ -989,7 +989,8 @@ class PlayerActivity : ComponentActivity() {
                         .filter { it.isNotEmpty() && !com.reel.tv.data.ForeignParts.outOfStep(it, same) }
                         .fold(emptyList()) { a, s -> com.reel.tv.data.ForeignParts.merge(a, s) }
                     val spoken = sets.flatMap { com.reel.tv.data.ForeignParts.englishAt(it) }
-                    sets.fold(special) { a, s -> com.reel.tv.data.ForeignParts.merge(a, com.reel.tv.data.ForeignParts.from(s, spoken)) }
+                    val named = sets.flatMap { com.reel.tv.data.ForeignParts.languages(it) }.toSet()
+                    sets.fold(special) { a, s -> com.reel.tv.data.ForeignParts.merge(a, com.reel.tv.data.ForeignParts.from(s, spoken, labelled = named)) }
                 }
                 val joined = withContext(Dispatchers.Default) { com.reel.tv.data.ForeignParts.across(sets) }
                 if (joined.isNotEmpty()) { extCues = com.reel.tv.data.ForeignParts.merge(extCues, joined); extFrom = "Full Subtitles Online" }

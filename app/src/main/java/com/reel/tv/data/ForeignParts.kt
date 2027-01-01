@@ -239,13 +239,14 @@ object ForeignParts {
     /**
      * [spoken]: moments any other set for the same video says are in English, which overrule a guess.
      * [guess]: also scenes nothing marks as foreign, going by the words around them (only once every set has been read).
+     * [labelled]: the languages any set for this video names. One that's named when it's spoken is never guessed at.
      */
-    fun from(cues: List<OpenSubs.Cue>, spoken: List<Long> = emptyList(), guess: Boolean = true): List<OpenSubs.Cue> {
+    fun from(cues: List<OpenSubs.Cue>, spoken: List<Long> = emptyList(), guess: Boolean = true, labelled: Set<String> = languages(cues)): List<OpenSubs.Cue> {
         val tellers = tellers(cues)
         val r = Reader(tellers)
         val got = cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
         // All from the same set, so each line is simply itself: no guessing at which are the same.
-        return (got + untilEnglish(cues) + (if (guess) between(cues, spoken) else emptyList()) + onward(cues, tellers, spoken))
+        return (got + untilEnglish(cues) + (if (guess) between(cues, spoken, labelled) else emptyList()) + backToEnglish(cues) + onward(cues, tellers, spoken))
             .filterNot { it.italic && leftAsSaid(it.text) }.distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
     }
 
@@ -313,8 +314,10 @@ object ForeignParts {
      * Nothing says it's foreign, but the conversation opens and closes with words left as they were, in italics
      * ("Bonsoir." … "Je vous en prie."): what's between them was said in that language too.
      */
-    private fun between(cues: List<OpenSubs.Cue>, spoken: List<Long>): List<OpenSubs.Cue> {
+    private fun between(cues: List<OpenSubs.Cue>, spoken: List<Long>, labelled: Set<String>): List<OpenSubs.Cue> {
         val out = ArrayList<OpenSubs.Cue>()
+        // Subtitles that never say what's being spoken give nothing to go on: two people can say "Bonjour" and carry on in English.
+        if (labelled.isEmpty()) return out
         val ends = ArrayList<Int>()
         var from = -1
         for (i in cues.indices) {
@@ -322,7 +325,7 @@ object ForeignParts {
             if (english.containsMatchIn(c.text)) { from = -1; continue }
             if (!c.italic || !leftAsSaid(c.text)) continue
             // "Merci." ends a conversation and "Bonjour." starts one: what's between those two is something else altogether.
-            if (from >= 0 && !closes(cues[from].text) && !opens(c.text) && c.startMs - cues[from].endMs <= 25_000 && spoken.none { it in (cues[from].startMs - 1_000)..c.startMs } &&
+            if (from >= 0 && (tongue(c.text) ?: tongue(cues[from].text)).let { it != null && it !in labelled } && !closes(cues[from].text) && !opens(c.text) && c.startMs - cues[from].endMs <= 25_000 && spoken.none { it in (cues[from].startMs - 1_000)..c.startMs } &&
                 (from until i).all { k -> cues[k + 1].startMs - cues[k].endMs <= 5_000 })
             {
                 val was = out.size
@@ -343,6 +346,51 @@ object ForeignParts {
                 if (c.startMs - last > 10_000 || spoken.any { it in cues[end].endMs..(c.startMs + 500) }) break
                 if (!leftAsSaid(c.text)) { out += c.copy(text = said); lines++ }
                 last = c.endMs
+            }
+        }
+        return out
+    }
+
+    /** The languages these subtitles name when they're spoken ("[in French]", "[man speaking Greek]"). */
+    fun languages(cues: List<OpenSubs.Cue>): Set<String> = cues.filter { isForeign(it.text) }
+        .flatMap { c -> foreign.findAll(c.text).filter { !notSpeech.containsMatchIn(it.value) }.flatMap { m -> langName.findAll(m.value) }.map { it.value.lowercase() } }.toSet()
+    private val langName = Regex("""(?i)\b(?:$LANGS)\b""")
+
+    /** Which of the commonest ones a few words left as they were said are in. */
+    private fun tongue(text: String): String? {
+        val w = wordRe.findAll(text.lowercase().replace('’', '\'')).map { it.value.trim('\'') }.toList()
+        return tongues.maxByOrNull { (_, ws) -> w.count { it in ws } }?.takeIf { (_, ws) -> w.any { it in ws } }?.first
+    }
+    private val tongues = listOf(
+        "french" to "bonjour bonsoir salut merci beaucoup je vous nous oui avec dans très bien s'il plaît prie monsieur madame mademoiselle mon dieu chérie revoir voilà c'est d'accord pardon excusez allez quoi alors est que pouvez suis êtes bonne soirée bienvenue installez",
+        "spanish" to "hola gracias señor señora señorita buenos buenas días noches tardes sí el los las qué cómo está adiós amigo nada usted",
+        "italian" to "ciao grazie prego buongiorno buonasera buonanotte signore signora signorina sì bene scusi scusa arrivederci salute sono",
+        "german" to "hallo danke bitte guten tag morgen abend gute nacht herr frau fräulein ich sie wir ist nicht ja nein auf wiedersehen genau",
+        "portuguese" to "obrigado obrigada bom boa dia noite senhor senhora não você tudo olá tchau",
+        "russian" to "spasibo da nyet privet pozhaluysta dobry dobroe utro vecher dasvidaniya",
+        "greek" to "efcharisto kalimera kalispera yamas yassas parakalo",
+        "japanese" to "arigato arigatou gozaimasu konnichiwa konbanwa ohayo hai sumimasen sayonara kampai moshi",
+        "korean" to "annyeong annyeonghaseyo kamsahamnida gamsahamnida",
+        "turkish" to "merhaba teşekkürler teşekkür ederim evet hayır günaydın",
+        "swedish" to "hej hejdå tack god kväll varsågod", "polish" to "dzień dobry dziękuję proszę cześć dobranoc",
+    ).map { it.first to it.second.split(' ').toSet() }
+
+    /**
+     * "[in English]" where nothing had said it was anything else: the few words since somebody's "Bonjour." weren't
+     * in English ("Bonjour." / "My name's Emily." / "[in English] I'll take it from here.").
+     */
+    private fun backToEnglish(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
+        val out = ArrayList<OpenSubs.Cue>()
+        for (i in cues.indices) {
+            if (!english.containsMatchIn(cues[i].text)) continue
+            val run = ArrayList<OpenSubs.Cue>()
+            var next = cues[i].startMs
+            for (k in i - 1 downTo maxOf(0, i - 4)) {
+                val c = cues[k]
+                if (next - c.endMs > 1_500 || english.containsMatchIn(c.text) || isForeign(c.text)) break
+                if (c.italic && leftAsSaid(c.text)) { out += run; break }
+                words(c.text)?.let { run += c.copy(text = it) }
+                next = c.startMs
             }
         }
         return out
