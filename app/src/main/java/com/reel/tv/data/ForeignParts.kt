@@ -32,6 +32,7 @@ object ForeignParts {
     private const val REACH_ITALIC = 45_000L
     private const val REACH_SAID = 30_000L
     private const val GAP_SAID = 8_000L
+    private const val LONGEST = 600_000L
     private const val QUIET = 20_000L
     /** "[in Spanish]" on its own leads into what's said next. "[agrees in French]", "[Russian]" or "[chatter in Spanish]" don't: that was it. */
     private val leadsIn = Regex("""(?i)[\[(](?:[^\])]*[,:]\s*)?(?:(?:continues|continuing|resumes|still)\s+)?in\s+(?:$LANGS)[^\])]*[\])]""")
@@ -247,7 +248,7 @@ object ForeignParts {
         val got = cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
         // All from the same set, so each line is simply itself: no guessing at which are the same.
         return (got + untilEnglish(cues) + (if (guess) between(cues, spoken, labelled) else emptyList()) + backToEnglish(cues) + onward(cues, tellers, spoken))
-            .filterNot { it.italic && leftAsSaid(it.text) }.distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
+            .filterNot { (it.italic && leftAsSaid(it.text)) || grunt.matches(it.text) }.distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
     }
 
     private val named = Regex("""^\s*-?\s*\[([^\]]{2,30})]""")
@@ -293,19 +294,21 @@ object ForeignParts {
         return out
     }
 
-    /** "[in Greek] …" and, soon after, "[in English] …": everything from one to the other is in Greek. */
+    /**
+     * "[in Greek] …" and, later, "[in English] …": everything from one to the other is in Greek, however long it goes on and
+     * whatever pauses there are in it (checked against the foreign-parts files of whole series: some run for eight minutes).
+     * With no "[in English]" to end it there's no telling, and that's left to the [Reader].
+     */
     private fun untilEnglish(cues: List<OpenSubs.Cue>): List<OpenSubs.Cue> {
         val out = ArrayList<OpenSubs.Cue>()
         var from = -1
         for (i in cues.indices) {
             val t = cues[i].text
             if (english.containsMatchIn(t)) {
-                if (from >= 0 && cues[i].startMs - cues[from].startMs <= 45_000)
+                if (from >= 0 && cues[i].startMs - cues[from].startMs <= LONGEST)
                     for (k in from until i) words(cues[k].text)?.let { out += cues[k].copy(text = it) }
                 from = -1
             } else if (isForeign(t)) from = if (marked(t) != null) i else -1 // said again: it had gone back to English in between
-            // A long quiet: another scene.
-            else if (from >= 0 && i > 0 && cues[i].startMs - cues[i - 1].endMs > GAP_SAID) from = -1
         }
         return out
     }
@@ -383,6 +386,8 @@ object ForeignParts {
         val out = ArrayList<OpenSubs.Cue>()
         for (i in cues.indices) {
             if (!english.containsMatchIn(cues[i].text)) continue
+            // "- [in Spanish] Shut up. / - [in English] Enough!": that says what it was in itself.
+            if (isForeign(cues[i].text)) continue
             val run = ArrayList<OpenSubs.Cue>()
             var next = cues[i].startMs
             for (k in i - 1 downTo maxOf(0, i - 4)) {
@@ -422,6 +427,8 @@ object ForeignParts {
         return out
     }
 
+    /** "Hmm." / "- Uh..." / "Mm-hmm.": the same in any language. */
+    private val grunt = Regex("""(?i)(?:[\s\-–—.,!?…]*(?:m+h*m*|h+m+|u+h+|u+m+|e+r+m*|a+h+|o+h+|u+gh+|huh|ha+|he+h|eh+)\b)+[\s\-–—.,!?…]*""")
     private val hello = Regex("""(?i)^\W*(?:bonjour|bonsoir|salut|coucou|hola|buen[oa]s|buongiorno|buonasera|ciao|hallo|guten|grüß|servus|hej|god|olá|bom|boa|privet|dobr\p{L}*|zdravstvuy\p{L}*|konnichiwa|konbanwa|ohay\p{L}*|moshi|annyeong\p{L}*|nihao|ni hao|namaste|salaam|salam|marhaba|merhaba|kalimera|kalispera|yassas|shalom|jambo|allô|enchantée?)\b""")
     private val goodbye = Regex("""(?i)^\W*(?:(?:non|oui|ok|ah|oh|sí|si|ja)\W+)?(?:merci|au revoir|à bientôt|bonne (?:nuit|soirée|journée|chance)|gracias|adiós|hasta|grazie|arrivederci|buonanotte|danke|tschüss|auf wiedersehen|obrigad[oa]|tchau|adeus|spasibo|arigat\p{L}*|sayonara|xiexie|tack|tak|hejdå|farvel|santé|salute|prost|kampai)\b""")
     /** Said on meeting somebody. */

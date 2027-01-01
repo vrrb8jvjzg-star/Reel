@@ -3,5 +3,7 @@
 - Mark As Watched Or Unwatched On A Film's Page
 
 ## Subtitles
-- Foreign Parts: French Conversations The Subtitle File Forgot To Mark Are Now Picked Up
+- Foreign Parts: Long Foreign Scenes No Longer Lose Their Subtitles Partway
+- Foreign Parts: Conversations The Subtitle File Forgot To Mark Are Now Picked Up
+- Foreign Parts: "Hmm" And "Uh" No Longer Get A Subtitle
 - The Subtitles Panel Says When A Foreign Parts File Was Found Online
