@@ -248,7 +248,7 @@ object ForeignParts {
         val got = cues.mapNotNull { c -> r.line(c.text, c.startMs, c.endMs, c.italic)?.let { c.copy(text = it) } }
         // All from the same set, so each line is simply itself: no guessing at which are the same.
         return (got + untilEnglish(cues) + (if (guess) between(cues, spoken, labelled) else emptyList()) + backToEnglish(cues) + onward(cues, tellers, spoken))
-            .filterNot { (it.italic && leftAsSaid(it.text)) || grunt.matches(it.text) }.distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
+            .filterNot { (it.italic && leftAsSaid(it.text)) || grunt.matches(it.text) || '♪' in it.text }.distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
     }
 
     private val named = Regex("""^\s*-?\s*\[([^\]]{2,30})]""")
