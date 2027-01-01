@@ -2,3 +2,4 @@
 - Subtitles Move Up Above The Progress Bar While The Controls Are Showing
 - Foreign Parts: More Conversations The Subtitle File Forgot To Mark Are Picked Up
 - Foreign Parts: Song Lyrics In The Middle Of A Foreign Scene No Longer Get Subtitles
+- Foreign Parts: Fewer English Conversations Get Subtitled By Mistake
