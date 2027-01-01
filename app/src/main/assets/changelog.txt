@@ -1,2 +1,5 @@
 ## Live TV
 - Other Categories Can Be Put In Any Order: Hold OK On One, Choose Move Up Or Down, Then OK When It's In Place
+
+## Playback
+- Removed The Screen Stretch Button

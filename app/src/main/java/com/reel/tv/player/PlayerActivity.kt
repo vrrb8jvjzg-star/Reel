@@ -65,13 +65,11 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import com.reel.tv.ui.AspectIcon
 import com.reel.tv.ui.EpisodesIcon
 import com.reel.tv.ui.LinkIcon
 import com.reel.tv.ui.MusicIcon
@@ -1580,7 +1578,6 @@ class PlayerActivity : ComponentActivity() {
             add(HudButton("audio", audio ?: "Audio", MusicIcon))
             if (r?.isEpisode == true) add(HudButton("episodes", "Episodes", EpisodesIcon))
             add(HudButton("links", null, LinkIcon))
-            add(HudButton("aspect", null, AspectIcon))
             add(HudButton("options", null, Icons.Default.Settings))
         }
     }
@@ -1712,10 +1709,6 @@ class PlayerActivity : ComponentActivity() {
             "episodes" -> openPanel(HudPanel.EPISODES)
             "links" -> openPanel(HudPanel.LINKS)
             "options" -> openPanel(HudPanel.OPTIONS)
-            "aspect" -> {
-                aspectMode = if (aspectMode == 0) 1 else 0
-                applyAspect()
-            }
         }
     }
 
@@ -1806,7 +1799,7 @@ class PlayerActivity : ComponentActivity() {
             while (isActive) {
                 val shapeBar = runCatching {
                     val vs = player.videoSize
-                    if (vs.width == 0 || vs.height == 0 || playerView.resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT) 0f
+                    if (vs.width == 0 || vs.height == 0) 0f
                     else {
                         val va = vs.width * vs.pixelWidthHeightRatio / vs.height
                         val w = playerView.width.toFloat(); val h = playerView.height.toFloat()
@@ -1818,22 +1811,6 @@ class PlayerActivity : ComponentActivity() {
                 delay(1_000)
             }
         }
-    }
-
-    /** 0 Fit, 1 Zoom, 2 Stretch. */
-    private var aspectMode = 0
-
-    /**
-     * Zoom and Stretch fill the screen. Making the picture's frame bigger than the screen doesn't work on this TV
-     * (the video layer won't follow it), so the frame stays the size of the screen and the decoder does the work:
-     * Zoom fills it by cropping the edges (no distortion), Stretch fills it by stretching.
-     */
-    private fun applyAspect() {
-        val frame = playerView.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
-        frame?.layoutParams = android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER)
-        playerView.resizeMode = if (aspectMode == 0) AspectRatioFrameLayout.RESIZE_MODE_FIT else AspectRatioFrameLayout.RESIZE_MODE_FILL
-        player.videoScalingMode = if (aspectMode == 1) androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-            else androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT
     }
 
     private fun applySubtitleStyle() {
